@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RoomDirectory } from "./lobby.js";
+import { RoomDirectory, normalizeRoomCode, isRoomCode } from "./lobby.js";
 
 const summary = { room: "ABCD1234", hostName: "干员", phase: "live", humans: 2, bots: 8, capacity: 10, joinable: true };
 function harness(options = {}) {
@@ -115,4 +115,17 @@ test("bad origin, unsupported EventSource and malformed summaries fail without i
   }
   sources[0].emit("rooms", { type: "rooms", rooms: [] });
   assert.equal(changes.at(-1).state, "ready");
+});
+
+test("room entry accepts only an eight-character hexadecimal code, never free-form content", () => {
+  assert.equal(normalizeRoomCode(" ab-cd 12!34 "), "ABCD1234");
+  assert.equal(normalizeRoomCode("ABCD1234ZZZZ"), "ABCD1234");
+  assert.equal(normalizeRoomCode("干员名字"), "");
+  assert.equal(normalizeRoomCode("我的房间"), "");
+  assert.equal(normalizeRoomCode("not a room"), "A");
+  assert.equal(normalizeRoomCode("房间 ABCDEF12"), "ABCDEF12");
+  assert.equal(isRoomCode("ABCD1234"), true);
+  assert.equal(isRoomCode("ABCD123"), false);
+  assert.equal(isRoomCode("ABCD1234 "), false);
+  assert.equal(isRoomCode(normalizeRoomCode("abcd-1234")), true);
 });

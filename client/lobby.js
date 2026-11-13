@@ -1,5 +1,15 @@
 import { apiOrigin } from "./api-config.js";
 
+export const ROOM_CODE_LENGTH = 8;
+// Room entry is a fixed credential, never free-form content. Strip anything
+// that is not a hexadecimal room-code character and cap it at eight.
+export function normalizeRoomCode(value) {
+  return String(value ?? "").toUpperCase().replace(/[^A-F0-9]/g, "").slice(0, ROOM_CODE_LENGTH);
+}
+export function isRoomCode(value) {
+  return /^[A-F0-9]{8}$/.test(value);
+}
+
 // Matchmaking belongs to the server, including replacement of an active bot.
 export function joinHello(mode, name, room, isPublic = true) {
   if (mode === "quick") return { name, quick: true };

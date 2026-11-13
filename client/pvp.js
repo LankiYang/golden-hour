@@ -1,7 +1,7 @@
 import { Connection } from "./net.js";
 import { Engine } from "./engine.js";
 import { loadApiConfig, invitationText, copyInvitation } from "./api-config.js";
-import { RoomDirectory, joinHello } from "./lobby.js";
+import { RoomDirectory, joinHello, normalizeRoomCode, isRoomCode } from "./lobby.js";
 import { ToyAccount } from "./toy-account.js";
 import { OnlineKills } from "./online-kills.js";
 import { installToyMenus } from "./toy-menu.js";
@@ -55,7 +55,7 @@ const page = menus._page(
         <p class="online-connect-hint">优先加入正在进行的公开对局；没有空位时自动创建，补齐人机后立即开战。</p>
         <label class="row online-field" for="online-visibility"><span>房间可见性</span><select id="online-visibility" data-nav><option value="public">公开 · 自动开战</option><option value="private">私人 · 邀请码加入</option></select></label>
         <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>按所选可见性 ›</em></button>
-        <label class="row online-field" for="online-code"><span>房间码</span><input id="online-code" maxlength="8" autocomplete="off" placeholder="8 位房间码" data-nav></label>
+        <label class="row online-field" for="online-code"><span>房间码</span><input id="online-code" maxlength="8" autocomplete="off" inputmode="latin" autocapitalize="characters" spellcheck="false" pattern="[A-Fa-f0-9]{8}" placeholder="8 位房间码" data-nav></label>
         <button class="nv" id="online-join" data-nav data-act="online-join"><b>加入好友</b><em>输入房间码 ›</em></button>
       </div>
       <div id="online-room" hidden>
@@ -99,6 +99,11 @@ document.addEventListener("visibilitychange", syncDirectory);
 page.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-act]");
   if (button) menus._act(button.dataset.act);
+});
+// A room code is an eight-character credential, not a name field. Invalid
+// characters are discarded as they are typed or pasted.
+$("online-code").addEventListener("input", (event) => {
+  event.target.value = normalizeRoomCode(event.target.value);
 });
 // Text fields must receive WASD, space and enter without menu navigation.
 const originalKey = menus._key;
@@ -283,8 +288,8 @@ function renderDirectory({ state, rooms, message, trustURL }) {
 }
 async function join(mode, listedCode) {
   if (busy || room) return;
-  const code = (listedCode || $("online-code").value).trim().toUpperCase();
-  if (mode === "code" && !/^[A-F0-9]{8}$/.test(code))
+  const code = normalizeRoomCode(listedCode || $("online-code").value);
+  if (mode === "code" && !isRoomCode(code))
     return error("请输入完整的 8 位房间码。");
   busy = true;
   setJoinBusy();
