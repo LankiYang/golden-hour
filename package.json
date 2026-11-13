@@ -4,9 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "go run ./cmd/server",
-    "test": "node --test client/*.test.js",
+    "test": "node --test client/*.test.js tools/package-toy.test.mjs",
     "export-map": "node tools/export-map.mjs",
     "bake-startup": "node tools/bake-startup.mjs",
-    "optimize": "node tools/optimize-renderer.mjs && node tools/optimize-startup.mjs"
+    "package-toy": "node tools/package-toy.mjs",
+    "optimize": "node tools/optimize-renderer.mjs && node tools/optimize-startup.mjs && node tools/adapt-touch.mjs && node tools/fix-minimap.mjs && node tools/adapt-desktop-input.mjs && node tools/adapt-webgl.mjs && node tools/adapt-mobile-memory.mjs"
   }
 }

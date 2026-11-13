@@ -26,6 +26,8 @@ type Hello struct {
 	Room   string `json:"room"`
 	Resume string `json:"resume"`
 	Create bool   `json:"create"`
+	Quick  bool   `json:"quick"`
+	Public bool   `json:"public"`
 }
 type Command struct {
 	Type   string  `json:"type"`
@@ -85,9 +87,11 @@ type Player struct {
 }
 type Room struct {
 	ID         string
+	Public     bool
 	Host       uint32
 	Players    map[uint32]*Player
 	Phase      string
+	Round      uint64
 	Scores     [2]int
 	Winner     int
 	EndAt      float64
@@ -109,10 +113,12 @@ type Hub struct {
 	Started  time.Time
 	Now      float64
 	MaxRooms int
+	lobby    map[string]RoomSummary
+	watchers map[chan struct{}]struct{}
 }
 
 func NewHub(w *World) *Hub {
-	return &Hub{World: w, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64}
+	return &Hub{World: w, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{})}
 }
 func randomToken(n int) string {
 	b := make([]byte, n)
@@ -149,9 +155,25 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	defer h.Unlock()
 	id := strings.ToUpper(strings.TrimSpace(hello.Room))
 	room := h.Rooms[id]
-	if hello.Resume != "" && room != nil {
-		for _, p := range room.Players {
-			if !p.Bot && p.Token == hello.Resume {
+	if hello.Resume != "" {
+		if room == nil && hello.Quick {
+			for _, candidate := range h.Rooms {
+				for _, p := range candidate.Players {
+					if !p.Bot && p.Token == hello.Resume {
+						room = candidate
+						break
+					}
+				}
+				if room != nil {
+					break
+				}
+			}
+		}
+		if room != nil {
+			for _, p := range room.Players {
+				if p.Bot || p.Token != hello.Resume || (p.Peer == nil && time.Since(p.Disconnected) > 20*time.Second) {
+					continue
+				}
 				old := p.Peer
 				p.Generation++
 				p.Peer = peer
@@ -162,6 +184,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				if old != nil {
 					old.Close("已在另一客户端恢复会话")
 				}
+				h.migrate(room)
 				h.welcome(room, p)
 				h.broadcastRoom(room)
 				return Binding{room.ID, p.ID, p.Generation}, nil
@@ -169,7 +192,13 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 		return Binding{}, errors.New("会话已过期，请重新加入房间")
 	}
-	if hello.Create {
+	if hello.Quick {
+		room = h.quickRoom()
+		if room != nil {
+			id = room.ID
+		}
+	}
+	if (hello.Create && !hello.Quick) || (hello.Quick && room == nil) {
 		if len(h.Rooms) >= h.MaxRooms {
 			return Binding{}, errors.New("服务器房间已满")
 		}
@@ -179,7 +208,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				break
 			}
 		}
-		room = &Room{ID: id, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: 480, ScoreLimit: 40}
+		room = &Room{ID: id, Public: hello.Public || hello.Quick, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: 480, ScoreLimit: 40}
 		h.Rooms[id] = room
 	}
 	if room == nil {
@@ -215,6 +244,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
+	if room.Public && (room.Phase == "lobby" || room.Phase == "over") {
+		h.startRound(room)
+	}
 	h.broadcastRoom(room)
 	return Binding{id, p.ID, p.Generation}, nil
 }
@@ -233,7 +265,7 @@ func (h *Hub) roomEvent(r *Room) Event {
 		p := r.Players[uint32(id)]
 		players = append(players, Event{"id": p.ID, "name": p.Name, "team": p.Team, "ready": p.Ready, "connected": p.Peer != nil || p.Bot, "bot": p.Bot, "kills": p.Kills, "deaths": p.Deaths, "score": p.Score})
 	}
-	return Event{"type": "room", "room": r.ID, "host": r.Host, "phase": r.Phase, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner}
+	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": r.Public, "host": r.Host, "phase": r.Phase, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
 	for _, p := range r.Players {
@@ -242,7 +274,10 @@ func (h *Hub) broadcast(r *Room, e Event) {
 		}
 	}
 }
-func (h *Hub) broadcastRoom(r *Room) { h.broadcast(r, h.roomEvent(r)) }
+func (h *Hub) broadcastRoom(r *Room) {
+	h.broadcast(r, h.roomEvent(r))
+	h.publishRoom(r)
+}
 func (h *Hub) bound(b Binding) (*Room, *Player) {
 	r := h.Rooms[b.Room]
 	if r == nil {
@@ -291,6 +326,7 @@ func (h *Hub) Leave(b Binding) {
 	h.broadcastRoom(r)
 	if humanCount(r) == 0 {
 		delete(h.Rooms, r.ID)
+		h.publishRoom(r)
 	}
 }
 func (h *Hub) ApplyInput(b Binding, in Input) {
@@ -324,7 +360,12 @@ func (h *Hub) Handle(b Binding, c Command) {
 	fail := func(s string) { p.Peer.Send(Event{"type": "error", "message": s}) }
 	switch c.Type {
 	case "ready":
-		if r.Phase == "lobby" || r.Phase == "over" {
+		if r.Public {
+			if c.Ready && (r.Phase == "lobby" || r.Phase == "over") {
+				h.startRound(r)
+				h.broadcastRoom(r)
+			}
+		} else if r.Phase == "lobby" || r.Phase == "over" {
 			p.Ready = c.Ready
 			h.broadcastRoom(r)
 		}
@@ -358,28 +399,15 @@ func (h *Hub) Handle(b Binding, c Command) {
 		if r.Phase != "lobby" && r.Phase != "over" {
 			return
 		}
-		for _, q := range r.Players {
-			if q.Peer != nil {
-				if !q.Ready {
+		if !r.Public {
+			for _, q := range r.Players {
+				if q.Peer != nil && !q.Ready {
 					fail("请等待所有玩家准备")
 					return
 				}
 			}
 		}
-		h.fillBots(r)
-		r.Scores = [2]int{}
-		r.Winner = -1
-		r.Phase = "countdown"
-		r.EndAt = h.Now + 3
-		for _, q := range r.Players {
-			q.Kills = 0
-			q.Deaths = 0
-			q.Score = 0
-			q.Input = Input{}
-			q.History = nil
-			h.spawn(r, q)
-		}
-		h.broadcast(r, Event{"type": "round-start", "countdown": 3})
+		h.startRound(r)
 		h.broadcastRoom(r)
 	case "equip":
 		for i, w := range Weapons {
@@ -407,6 +435,23 @@ func (h *Hub) Handle(b Binding, c Command) {
 	default:
 		fail("未知指令")
 	}
+}
+func (h *Hub) startRound(r *Room) {
+	h.fillBots(r)
+	r.Round++
+	r.Scores = [2]int{}
+	r.Winner = -1
+	r.Phase = "countdown"
+	r.EndAt = h.Now + 3
+	for _, q := range r.Players {
+		q.Kills = 0
+		q.Deaths = 0
+		q.Score = 0
+		q.Input = Input{}
+		q.History = nil
+		h.spawn(r, q)
+	}
+	h.broadcast(r, Event{"type": "round-start", "round": r.Round, "countdown": 3})
 }
 func (h *Hub) spawn(r *Room, p *Player) {
 	best := Spawns[0]
@@ -460,6 +505,7 @@ func (h *Hub) Tick(now time.Time) {
 		}
 		if humanCount(r) == 0 {
 			delete(h.Rooms, id)
+			h.publishRoom(r)
 			continue
 		}
 		if changed {
@@ -624,17 +670,19 @@ func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {
 	victim.RespawnAt = h.Now + 3
 	victim.Motion.Vel = Vec{}
 	killerID := uint32(0)
+	kills := 0
 	weapon := "fell"
 	if killer != nil {
 		killerID = killer.ID
 		weapon = Weapons[killer.Weapon].ID
 		killer.Kills++
+		kills = killer.Kills
 		killer.Score += 100
 		r.Scores[killer.Team]++
 	} else {
 		r.Scores[1-victim.Team]++
 	}
-	h.broadcast(r, Event{"type": "kill", "killer": killerID, "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores})
+	h.broadcast(r, Event{"type": "kill", "round": r.Round, "kills": kills, "killer": killerID, "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores})
 	if r.Scores[0] >= r.ScoreLimit || r.Scores[1] >= r.ScoreLimit {
 		h.end(r)
 	}
@@ -653,7 +701,7 @@ func (h *Hub) end(r *Room) {
 	for _, p := range r.Players {
 		p.Ready = p.Bot
 	}
-	h.broadcast(r, Event{"type": "round-end", "winner": r.Winner, "scores": r.Scores})
+	h.broadcast(r, Event{"type": "round-end", "round": r.Round, "winner": r.Winner, "scores": r.Scores})
 	h.broadcastRoom(r)
 }
 func (h *Hub) Info() Event {

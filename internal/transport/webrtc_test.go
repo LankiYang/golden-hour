@@ -22,7 +22,7 @@ type rtcTestClient struct {
 }
 
 // Real ICE/DTLS/SCTP, including the same HTTP offer exchange used by browsers.
-func dialRTC(t *testing.T, httpClient *http.Client, origin string, hello game.Hello) *rtcTestClient {
+func dialRTC(t *testing.T, httpClient *http.Client, origin, requestOrigin string, hello game.Hello) *rtcTestClient {
 	t.Helper()
 	settings := webrtc.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
@@ -75,8 +75,27 @@ func dialRTC(t *testing.T, httpClient *http.Client, origin string, hello game.He
 		t.Fatal("client ICE gathering timeout")
 	}
 	body, _ := json.Marshal(pc.LocalDescription())
+	preflight, err := http.NewRequest(http.MethodOptions, origin+"/api/rtc/offer", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight.Header.Set("Origin", requestOrigin)
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	preflight.Header.Set("Access-Control-Request-Headers", "content-type")
+	preflightResponse, err := httpClient.Do(preflight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflightResponse.Body.Close()
+	if preflightResponse.StatusCode != http.StatusNoContent ||
+		preflightResponse.Header.Get("Access-Control-Allow-Origin") != requestOrigin ||
+		preflightResponse.Header.Get("Access-Control-Allow-Methods") != http.MethodPost ||
+		!strings.EqualFold(preflightResponse.Header.Get("Access-Control-Allow-Headers"), "Content-Type") ||
+		preflightResponse.Header.Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("offer preflight: %s %v", preflightResponse.Status, preflightResponse.Header)
+	}
 	req, _ := http.NewRequest(http.MethodPost, origin+"/api/rtc/offer", bytes.NewReader(body))
-	req.Header.Set("Origin", origin)
+	req.Header.Set("Origin", requestOrigin)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -89,6 +108,9 @@ func dialRTC(t *testing.T, httpClient *http.Client, origin string, hello game.He
 	}
 	if resp.Header.Get("Content-Type") != "application/json" {
 		t.Fatal("SDP answer content type")
+	}
+	if resp.Header.Get("Access-Control-Allow-Origin") != requestOrigin || resp.Header.Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("SDP answer CORS policy: %v", resp.Header)
 	}
 	var answer webrtc.SessionDescription
 	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
@@ -155,7 +177,7 @@ func (c *rtcTestClient) ack(t *testing.T, id, seq uint32) {
 }
 
 func testRTCOnly(t *testing.T, httpClient *http.Client, origin string, hub *game.Hub) {
-	c := dialRTC(t, httpClient, origin, game.Hello{Type: "hello", Create: true, Name: "RTC solo"})
+	c := dialRTC(t, httpClient, origin, origin, game.Hello{Type: "hello", Create: true, Name: "RTC solo"})
 	defer c.close()
 	welcome := c.event(t, "welcome")
 	code, id := welcome["room"].(string), uint32(welcome["id"].(float64))
@@ -193,7 +215,7 @@ func testRTCOnly(t *testing.T, httpClient *http.Client, origin string, hub *game
 
 func testRTCOfferRejections(t *testing.T, httpClient *http.Client, origin string, server *Server) {
 	waitRTCEmpty(t, server)
-	invalid := dialRTC(t, httpClient, origin, game.Hello{Type: "hello", Room: "00000000"})
+	invalid := dialRTC(t, httpClient, origin, origin, game.Hello{Type: "hello", Room: "00000000"})
 	if e := invalid.event(t, "error"); e["message"] == "" {
 		t.Fatal("missing room rejection")
 	}

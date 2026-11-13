@@ -9,6 +9,7 @@ import {
   ADS,
 } from "./simulation.js";
 import { WEAPONS } from "./net.js";
+import { clearInputState } from "./desktop-input.js";
 
 // The bundle is used only for rendering, models, audio and weapon animation.
 // PvP simulation and authority live in the new client modules and Go server.
@@ -26,10 +27,26 @@ export class Engine extends EventTarget {
   }
   async ready() {
     if (this.gh) return;
-    const start = performance.now();
+    let last = performance.now(),
+      stage = "",
+      wasVisible = !document.hidden,
+      idleVisibleMs = 0;
     while (!window.GH?.ready) {
-      if (document.querySelector("#err") || performance.now() - start > 60000)
-        throw Error("3D 场景未能启动，请刷新页面并检查浏览器的 WebGL 支持。");
+      const now = performance.now();
+      const loading = document.querySelector("#ltxt")?.textContent || "";
+      const failure = document.querySelector("#err");
+      if (failure)
+        throw Error(failure.textContent || "3D 场景初始化失败。");
+      if (loading !== stage) {
+        stage = loading;
+        idleVisibleMs = 0;
+      } else if (!document.hidden && wasVisible) {
+        idleVisibleMs += Math.min(now - last, 1000);
+      }
+      last = now;
+      wasVisible = !document.hidden;
+      if (idleVisibleMs > 120000)
+        throw Error(`3D 场景在“${stage || "初始化"}”阶段长时间未完成，请检查浏览器的 WebGL 与显卡驱动支持。`);
       await new Promise((r) => setTimeout(r, 50));
     }
     this.gh = window.GH;
@@ -133,24 +150,36 @@ export class Engine extends EventTarget {
     };
     input.onLockChange = (locked) => {
       if (!locked) {
-        input.keys.clear();
-        input.down.clear();
+        this.releaseDrag();
+        clearInputState(input);
+        if (this.gh.G.state === "playing") this.pause();
       }
       this.dispatchEvent(new CustomEvent("lock", { detail: locked }));
     };
     input.lock = () => this.lock();
+    this.lockAttempt = 0;
     this.dragMode = false;
     this.dragActive = false;
+    this.dragPointer = null;
     this.controls = new AbortController();
     const opts = { signal: this.controls.signal };
-    const canvas = document.querySelector("#c");
+    const canvas = input.el;
     canvas.addEventListener(
       "pointerdown",
       (e) => {
-        if (!this.dragActive) return;
+        if (!this.dragActive || e.pointerType === "touch") return;
         this.dragging = true;
         this.lastPointer = { x: e.clientX, y: e.clientY };
+        this.dragPointer = e.pointerId;
         canvas.setPointerCapture(e.pointerId);
+      },
+      opts,
+    );
+    canvas.addEventListener(
+      "mousedown",
+      (e) => {
+        if (!this.dragActive) return;
+        e.preventDefault();
         input.keys.add("Mouse" + e.button);
         input.down.add("Mouse" + e.button);
       },
@@ -159,7 +188,7 @@ export class Engine extends EventTarget {
     canvas.addEventListener(
       "pointermove",
       (e) => {
-        if (this.dragActive && this.dragging) {
+        if (this.dragActive && this.dragging && e.pointerId === this.dragPointer) {
           input.mx += e.clientX - this.lastPointer.x;
           input.my += e.clientY - this.lastPointer.y;
           this.lastPointer = { x: e.clientX, y: e.clientY };
@@ -167,49 +196,18 @@ export class Engine extends EventTarget {
       },
       opts,
     );
-    const release = () => {
-      this.dragging = false;
-      for (const key of ["Mouse0", "Mouse1", "Mouse2"]) {
-        input.keys.delete(key);
-        input.up.add(key);
-      }
-    };
-    canvas.addEventListener("pointerup", release, opts);
-    canvas.addEventListener("pointercancel", release, opts);
-    addEventListener(
-      "keydown",
-      (e) => {
-        if (
-          this.dragActive &&
-          [
-            "Tab",
-            "Space",
-            "ArrowUp",
-            "ArrowDown",
-            "ArrowLeft",
-            "ArrowRight",
-          ].includes(e.code)
-        )
-          e.preventDefault();
-        if (e.code === "Escape" && this.dragActive) {
-          this.dragActive = false;
-          release();
-          this.dispatchEvent(new CustomEvent("lock", { detail: false }));
-        }
-      },
-      opts,
-    );
-    addEventListener(
-      "blur",
-      () => {
-        if (this.dragActive) {
-          this.dragActive = false;
-          release();
-          this.dispatchEvent(new CustomEvent("lock", { detail: false }));
-        }
-      },
-      opts,
-    );
+    canvas.addEventListener("pointerup", (e) => {
+      if (e.pointerId === this.dragPointer) this.releaseDrag();
+    }, opts);
+    canvas.addEventListener("mouseup", (e) => {
+      if (!this.dragActive) return;
+      const key = "Mouse" + e.button;
+      if (input.keys.delete(key)) input.up.add(key);
+    }, opts);
+    for (const type of ["pointercancel", "lostpointercapture"])
+      canvas.addEventListener(type, (e) => {
+        if (e.pointerId === this.dragPointer) input.onLockChange(false);
+      }, opts);
     ctx.hud.show("menu");
     ctx.hud.menus.go("online");
     this.gh.G.state = "menu";
@@ -241,17 +239,31 @@ export class Engine extends EventTarget {
     this.input.lock();
   }
   async lock() {
-    if (!this.active) return;
+    if (!this.active || this.gh.G.state !== "playing") return;
     this.ctx.audio.init();
+    if (globalThis.GHTouch?.enabled) {
+      this.releaseDrag();
+      this.dragActive = false;
+      globalThis.GHTouch.activate();
+      return;
+    }
     if (this.input.locked) return;
     if (this.dragMode) {
       this.enableDrag();
       return;
     }
+    const attempt = ++this.lockAttempt;
+    this.input.allowLock = true;
+    this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     try {
       await this.input.el.requestPointerLock();
+      if (attempt !== this.lockAttempt && this.gh.G.state !== "playing") this.input.unlock();
     } catch {
-      this.dispatchEvent(new CustomEvent("lockerror"));
+      // A rejected request from before blur must not auto-resume drag mode.
+      if (attempt === this.lockAttempt && this.active && this.gh.G.state === "playing") {
+        if (document.hidden || !document.hasFocus()) this.pause();
+        else this.dispatchEvent(new CustomEvent("lockerror"));
+      }
     }
   }
   enableDrag() {
@@ -260,6 +272,19 @@ export class Engine extends EventTarget {
     this.input.el.tabIndex = 0;
     this.input.el.focus({ preventScroll: true });
     this.dispatchEvent(new CustomEvent("lock", { detail: true }));
+  }
+  releaseDrag() {
+    this.dragging = false;
+    this.lastPointer = null;
+    const pointer = this.dragPointer;
+    this.dragPointer = null;
+    if (pointer !== null && pointer !== undefined &&
+        this.input.el.hasPointerCapture(pointer))
+      this.input.el.releasePointerCapture(pointer);
+    for (let button = 0; button <= 4; button++) {
+      const key = "Mouse" + button;
+      if (this.input.keys.delete(key)) this.input.up.add(key);
+    }
   }
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
@@ -276,19 +301,19 @@ export class Engine extends EventTarget {
   }
   readInput() {
     const k = this.input.keys,
-      has = (...codes) => codes.some((c) => k.has(c));
+      has = (...codes) => codes.some((c) => k.has(c) || this.input.touchKeys.has(c));
     const enabled =
       !!this.net.writer &&
-      (this.input.locked || this.dragActive) &&
+      (this.input.locked || this.input.touchActive || this.dragActive) &&
       this.phase === "live" &&
       this.player.alive;
     return {
       seq: ++this.seq,
       forward: enabled
-        ? Number(has("KeyW", "ArrowUp")) - Number(has("KeyS", "ArrowDown"))
+        ? clamp(Number(has("KeyW", "ArrowUp")) - Number(has("KeyS", "ArrowDown")) + this.input.touchForward, -1, 1)
         : 0,
       right: enabled
-        ? Number(has("KeyD", "ArrowRight")) - Number(has("KeyA", "ArrowLeft"))
+        ? clamp(Number(has("KeyD", "ArrowRight")) - Number(has("KeyA", "ArrowLeft")) + this.input.touchRight, -1, 1)
         : 0,
       yaw: this.player.yaw,
       pitch: this.player.pitch,
@@ -303,14 +328,14 @@ export class Engine extends EventTarget {
   update(dt, ars) {
     const p = this.player;
     if (!this.predicted) return;
-    if (this.input.locked || this.dragActive) {
+    if (this.input.locked || this.input.touchActive || this.dragActive) {
       const sens =
         0.0022 *
         this.ctx.settings.sens *
         (1 + (this.ctx.settings.adsSens - 1) * p.adsK);
-      p.yaw -= this.input.mx * sens;
+      p.yaw -= (this.input.mx + this.input.touchMx) * sens;
       p.pitch = clamp(
-        p.pitch - this.input.my * sens * (this.ctx.settings.invertY ? -1 : 1),
+        p.pitch - (this.input.my + this.input.touchMy) * sens * (this.ctx.settings.invertY ? -1 : 1),
         -1.5,
         1.5,
       );
@@ -338,7 +363,7 @@ export class Engine extends EventTarget {
     p.stance = m.crouch ? "crouch" : "stand";
     p.mode = "normal";
     p.speed = Math.hypot(m.vx, m.vz);
-    p.sprinting = this.input.keys.has("ShiftLeft") && p.speed > 5;
+    p.sprinting = this.input.held("ShiftLeft") && p.speed > 5;
     p.stepPhase += dt * p.speed * 1.2;
     const sy = Math.sin(p.yaw),
       cy = Math.cos(p.yaw);
@@ -349,7 +374,7 @@ export class Engine extends EventTarget {
       !!this.net.writer &&
       this.phase === "live" &&
       p.alive &&
-      (this.input.locked || this.dragActive);
+      (this.input.locked || this.input.touchActive || this.dragActive);
     this.renderRemotes(dt);
   }
   snapshot(s) {
@@ -452,11 +477,17 @@ export class Engine extends EventTarget {
   }
   pause() {
     if (!this.active) return;
-    this.dragActive = false;
-    this.input.keys.clear();
-    this.input.down.clear();
     this.gh.G.state = "paused";
     this.gh.G.timeScale = 1;
+    this.lockAttempt++;
+    this.input.allowLock = false;
+    this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
+    this.dragActive = false;
+    this.releaseDrag();
+    globalThis.GHTouch?.deactivate();
+    this.input.enabled = false;
+    clearInputState(this.input);
+    this.input.unlock();
     this.ctx.hud.show("pause");
   }
   syncActors(s) {
@@ -641,7 +672,12 @@ export class Engine extends EventTarget {
     if (!this.active) return;
     this.active = false;
     document.body.classList.remove("online-session");
+    this.lockAttempt++;
+    this.input.allowLock = false;
+    this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     this.dragActive = false;
+    this.releaseDrag();
+    clearInputState(this.input);
     this.controls.abort();
     this.input.unlock();
     for (const r of this.remotes.values()) r.rig.root.removeFromParent();

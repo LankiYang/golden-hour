@@ -122,6 +122,35 @@ function mockTransport(t, { ready, open, write, close, modernDatagrams = false }
 const hello = { name: "test", create: true };
 const config = { url: "https://localhost:8443/connect" };
 
+test("quick welcome pins reconnect to the accepted room; expired resume cannot rematch", async (t) => {
+  const hellos = [];
+  const transports = mockTransport(t, {
+    write: (transport, event) => {
+      if (event.type === "hello") {
+        hellos.push(event);
+        transport.event(event.resume
+          ? { type: "error", message: "恢复凭证已过期" }
+          : { type: "welcome", id: 7, room: "ABCD1234", resume: "test-session" });
+      }
+      if (event.type === "leave") transport.event({ type: "left" });
+    },
+  });
+  const connection = new Connection();
+  await connection.connect({ name: "test", quick: true }, config);
+  assert.equal(connection.hello.quick, false);
+  assert.equal(connection.hello.create, false);
+  assert.equal(connection.hello.room, "ABCD1234");
+  assert.equal(connection.hello.resume, "test-session");
+  await assert.rejects(connection.connect(connection.hello, config), error => error.application && /过期/.test(error.message));
+  assert.deepEqual(hellos, [
+    { name: "test", quick: true, type: "hello" },
+    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", type: "hello" },
+  ]);
+  assert.equal(transports.length, 2);
+  transports[0].close();
+  await connection.leave();
+});
+
 for (const stage of ["TLS", "stream creation", "hello write", "welcome"]) {
   test(`connection deadline also bounds ${stage} and permits retry`, { timeout: 2000 }, async (t) => {
     const pending = () => new Promise(() => {});

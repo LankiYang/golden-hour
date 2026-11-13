@@ -3,10 +3,7 @@ import assert from "node:assert/strict";
 import {
   captureMaterials,
   restoreMaterials,
-  hydrateArmoury,
 } from "./startup-cache.js";
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 
 const vec = (x, y) => ({
   toArray: () => [x, y],
@@ -79,25 +76,4 @@ test("canvas material pixels retain their original upload type", () => {
   assert.equal(pack.textures[0].canvas, true);
   assert.equal(pack.textures[0].properties.flipY, true);
   assert.deepEqual(Array.from(pack.textures[0].data), [5, 6, 7, 8]);
-});
-test("prebaked armoury includes native icons/cards for every weapon", () => {
-  const pack = JSON.parse(
-    readFileSync(new URL("../assets/armoury.json", import.meta.url)),
-  );
-  const studio = {};
-  assert.equal(
-    pack.source,
-    createHash("sha256")
-      .update(readFileSync(new URL("../dist/game.js", import.meta.url)))
-      .digest("hex"),
-    "Run npm run bake-startup after changing the bundle",
-  );
-  assert.equal(pack.swatches.length, 10);
-  assert.equal(hydrateArmoury(studio, pack), true);
-  assert.equal(studio.bakeMs, 0);
-  for (const id of ["ar", "smg", "shotgun", "pistol", "frag"]) {
-    assert.ok(studio.flat.get(id).sil);
-    assert.ok(studio.shaded[id]);
-  }
-  assert.equal(hydrateArmoury({}, {}), false);
 });

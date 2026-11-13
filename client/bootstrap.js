@@ -1,3 +1,10 @@
+import "./touch-controls.js";
+import { installDesktopInput } from "./desktop-input.js";
+import {
+  createWebGLContext,
+  installWebGLRecovery,
+} from "./webgl-context.js";
+
 import {
   readCache,
   writeCache,
@@ -5,22 +12,47 @@ import {
   restoreMaterials,
   hydrateArmoury,
 } from "./startup-cache.js";
+import { startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
 
 const base = new URL("../", import.meta.url);
 const version = document.documentElement.dataset.bundle || "development";
 const baking = new URLSearchParams(location.search).has("bake");
+const policy = startupPolicy({
+  coarse: matchMedia("(pointer: coarse)").matches,
+  mobile: navigator.userAgentData?.mobile,
+  userAgent: navigator.userAgent,
+  platform: navigator.platform,
+  maxTouchPoints: navigator.maxTouchPoints,
+});
 const key = `materials-v1:${version}`;
 const shaderJobs = [];
 const stats = {
   version,
   materials: "miss",
+  resourceProfile: policy.mobile ? "mobile" : "desktop",
   armoury: "fallback",
   cacheReadMs: 0,
   shaderJobs: 0,
+  shaderErrors: 0,
 };
 const start = performance.now();
 const boot = (globalThis.GHBoot = {
   stats,
+  createWebGLContext,
+  policy,
+  limitTextureData(data, width, height) {
+    return limitTextureData(data, width, height, policy.textureLimit);
+  },
+  limitTextureCanvas(canvas) {
+    if (!canvas?.width || !canvas.height ||
+        Math.max(canvas.width, canvas.height) <= policy.textureLimit) return canvas;
+    const [width, height] = textureSize(canvas.width, canvas.height, policy.textureLimit);
+    const reduced = document.createElement("canvas");
+    reduced.width = width;
+    reduced.height = height;
+    reduced.getContext("2d").drawImage(canvas, 0, 0, width, height);
+    return reduced;
+  },
   materials: null,
   armoury: null,
   swatches: new Map(),
@@ -46,7 +78,7 @@ const boot = (globalThis.GHBoot = {
     return canvas;
   },
   captureMaterials(value) {
-    this.pendingMaterials = value;
+    if (policy.cacheMaterials) this.pendingMaterials = value;
   },
   restoreMaterials(create, anisotropy) {
     if (!this.materials) return null;
@@ -72,10 +104,20 @@ const boot = (globalThis.GHBoot = {
   },
   trackShader(job) {
     stats.shaderJobs++;
-    shaderJobs.push(Promise.resolve(job).catch(() => {}));
+    shaderJobs.push(Promise.resolve(job).then(
+      () => null,
+      (error) => {
+        const failure = error instanceof Error ? error : Error(String(error));
+        stats.shaderErrors++;
+        stats.lastShaderError = failure.message.slice(0, 200);
+        return failure;
+      },
+    ));
   },
   async finishShaders() {
-    await Promise.all(shaderJobs.splice(0));
+    const results = await Promise.all(shaderJobs.splice(0));
+    const failure = results.find((result) => result !== null);
+    if (failure) throw failure;
   },
 });
 // Browser HTTP cache can fetch/parse the stable, versioned bundle while local
@@ -89,7 +131,7 @@ document.head.append(preload);
 if (!baking) {
   await Promise.allSettled([
     Promise.race([
-      readCache(key),
+      policy.cacheMaterials ? readCache(key) : Promise.resolve(null),
       new Promise((resolve) => setTimeout(resolve, 1200)),
     ]).then((value) => {
       boot.materials = value || null;
@@ -125,7 +167,9 @@ document.body.append(script);
 await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
-if (!baking && boot.pendingMaterials) {
+const desktop = installDesktopInput(globalThis.GH);
+installWebGLRecovery(globalThis.GH, desktop.suspend);
+if (!baking && policy.cacheMaterials && boot.pendingMaterials) {
   const save = () => {
     try {
       const pack = captureMaterials(boot.pendingMaterials);

@@ -54,17 +54,21 @@ func New(hub *game.Hub, c Config) *Server {
 		MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIncomingData: 256 << 10,
 	}}
 	mux.HandleFunc("/connect", s.connect)
-	mux.HandleFunc("/api/rtc/offer", s.rtc.offer)
-	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/rtc/offer", s.api(http.MethodPost, s.rtc.offer))
+	mux.HandleFunc("/api/config", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate,
 			"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers}})
-	})
-	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/health", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		info := hub.Info()
 		info["transports"] = []string{"webtransport", "webrtc"}
 		s.json(w, info)
-	})
+	}))
+	mux.HandleFunc("/api/rooms", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		s.json(w, hub.PublicRooms())
+	}))
+	mux.HandleFunc("/api/rooms/events", s.api(http.MethodGet, s.roomsEvents))
 	assets, err := loadStatic(c.Root)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
@@ -88,6 +92,51 @@ func New(hub *game.Hub, c Config) *Server {
 func (s *Server) json(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+// Only these API handlers grant CORS access; static assets and transport
+// upgrades retain their own access policy.
+func (s *Server) api(method string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		origin := r.Header.Get("Origin")
+		if r.Method == http.MethodOptions {
+			w.Header().Add("Vary", "Access-Control-Request-Method")
+			w.Header().Add("Vary", "Access-Control-Request-Headers")
+			if !s.originOK(r) || r.Header.Get("Access-Control-Request-Method") != method {
+				http.Error(w, "preflight not allowed", http.StatusForbidden)
+				return
+			}
+			for _, headers := range r.Header.Values("Access-Control-Request-Headers") {
+				for _, header := range strings.Split(headers, ",") {
+					if method != http.MethodPost || !strings.EqualFold(strings.TrimSpace(header), "Content-Type") {
+						http.Error(w, "preflight headers not allowed", http.StatusForbidden)
+						return
+					}
+				}
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", method)
+			if method == http.MethodPost {
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if origin != "" && !s.originOK(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		if r.Method != method {
+			w.Header().Set("Allow", method)
+			http.Error(w, method+" required", http.StatusMethodNotAllowed)
+			return
+		}
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		}
+		next(w, r)
+	}
 }
 func (s *Server) originOK(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
@@ -130,6 +179,54 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 }
+func (s *Server) roomsEvents(w http.ResponseWriter, r *http.Request) {
+	changes, cancel, ok := s.Hub.WatchRooms()
+	if !ok {
+		http.Error(w, "too many room watchers", http.StatusServiceUnavailable)
+		return
+	}
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	write := func() bool {
+		payload, err := json.Marshal(s.Hub.PublicRooms())
+		if err != nil {
+			return false
+		}
+		if _, err = fmt.Fprintf(w, "event: rooms\ndata: %s\n\n", payload); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !write() {
+		return
+	}
+	heartbeat := time.NewTicker(20 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changes:
+			if !write() {
+				return
+			}
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
 func (s *Server) Close() {
 	s.rtc.close()
 	s.WT.Close()

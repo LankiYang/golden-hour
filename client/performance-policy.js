@@ -1,3 +1,42 @@
+// In-app WebViews may report a fine pointer even on phones. Choose the startup
+// budget before constructing any renderer or reading the desktop pixel cache.
+export function startupPolicy({
+  coarse = false, mobile = false, userAgent = "", platform = "", maxTouchPoints = 0,
+} = {}) {
+  const handheld = coarse || mobile || /Android|iPhone|iPad|iPod/i.test(userAgent)
+    || (platform === "MacIntel" && maxTouchPoints > 1);
+  return {
+    mobile: handheld,
+    cacheMaterials: !handheld,
+    textureLimit: handheld ? 512 : Infinity,
+    cubeSize: handheld ? 128 : 256,
+  };
+}
+
+export function textureSize(width, height, limit) {
+  const scale = Math.min(1, limit / Math.max(width, height));
+  return [Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale))];
+}
+
+// Sample packed RGBA maps without color conversion (normals/roughness are data).
+export function limitTextureData(data, width, height, limit) {
+  if (Math.max(width, height) <= limit) return null;
+  const [w, h] = textureSize(width, height, limit);
+  const pixels = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const row = Math.min(height - 1, Math.floor((y + 0.5) * height / h)) * width;
+    for (let x = 0; x < w; x++) {
+      const source = (row + Math.min(width - 1, Math.floor((x + 0.5) * width / w))) * 4;
+      const target = (y * w + x) * 4;
+      pixels[target] = data[source];
+      pixels[target + 1] = data[source + 1];
+      pixels[target + 2] = data[source + 2];
+      pixels[target + 3] = data[source + 3];
+    }
+  }
+  return { data: pixels, width: w, height: h };
+}
+
 // Only sustained slow gameplay can lower automatic quality. Startup, menus,
 // hidden tabs and manually selected presets must never trigger a downgrade.
 export class AdaptiveQuality {

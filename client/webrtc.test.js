@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Connection } from "./net.js";
 import { RTCTransport } from "./webrtc.js";
+import { loadApiConfig } from "./api-config.js";
 
 function fixture(t, { gather = true, open = true, offerStatus = 200, pendingFetch = false } = {}) {
   const peers = [], offers = [], transports = [];
@@ -165,4 +166,40 @@ test("a canceled WT attempt cannot replace a newer RTC connection", async t => {
   assert.equal(connection.metrics.transport, "webrtc");
   assert.equal(connection.id, 17);
   await connection.leave();
+});
+
+test("Toy RTC uses its approved API backend even from a versioned iframe path", async t => {
+  const { peers, offers } = fixture(t);
+  globalThis.location = {
+    href: "https://www.bilibilitoy.com/toy/golden-hour/v7/index.html",
+    origin: "https://www.bilibilitoy.com",
+  };
+  const approved = await loadApiConfig("https://114.66.0.56:8008", location.href, async () => ({
+    ok: true, json: async () => ({ rtc: { url: "/api/rtc/offer" } }),
+  }));
+  const rtc = new RTCTransport(approved.rtc);
+  await rtc.ready;
+  assert.equal(offers[0].url.href, "https://114.66.0.56:8008/api/rtc/offer");
+  assert.equal(offers[0].init.redirect, "error");
+  assert.equal(offers[0].init.credentials, "omit");
+  assert.equal(peers[0].remoteDescription.type, "answer");
+  rtc.close();
+  await rtc.closed;
+  assert.ok(peers[0].didClose);
+});
+
+test("unapproved or mutated signaling targets send no SDP and release the peer", async t => {
+  const { peers, offers } = fixture(t);
+  const approved = await loadApiConfig("https://114.66.0.56:8008", location.href, async () => ({
+    ok: true, json: async () => ({ rtc: { url: "/api/rtc/offer" } }),
+  }));
+  approved.rtc.url = "https://other.test/api/rtc/offer";
+  for (const config of [approved.rtc, { url: "https://other.test/api/rtc/offer", origin: "https://other.test" }]) {
+    const rtc = new RTCTransport(config);
+    await assert.rejects(rtc.ready, /批准/);
+    await rtc.closed;
+    assert.ok(rtc.pc.didClose);
+  }
+  assert.equal(offers.length, 0);
+  assert.equal(peers.length, 2);
 });

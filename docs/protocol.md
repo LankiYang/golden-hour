@@ -1,6 +1,6 @@
 # Golden Hour PvP protocol v1
 
-Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1.3. WebRTC DataChannel is the fallback when the browser lacks WebTransport or its connection fails. Both terminate at the same authoritative Go hub; players using different transports can share rooms. TCP HTTPS serves the page, config and WebRTC signaling; localhost development additionally serves HTTP on 8080. No WebSocket or polling transport is used.
+Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1.3. WebRTC DataChannel is the fallback when the browser lacks WebTransport or its connection fails. Both terminate at the same authoritative Go hub; players using different transports can share rooms. TCP HTTPS serves the page, config, room directory and WebRTC signaling; localhost development additionally serves HTTP on 8080. Public-room discovery uses SSE; simulation does not use SSE, WebSocket or polling.
 
 ## Lifecycle and authority
 
@@ -46,6 +46,8 @@ Client → server examples:
 
 ```json
 {"type":"hello","name":"Alpha","create":true}
+{"type":"hello","name":"Alpha","create":true,"public":true}
+{"type":"hello","name":"Bravo","quick":true}
 {"type":"hello","name":"Bravo","room":"A1B2C3D4"}
 {"type":"hello","room":"A1B2C3D4","resume":"<private credential>"}
 {"type":"ready","ready":true}
@@ -58,9 +60,30 @@ Client → server examples:
 {"type":"leave"}
 ```
 
-`start` requires the host and all connected humans ready. Both teams always contain five actors: filler bots are ready automatically, so a solo host can start. Human joins replace filler bots on the assigned team; leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
+Private-room `start` requires the host and all connected humans ready. Both teams always contain five actors: filler bots are ready automatically, so a solo host can start. Public rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
 
-Server event types: `welcome`, `room`, `round-start`, `live`, `spawn`, `shot`, `reload`, `equipped`, `damage`, `kill`, `round-end`, `pong`, `left`, `error`. Events are ordered. `room` is the full ten-seat membership, readiness, host and rules view. Each member includes `bot`; filler bots have `bot:true, connected:true`. A disconnected human retains `bot:false, connected:false` while AI temporarily controls their actor. `left` confirms removal before session closure. Slow readers are disconnected without blocking the simulation.
+Server event types: `welcome`, `room`, `round-start`, `live`, `spawn`, `shot`, `reload`, `equipped`, `damage`, `kill`, `round-end`, `pong`, `left`, `error`. Events are ordered. `room` is the full ten-seat membership, readiness, host and rules view, including boolean `public`. Each member includes `bot`; filler bots have `bot:true, connected:true`. A disconnected human retains `bot:false, connected:false` while AI temporarily controls their actor. `left` confirms removal before session closure. Slow readers are disconnected without blocking the simulation.
+
+`room`, `round-start`, `kill` and `round-end` include the monotonically increasing room-local `round` number (zero before the first round). `kill.kills` is the killer's absolute kill count within that round, or zero for an environmental death. The Toy cumulative ledger credits only reliable kills for the local player and uses `(room, round, kills)` as a high-water mark; binary render snapshots never earn a second credit. After a resumed `welcome`, the first room view establishes a new baseline so temporary AI kills are not backfilled. These additions do not change the binary protocol version or datagram layout.
+
+
+## Public room directory and quick join
+
+`hello.quick:true` atomically selects and occupies a joinable public room while holding the hub lock. Candidates must have a connected human and fewer than ten reserved human seats; fuller rooms take priority, then older creation time and room code. If no candidate exists, quick join creates one public room and immediately starts its countdown with filler bots. `create:true` without `public:true` retains private-room behavior; explicit room-code joins never fall back to another room. Public rooms in lobby/over also start a countdown when joined.
+
+Resume credentials take precedence over quick/create flags. An expired or unknown credential returns a session error, never a fresh match. After welcome, the browser caches the assigned room and resume credential with `quick:false, create:false`. Disconnected human seats remain reserved for 20 seconds, including for directory capacity and matchmaking.
+
+`GET /api/rooms` returns the current directory:
+
+```json
+{"type":"rooms","rooms":[{"room":"A1B2C3D4","hostName":"Alpha","phase":"live","humans":2,"bots":8,"capacity":10,"joinable":true}]}
+```
+
+Only public rooms with at least one connected human appear. `humans` includes grace-period reserved seats; `bots` counts filler actors, not AI temporarily controlling a disconnected human. Full rooms remain listed with `joinable:false`. No player IDs, full rosters or resume credentials are included; `hostName` is the public display name. Private means unlisted, not access-controlled: a known room code still permits joining.
+
+`GET /api/rooms/events` streams the same payload in named `event: rooms` SSE messages, immediately and whenever visible summary fields change. Twenty-second comment heartbeats keep the stream alive. Simulation ticks and readiness changes alone do not publish the directory. Each watcher has a coalescing one-slot notification channel; at most 128 watchers are accepted, and request cancellation unregisters the watcher. Both routes reuse exact-Origin CORS validation and disable caching.
+
+The browser subscribes only while the unjoined hall is visible and foregrounded, closes on leaving/background/join, and receives a fresh snapshot on return. URLs are built from the locally approved HTML backend origin, not an origin supplied by remote directory data. A failed directory connection leaves quick join and room-code join available; self-signed cross-site deployments retain the manual browser-trust workflow.
 
 ## Input datagrams
 

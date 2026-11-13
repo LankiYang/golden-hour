@@ -1,0 +1,199 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { installDesktopInput } from "./desktop-input.js";
+import { Engine } from "./engine.js";
+
+function fixture() {
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  doc.defaultView = win;
+  doc.hidden = false;
+  doc.hasFocus = () => true;
+  doc.pointerLockElement = null;
+  const canvas = new EventTarget();
+  canvas.ownerDocument = doc;
+  canvas.style = {};
+  const captures = new Set();
+  canvas.setPointerCapture = (id) => captures.add(id);
+  canvas.hasPointerCapture = (id) => captures.has(id);
+  canvas.releasePointerCapture = (id) => captures.delete(id);
+  canvas.focus = () => {};
+  const input = {
+    el: canvas, enabled: true, locked: false,
+    keys: new Set(), down: new Set(), up: new Set(),
+    touchKeys: new Set(), touchDown: new Set(), touchUp: new Set(),
+    mx: 0, my: 0, wheel: 0,
+    touchForward: 0, touchRight: 0, touchMx: 0, touchMy: 0, touchActive: false,
+    unlock() { this.locked = false; doc.pointerLockElement = null; },
+  };
+  const pages = [];
+  const gh = {
+    G: { state: "playing", timeScale: 1 },
+    debug: { input, ctx: { hud: { show: (page) => pages.push(page) }, audio: { init() {} }, match: {} } },
+  };
+  const desktop = installDesktopInput(gh);
+  return { win, doc, canvas, input, gh, desktop, captures, pages };
+}
+
+function key(win, code, modifiers = {}, target) {
+  const event = new Event("keydown", { cancelable: true });
+  Object.assign(event, { code, ...modifiers });
+  if (target) event.composedPath = () => [target];
+  win.dispatchEvent(event);
+  return event;
+}
+
+function dirty(input) {
+  for (const field of ["keys", "down", "up", "touchKeys", "touchDown", "touchUp"])
+    input[field].add("Mouse0");
+  for (const field of ["mx", "my", "wheel", "touchForward", "touchRight", "touchMx", "touchMy"])
+    input[field] = 9;
+  input.touchActive = true;
+}
+
+function assertClean(input) {
+  for (const field of ["keys", "down", "up", "touchKeys", "touchDown", "touchUp"])
+    assert.equal(input[field].size, 0, field);
+  for (const field of ["mx", "my", "wheel", "touchForward", "touchRight", "touchMx", "touchMy"])
+    assert.equal(input[field], 0, field);
+  assert.equal(input.touchActive, false);
+}
+
+test("gameplay bookmark and selection chords are cancelled without hiding game key events", () => {
+  const { win, input } = fixture();
+  const delivered = [];
+  win.addEventListener("keydown", (event) => delivered.push(event.code));
+  for (const [code, modifiers] of [
+    ["KeyD", { ctrlKey: true }],
+    ["KeyS", { ctrlKey: true, shiftKey: true }],
+    ["KeyD", { ctrlKey: true, repeat: true }],
+    ["Tab", {}], ["Space", {}], ["ArrowUp", {}],
+  ]) {
+    const event = key(win, code, modifiers);
+    assert.equal(event.defaultPrevented, true, code);
+    assert.equal(input.acceptKeyboard(event), true, code);
+  }
+  assert.deepEqual(delivered, ["KeyD", "KeyS", "KeyD", "Tab", "Space", "ArrowUp"]);
+});
+
+test("menus, editable controls and browser escape chords retain default behavior", () => {
+  const { win, input, gh } = fixture();
+  for (const [code, modifiers] of [
+    ["F11", {}], ["F12", { repeat: true }],
+    ["KeyW", { ctrlKey: true }], ["KeyT", { ctrlKey: true, shiftKey: true }],
+    ["KeyR", { ctrlKey: true }], ["KeyD", { altKey: true }],
+    ["KeyD", { metaKey: true }],
+  ]) {
+    const event = key(win, code, modifiers);
+    assert.equal(event.defaultPrevented, false, code);
+    assert.equal(input.acceptKeyboard(event), false, code);
+  }
+  for (const target of [{ closest: () => ({}) }, { isContentEditable: true }]) {
+    const event = key(win, "KeyD", { ctrlKey: true }, target);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(input.acceptKeyboard(event), false);
+  }
+  gh.G.state = "menu";
+  const event = key(win, "KeyD", { ctrlKey: true });
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(input.acceptKeyboard(event), false);
+});
+
+test("blur, hidden pages, pagehide and Escape discard every physical and touch input edge", () => {
+  for (const cause of ["blur", "visibilitychange", "pagehide", "Escape", "pointerlockchange"]) {
+    const { win, doc, input, gh, pages } = fixture();
+    dirty(input);
+    input.locked = cause === "pointerlockchange";
+    if (cause === "visibilitychange") {
+      doc.hidden = true;
+      doc.dispatchEvent(new Event(cause));
+    } else if (cause === "pointerlockchange") doc.dispatchEvent(new Event(cause));
+    else if (cause === "Escape") assert.equal(key(win, cause).defaultPrevented, false);
+    else win.dispatchEvent(new Event(cause));
+    assert.equal(gh.G.state, "paused", cause);
+    assertClean(input);
+    assert.deepEqual(pages, ["pause"]);
+    doc.hidden = false;
+    win.dispatchEvent(new Event("focus"));
+    doc.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(gh.G.state, "paused", "focus alone must not resume");
+    gh.G.state = "playing"; // Explicit continue action.
+    assert.equal(key(win, "KeyW").defaultPrevented, true);
+    assert.equal(input.acceptKeyboard(key(win, "KeyD")), true);
+  }
+});
+
+test("canvas auxiliary clicks, wheel and page drags are suppressed only during gameplay", () => {
+  const { canvas, gh } = fixture();
+  for (const type of ["mousedown", "auxclick", "contextmenu", "wheel", "dragstart", "selectstart"]) {
+    const event = new Event(type, { cancelable: true });
+    canvas.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true, type);
+  }
+  gh.G.state = "paused";
+  const event = new Event("auxclick", { cancelable: true });
+  canvas.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, false);
+});
+
+test("online pause releases drag capture and all five mouse buttons before continuing", () => {
+  const { gh, input, canvas, captures } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragMode: true,
+    dragActive: true, dragging: true, dragPointer: 7, lastPointer: { x: 30, y: 40 } });
+  canvas.setPointerCapture(7);
+  dirty(input);
+  for (let button = 0; button <= 4; button++) input.keys.add("Mouse" + button);
+  engine.pause();
+  assert.equal(gh.G.state, "paused");
+  assert.equal(engine.dragActive, false);
+  assert.equal(engine.dragging, false);
+  assert.equal(engine.lastPointer, null);
+  assert.equal(captures.size, 0);
+  assertClean(input);
+  gh.G.state = "playing";
+  engine.enableDrag();
+  assert.equal(engine.dragActive, true);
+  assert.equal(engine.dragging, false);
+  assertClean(input);
+});
+
+test("a pointer-lock rejection after pause cannot resume online drag aiming", async () => {
+  const { gh, input, canvas } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  let rejectLock;
+  canvas.requestPointerLock = () => new Promise((resolve, reject) => { rejectLock = reject; });
+  let fallback = 0;
+  engine.addEventListener("lockerror", () => fallback++);
+  const request = engine.lock();
+  engine.pause();
+  rejectLock(Error("focus lost"));
+  await request;
+  assert.equal(fallback, 0);
+  assert.equal(gh.G.state, "paused");
+  assertClean(input);
+});
+
+test("a lock request rejected without focus returns the current match to its pause menu", async () => {
+  const { gh, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  doc.hasFocus = () => false;
+  canvas.requestPointerLock = () => Promise.reject(Error("Document not focused"));
+  let fallback = 0;
+  engine.addEventListener("lockerror", () => fallback++);
+  const previous = globalThis.document;
+  globalThis.document = doc;
+  try {
+    dirty(input);
+    await engine.lock();
+    assert.equal(gh.G.state, "paused");
+    assert.deepEqual(pages, ["pause"]);
+    assert.equal(fallback, 0);
+    assertClean(input);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});

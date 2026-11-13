@@ -1,9 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AdaptiveQuality } from "./performance-policy.js";
+import { AdaptiveQuality, startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
 import { World, motion } from "./simulation.js";
 import { encodeInput } from "./net.js";
+
+test("phone WebViews use a bounded startup even when they report a fine pointer", () => {
+  for (const environment of [
+    { userAgent: "Mozilla/5.0 (Linux; Android 13) BiliApp/8.0", coarse: false },
+    { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" },
+    { platform: "MacIntel", maxTouchPoints: 5 },
+    { mobile: true },
+    { coarse: true },
+  ]) {
+    const policy = startupPolicy(environment);
+    assert.equal(policy.mobile, true);
+    assert.equal(policy.cacheMaterials, false, "never clone the desktop pixel cache on phones");
+    assert.ok(policy.textureLimit <= 512);
+  }
+  const desktop = startupPolicy({ platform: "Win32", maxTouchPoints: 10, coarse: false });
+  assert.equal(desktop.mobile, false, "a touch-capable desktop with a mouse is not a phone");
+  assert.equal(desktop.cacheMaterials, true);
+  assert.equal(limitTextureData(new Uint8Array(4), 1, 1, desktop.textureLimit), null);
+});
+
+test("mobile material reduction preserves RGBA data channels and source views", () => {
+  const source = new Uint8Array(40).subarray(4, 36);
+  for (let i = 0; i < source.length; i++) source[i] = i;
+  const before = source.slice();
+  const result = limitTextureData(source, 4, 2, 2);
+  assert.deepEqual([result.width, result.height], [2, 1]);
+  assert.deepEqual([...result.data], [20, 21, 22, 23, 28, 29, 30, 31]);
+  assert.deepEqual(source, before, "normal/roughness inputs remain unmodified");
+  assert.equal(limitTextureData(source, 4, 2, 4), null, "the limit itself is allowed");
+});
+
+test("texture budgets retain aspect ratio and cannot collapse thin textures", () => {
+  assert.deepEqual(textureSize(1280, 720, 512), [512, 288]);
+  assert.deepEqual(textureSize(1, 2048, 512), [1, 512]);
+  assert.deepEqual(textureSize(256, 128, 512), [256, 128]);
+});
 
 test("binary input matches Go wire fixture and safely reuses a buffer", () => {
   const input = {

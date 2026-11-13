@@ -1,8 +1,16 @@
 import { Connection } from "./net.js";
 import { Engine } from "./engine.js";
+import { loadApiConfig, invitationText, copyInvitation } from "./api-config.js";
+import { RoomDirectory, joinHello } from "./lobby.js";
+import { ToyAccount } from "./toy-account.js";
+import { OnlineKills } from "./online-kills.js";
+import { installToyMenus } from "./toy-menu.js";
+import { installTrainingKills } from "./training-kills.js";
 
 const net = new Connection();
 const engine = new Engine(net);
+const account = new ToyAccount();
+const onlineKills = new OnlineKills(account);
 const query = new URLSearchParams(location.search);
 let lastRosterAt = 0;
 let room = null,
@@ -40,10 +48,13 @@ const page = menus._page(
   <header class="topbar"><button class="backb" data-nav data-act="online-back">‹ <span>返回</span></button><h2>联机作战</h2><span class="online-mode">暮色酒店 · 团队死斗 · 先到 40 分</span></header>
   <div class="online-layout">
     <div class="online-commands">
-      <div class="sech"><span id="online-section">好友房间</span><span id="online-members">5 对 5</span></div>
+      <div class="sech"><span id="online-section">公共房间大厅</span><span id="online-members">5 对 5</span></div>
       <div id="online-connect">
-        <label class="row online-field" for="online-name"><span>干员呼号</span><input id="online-name" maxlength="20" autocomplete="nickname" placeholder="输入呼号" data-nav></label>
-        <button class="nv primary" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>›</em></button>
+        <div class="row online-field"><span>干员呼号</span><strong id="online-name" data-toy-name>匿名干员</strong></div>
+        <button class="nv primary" id="online-quick" data-nav data-act="online-quick"><b>快速加入</b><em>立即进入战场 ›</em></button>
+        <p class="online-connect-hint">优先加入正在进行的公开对局；没有空位时自动创建，补齐人机后立即开战。</p>
+        <label class="row online-field" for="online-visibility"><span>房间可见性</span><select id="online-visibility" data-nav><option value="public">公开 · 自动开战</option><option value="private">私人 · 邀请码加入</option></select></label>
+        <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>按所选可见性 ›</em></button>
         <label class="row online-field" for="online-code"><span>房间码</span><input id="online-code" maxlength="8" autocomplete="off" placeholder="8 位房间码" data-nav></label>
         <button class="nv" id="online-join" data-nav data-act="online-join"><b>加入好友</b><em>输入房间码 ›</em></button>
       </div>
@@ -51,21 +62,40 @@ const page = menus._page(
         <div class="online-room-code"><span>邀请代码</span><strong id="online-room-code"></strong></div>
         <button class="nv primary" id="online-ready" data-nav data-act="online-ready"><b>准备</b><em>✓</em></button>
         <button class="nv" id="online-start" data-nav data-act="online-start"><b>开始对局</b><em>房主部署 ›</em></button>
+        <button class="nv primary" id="online-next" data-nav data-act="online-next" hidden><b>再来一局</b><em>当前房间立即开战 ›</em></button>
         <button class="nv" id="online-resume" data-nav data-act="online-resume" hidden><b>返回战场</b><em>›</em></button>
         <button class="nv" data-nav data-act="online-invite"><b>邀请好友</b><em id="online-invite-label">复制邀请链接 ↗</em></button>
+        <label id="online-invite-manual" hidden>请手动复制邀请内容：<textarea id="online-invite-text" readonly rows="4" data-nav style="width:100%;user-select:text;text-transform:none"></textarea></label>
       </div>
       <button class="nv" data-nav data-act="online-gunsmith"><b>枪匠</b><em id="online-loadout">使用当前装备 ›</em></button>
       <button class="nv" id="online-leave" data-nav data-act="online-leave" hidden><b>退出房间</b><em>返回主菜单</em></button>
-      <p id="online-status" role="status">创建房间，邀请好友加入。空位自动由人机补齐。</p>
+      <p id="online-status" role="status">快速加入即可开战；私人房间支持邀请码与房主部署。</p>
       <p id="online-error" role="alert" hidden></p>
+      <p id="online-trust" hidden>跨站连接未完成，可能与网络、服务器、跨域设置或证书信任有关；这不代表已确认是证书错误。<a id="online-trust-link" target="_blank" rel="noopener noreferrer" data-nav>打开服务器页面 / 信任证书 ↗</a>。如浏览器显示证书提示，请核对服务器地址并手动确认，然后回到游戏再次点击创建或加入。换证后可能需要重新确认；游戏无法绕过浏览器证书校验。</p>
     </div>
     <div class="online-squad">
-      <div id="online-brief"><div class="kicker">SOLSTICE HOTEL · SKY LOBBY · 47F</div><h3>并肩<span>作战</span></h3><div class="online-versus">5 <i>v</i> 5</div><div class="sech">团队死斗 / TEAM DEATHMATCH</div><p>双方各 5 名干员，先获得 40 次击杀的队伍获胜。</p><p>空位自动填充人机，好友加入后接替人机席位。一个人也可以部署。</p><p>前往枪匠配置武器，准备后由房主开始对局。</p></div>
+      <div id="online-hall">
+        <div class="kicker">PUBLIC ROOMS · 公开战场</div>
+        <div class="sech online-hall-heading"><span>实时房间列表</span><button class="btn" id="online-refresh" data-nav data-act="online-refresh">刷新连接</button></div>
+        <p id="online-directory-status" role="status">正在获取公开房间…</p>
+        <p id="online-directory-trust" hidden>列表不可用不代表已确认是证书错误。<a id="online-directory-trust-link" target="_blank" rel="noopener noreferrer" data-nav>打开服务器页面 / 检查证书 ↗</a>。如浏览器提示证书问题，请核对地址并手动确认，再刷新连接。快速加入与邀请码仍可尝试。</p>
+        <div id="online-list" class="online-room-list" aria-label="公开房间"></div>
+        <p class="online-fill">5 对 5 · 先到 40 分 · 真人加入接替人机。公开房间直接开战；私人房间由房主部署。可前往枪匠配置武器。</p>
+      </div>
       <div id="online-roster" hidden><div class="sech"><span id="online-phase">编队准备</span><span>真人优先 · 自动补位</span></div><h3 id="online-result" hidden></h3><div class="tbl" id="online-teams"></div><div class="online-team-actions"><button class="btn" id="online-team-a" data-nav data-act="online-team-a">加入先锋</button><button class="btn" id="online-team-b" data-nav data-act="online-team-b">加入余烬</button></div><p class="online-fill">人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打</p></div>
     </div>
   </div>
   <footer class="legend"><span><kbd>↑</kbd><kbd>↓</kbd> 导航</span><span><kbd>ENTER</kbd> 选择</span><span><kbd>ESC</kbd> 返回</span></footer>`,
 );
+const directory = new RoomDirectory({
+  origin: document.documentElement.dataset.apiOrigin,
+  pageURL: location.href,
+  onChange: renderDirectory,
+});
+function syncDirectory() {
+  directory.setActive(menus.page === "online" && !menus.root.classList.contains("hidden") && !room && !busy && !document.hidden);
+}
+document.addEventListener("visibilitychange", syncDirectory);
 page.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-act]");
   if (button) menus._act(button.dataset.act);
@@ -73,7 +103,7 @@ page.addEventListener("click", (event) => {
 // Text fields must receive WASD, space and enter without menu navigation.
 const originalKey = menus._key;
 menus._key = function (event) {
-  if (this.page === "online" && event.target.matches("input")) {
+  if (this.page === "online" && event.target.matches("input, textarea, select, a")) {
     if (event.code === "Escape") {
       event.preventDefault();
       event.target.blur();
@@ -81,7 +111,7 @@ menus._key = function (event) {
     }
     if (event.code === "Enter" && event.target.id === "online-code") {
       event.preventDefault();
-      join(false);
+      join("code");
     }
     return;
   }
@@ -96,6 +126,12 @@ menus.go = function (name, force) {
     first?.focus({ preventScroll: true });
     updateLoadout();
   }
+  syncDirectory();
+};
+const originalHide = menus._hide;
+menus._hide = function (...args) {
+  originalHide.apply(this, args);
+  syncDirectory();
 };
 const originalBack = menus.back;
 menus.back = function () {
@@ -116,6 +152,11 @@ menus.back = function () {
 };
 const originalAct = menus._act;
 menus._act = function (action, direction) {
+  if (action?.startsWith("online-room:")) {
+    this.cb.sound("click");
+    join("code", action.slice("online-room:".length));
+    return;
+  }
   if (actions[action]) {
     this.cb.sound("click");
     actions[action]();
@@ -138,6 +179,16 @@ const dragButton = roomButton.cloneNode(true);
 dragButton.dataset.act = "online-drag";
 dragButton.innerHTML = "<b>拖动瞄准</b><em>当前窗口的备用操作</em>";
 menus.pages.pause.querySelector(".vnav").append(dragButton);
+const toyMenus = installToyMenus({ account, engine });
+const trainingKills = installTrainingKills({ gh: engine.gh, account, isOnline: () => engine.active });
+function saveKills() {
+  trainingKills.sample();
+  void account.flush();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) saveKills();
+});
+addEventListener("pagehide", saveKills);
 
 function updateLoadout() {
   const names = {
@@ -187,35 +238,77 @@ async function command(value) {
     error(e.message);
   }
 }
-async function join(create) {
+function setJoinBusy() {
+  for (const id of ["online-quick", "online-create", "online-join", "online-visibility", "online-refresh"])
+    $(id).disabled = busy;
+  for (const button of $("online-list").querySelectorAll("button"))
+    button.disabled = busy || button.dataset.joinable !== "true";
+}
+function renderDirectory({ state, rooms, message, trustURL }) {
+  label("online-directory-status", state === "loading"
+    ? "正在获取公开房间…"
+    : state === "offline" ? message
+      : rooms.length ? `${rooms.length} 个公开房间 · 实时更新` : "暂无公开房间。点击快速加入，自动创建并立即开战。");
+  visible("online-directory-trust", !!trustURL);
+  if (trustURL) $("online-directory-trust-link").href = trustURL;
+  const list = $("online-list");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+  list.replaceChildren();
+  const phases = { lobby: "即将开战", countdown: "开战倒计时", live: "对局进行中", over: "等待再战" };
+  for (const summary of rooms) {
+    const entry = document.createElement("section");
+    entry.className = "online-room-entry";
+    const info = document.createElement("div");
+    const host = document.createElement("b");
+    host.textContent = summary.hostName + " 的房间";
+    const details = document.createElement("span");
+    details.textContent = `${phases[summary.phase]} · ${summary.humans} 真人 / ${summary.bots} 人机 · ${summary.humans}/${summary.capacity} 席`;
+    const code = document.createElement("small");
+    code.textContent = "房间码 " + summary.room;
+    info.append(host, details, code);
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.dataset.nav = "";
+    button.dataset.act = "online-room:" + summary.room;
+    button.dataset.joinable = String(summary.joinable);
+    button.disabled = busy || !summary.joinable;
+    button.textContent = summary.joinable ? "加入战场 ›" : "真人已满";
+    entry.append(info, button);
+    list.append(entry);
+  }
+  if (focused) {
+    const next = [...list.querySelectorAll("button")].find((button) => button.dataset.act === focused && !button.disabled);
+    (next || $("online-quick")).focus({ preventScroll: true });
+  }
+}
+async function join(mode, listedCode) {
   if (busy || room) return;
-  const code = $("online-code").value.trim().toUpperCase();
-  if (!create && !/^[A-F0-9]{8}$/.test(code))
+  const code = (listedCode || $("online-code").value).trim().toUpperCase();
+  if (mode === "code" && !/^[A-F0-9]{8}$/.test(code))
     return error("请输入完整的 8 位房间码。");
   busy = true;
-  $("online-create").disabled = $("online-join").disabled = true;
+  setJoinBusy();
+  syncDirectory();
   visible("online-error", false);
+  visible("online-trust", false);
   status("正在连接战场…");
   try {
     net.checkSupport();
-    const response = await fetch("/api/config", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) throw Error("联机服务未启动，请通过 Go 服务打开游戏。");
-    const config = await response.json();
+    await toyMenus.authorize();
+    const config = await loadApiConfig(document.documentElement.dataset.apiOrigin, location.href);
     if (query.get("transport") === "webrtc") config.preferredTransport = "webrtc";
     await engine.enter(ctx.settings.primary);
-    const name = $("online-name").value.trim() || "干员";
-    try {
-      localStorage.setItem("gh-pvp-name", name);
-    } catch {}
-    await net.connect({ name, room: create ? "" : code, create }, config);
-    await net.send({ type: "equip", weapon: ctx.settings.primary });
+    const name = account.state.authenticated ? account.state.nickname : "匿名干员";
+    await net.connect(joinHello(mode, name, code, $("online-visibility").value === "public"), config);
+    await command({ type: "equip", weapon: ctx.settings.primary });
     roomButton.hidden = false;
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";
   } catch (e) {
     error(e.message);
+    if (e.trustURL) {
+      $("online-trust-link").href = e.trustURL;
+      visible("online-trust", true);
+    }
     status("连接未完成");
     await net.leave();
     engine.exit();
@@ -224,41 +317,55 @@ async function join(create) {
     openRoom();
   } finally {
     busy = false;
-    $("online-create").disabled = $("online-join").disabled = false;
+    setJoinBusy();
+    syncDirectory();
   }
 }
 async function leave() {
   await net.leave();
+  onlineKills.reset();
+  void account.flush();
   engine.exit();
+  toyMenus.render();
   room = null;
   returnPage = null;
   roomButton.hidden = dragButton.hidden = true;
   menus.pages.pause.querySelector("h1").textContent = "已暂停";
   visible("online-error", false);
+  visible("online-trust", false);
+  visible("online-invite-manual", false);
   renderRoom();
   menus.go("main");
   status("已退出房间。空位由人机接替。");
 }
 async function invite() {
-  const url = new URL(location.href);
-  url.search = "";
-  url.searchParams.set("room", room.room);
-  try {
-    await navigator.clipboard.writeText(url.href);
-    label("online-invite-label", "已复制 ✓");
-  } catch {
-    status("邀请链接：" + url.href);
+  const text = invitationText(location.href, room.room, document.documentElement.dataset.shareUrl);
+  const copied = await copyInvitation(text);
+  visible("online-invite-manual", !copied);
+  label("online-invite-label", copied ? "已复制 ✓" : "请手动复制下方内容");
+  if (!copied) {
+    $("online-invite-text").value = text;
+    $("online-invite-text").focus();
+    $("online-invite-text").select();
+    status("浏览器未允许自动复制；请手动复制邀请内容。");
   }
 }
 const actions = {
-  online: openRoom,
+  online: async () => {
+    await toyMenus.authorize();
+    openRoom();
+  },
   deploy: async () => {
+    await toyMenus.authorize();
     if (room) await leave();
     originalAct.call(menus, "deploy", 1);
   },
   "online-back": () => menus.back(),
-  "online-create": () => join(true),
-  "online-join": () => join(false),
+  "online-quick": () => join("quick"),
+  "online-create": () => join("create"),
+  "online-join": () => join("code"),
+  "online-refresh": () => directory.retry(),
+  "online-next": () => command({ type: "ready", ready: true }),
   "online-ready": () => command({ type: "ready", ready: !current()?.ready }),
   "online-start": () => command({ type: "start" }),
   "online-team-a": () => command({ type: "team", team: 0 }),
@@ -274,11 +381,12 @@ const actions = {
 };
 function renderRoom() {
   visible("online-connect", !room);
-  visible("online-brief", !room);
+  visible("online-hall", !room);
+  syncDirectory();
   for (const id of ["online-room", "online-roster", "online-leave"])
     visible(id, !!room);
   if (!room) {
-    label("online-section", "好友房间");
+    label("online-section", "公共房间大厅");
     label("online-members", "5 对 5");
     return;
   }
@@ -286,7 +394,7 @@ function renderRoom() {
     active = inMatch();
   if (menus.page === "online") menus.root.dataset.bg = "dim";
   const humans = room.players.filter((p) => !p.bot).length;
-  label("online-section", room.host === net.id ? "房主 · 编队" : "好友 · 编队");
+  label("online-section", room.public ? "公开战场" : room.host === net.id ? "私人房主 · 编队" : "私人房间 · 编队");
   label("online-members", `${humans} 真人 / ${10 - humans} 人机`);
   label("online-room-code", room.room);
   label(
@@ -336,8 +444,9 @@ function renderRoom() {
     }
     table.append(section);
   }
-  visible("online-ready", !active);
-  visible("online-start", !active && room.host === net.id);
+  visible("online-ready", !active && !room.public);
+  visible("online-start", !active && !room.public && room.host === net.id);
+  visible("online-next", !!room.public && !active);
   visible("online-resume", active);
   $("online-ready").querySelector("b").textContent = me?.ready
     ? "取消准备"
@@ -359,9 +468,11 @@ function renderRoom() {
   status(
     active
       ? "战场持续运行，空位由人机补齐。"
-      : me?.ready
-        ? "你已准备。等待房主部署。"
-        : "请准备。一个人也能开始，双方空位由人机补齐。",
+      : room.public
+        ? "点击再来一局，留在当前公开房间立即开战。"
+        : me?.ready
+          ? "你已准备。等待房主部署。"
+          : "请准备。一个人也能开始，双方空位由人机补齐。",
   );
 }
 net.addEventListener("status", ({ detail }) => {
@@ -371,11 +482,12 @@ net.addEventListener("status", ({ detail }) => {
 net.addEventListener("error", ({ detail }) => error(detail));
 net.addEventListener("event", ({ detail: e }) => {
   engine.event(e);
+  onlineKills.event(e, net.id);
   if (e.type === "error") return error(e.message);
   if (e.type === "welcome") visible("online-error", false);
   if (e.type === "room") {
     room = e;
-    if (room.phase === "over") {
+    if (room.phase === "over" && !busy) {
       engine.gh.G.state = "menu";
       ctx.hud.show("menu");
       menus.go("online");
@@ -416,8 +528,5 @@ engine.addEventListener("lock", ({ detail: locked }) => {
 setInterval(() => {
   if (net.writer) command({ type: "ping", nonce: performance.now() });
 }, 1500);
-try {
-  $("online-name").value = localStorage.getItem("gh-pvp-name") || "干员";
-} catch {}
 $("online-code").value = (query.get("room") || "").toUpperCase();
 if (query.has("room") || query.has("pvp")) openRoom();

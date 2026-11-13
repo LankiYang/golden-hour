@@ -1,4 +1,5 @@
 import { AdaptiveQuality } from "./performance-policy.js";
+import { contextDiagnostics } from "./webgl-context.js";
 
 // Local diagnostics only: no uploads, no extra RAF loop and bounded storage.
 const report = document.createElement("output");
@@ -12,6 +13,7 @@ async function install() {
     gfx = d.gfx,
     renderer = gfx.renderer;
   const gl = renderer.getContext();
+  const webglVersion = gl.getParameter(gl.VERSION);
   const startup = document.createElement("output");
   startup.id = "gh-startup";
   startup.hidden = true;
@@ -27,13 +29,9 @@ async function install() {
   };
   startup.textContent = JSON.stringify(startupState);
   document.body.append(startup);
-  const extension = gl.getExtension("WEBGL_debug_renderer_info");
-  const gpu = extension
-    ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
-    : gl.getParameter(gl.RENDERER);
-  const software = /swiftshader|llvmpipe|software rasterizer|softpipe/i.test(
-    gpu,
-  );
+  let device = contextDiagnostics(renderer.domElement);
+  let gpu = device.renderer || "浏览器未公开显卡型号";
+  let software = device.software;
   const policy = new AdaptiveQuality(performance.now());
   const samples = new Float32Array(600);
   let used = 0,
@@ -60,6 +58,7 @@ async function install() {
   gfx.setQuality = (value) => {
     const thin =
       software ||
+      globalThis.GHBoot?.policy.mobile ||
       navigator.hardwareConcurrency <= 4 ||
       navigator.deviceMemory <= 4;
     const target = value === "auto" ? (thin ? "low" : "medium") : value;
@@ -67,10 +66,18 @@ async function install() {
       apply(target);
     policy.reset(performance.now());
   };
+  // An old desktop/high preset must not rebuild large targets just after the
+  // bounded mobile boot. Explicit graphics changes during this visit still work.
+  if (globalThis.GHBoot?.policy.mobile) d.ctx.settings.quality = "auto";
   gfx.setQuality(d.ctx.settings.quality);
 
   const render = gfx.render;
   gfx.render = function (dt) {
+    if (gl.isContextLost()) {
+      renderMs = 0;
+      reset();
+      return;
+    }
     const now = performance.now(),
       mode = GH.G.state;
     if (mode !== lastMode || document.hidden) {
@@ -115,6 +122,9 @@ async function install() {
     updatePhysics.call(this, dt);
   };
   setInterval(() => {
+    device = contextDiagnostics(renderer.domElement);
+    gpu = device.renderer || "浏览器未公开显卡型号";
+    software = device.software;
     startup.textContent = JSON.stringify(startupState);
     const values = Array.from(samples.subarray(0, used)).sort((a, b) => a - b);
     const mean = used ? values.reduce((a, b) => a + b, 0) / used : 0;
@@ -127,7 +137,8 @@ async function install() {
       renderSubmitMs: +renderMs.toFixed(2),
       gpu,
       software,
-      webgl: gl.getParameter(gl.VERSION),
+      context: device,
+      webgl: webglVersion,
       automatic: d.ctx.settings.quality === "auto",
       quality: gfx.quality,
       scale: gfx.q.scale,
@@ -153,7 +164,11 @@ async function install() {
         status.className = "gh-device";
         panel.append(status);
       }
-      status.textContent = `${software ? "软件渲染" : "显卡加速"} · ${state.fps} FPS · ${state.buffer.join(" × ")} · ${state.automatic ? "自动 / " : ""}${{ low: "低", medium: "中", high: "高", ultra: "极高" }[state.quality]}\n${gpu}\n本次加载 ${(startupState.readyMs / 1000).toFixed(1)} 秒${startupState.cache?.materials === "hit" ? " · 本地材质缓存" : ""}${startupState.cache?.armoury === "prebaked" ? " · 预生成武器图像" : ""}`;
+      const acceleration = software === true ? "软件渲染" : software === false ? "显卡加速" : "渲染器类型未公开";
+      const contextState = device.status === "failed" ? " · 显卡资源恢复失败"
+        : device.status === "lost" || device.status === "restoring" ? " · 显卡上下文恢复中"
+        : device.restoreCount ? " · 显卡上下文已恢复" : "";
+      status.textContent = `${acceleration}${contextState} · ${state.fps} FPS · ${state.buffer.join(" × ")} · ${state.automatic ? "自动 / " : ""}${{ low: "低", medium: "中", high: "高", ultra: "极高" }[state.quality]}\n${gpu}\nWebGL 策略：${device.strategy || "未公开"} · ${device.powerPreference || "浏览器默认"}\n本次加载 ${(startupState.readyMs / 1000).toFixed(1)} 秒${startupState.cache?.materials === "hit" ? " · 本地材质缓存" : ""}${startupState.cache?.armoury === "prebaked" ? " · 预生成武器图像" : ""}`;
       status.style.overflowWrap = "anywhere";
     }
     const next = policy.observe({

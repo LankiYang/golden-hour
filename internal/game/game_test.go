@@ -170,6 +170,47 @@ func TestShootingOcclusionFireRateAndScore(t *testing.T) {
 		t.Fatal("shot accepted after round ended")
 	}
 }
+
+func TestKillProgressAcrossRoundsAndResume(t *testing.T) {
+	h, a, b, r := pair(t)
+	h.startRound(r)
+	firstRound := r.Round
+	live(h, r)
+	r.ScoreLimit = 2
+	p, q := r.Players[a.ID], r.Players[b.ID]
+	peer := p.Peer.(*testPeer)
+	h.kill(r, q, p, false)
+	h.spawn(r, q)
+	h.kill(r, q, p, false)
+	var progress []Event
+	for _, event := range peer.events {
+		if event["type"] == "kill" && event["killer"] == p.ID {
+			progress = append(progress, event)
+		}
+	}
+	if firstRound == 0 || len(progress) != 2 || progress[0]["round"] != firstRound || progress[1]["round"] != firstRound || progress[0]["kills"] != 1 || progress[1]["kills"] != 2 || r.Phase != "over" {
+		t.Fatalf("invalid round-scoped kill progress: round=%d events=%v phase=%s", firstRound, progress, r.Phase)
+	}
+	h.Disconnect(a)
+	resumed := &testPeer{}
+	if _, err := h.Join(Hello{Room: r.ID, Resume: p.Token}, resumed); err != nil {
+		t.Fatal(err)
+	}
+	view := h.roomEvent(r)
+	if view["round"] != firstRound || p.Kills != 2 {
+		t.Fatal("resume changed kill baseline or round identity")
+	}
+	h.startRound(r)
+	if r.Round != firstRound+1 || p.Kills != 0 {
+		t.Fatal("rematch did not reset the counter under a new round identity")
+	}
+	live(h, r)
+	h.kill(r, q, p, false)
+	last := resumed.events[len(resumed.events)-1]
+	if last["type"] != "kill" || last["round"] != r.Round || last["kills"] != 1 {
+		t.Fatalf("rematch reused old progress: %v", last)
+	}
+}
 func TestFriendlyFireProtectionReloadRespawn(t *testing.T) {
 	h, a, b, r := pair(t)
 	live(h, r)

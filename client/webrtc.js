@@ -1,3 +1,5 @@
+import { rtcSignalingURL } from "./api-config.js";
+
 // Present the same two lanes as WebTransport so prediction, rooms and combat
 // share one protocol. ICE/DTLS/SCTP connect to the Go server, never a peer player.
 export class RTCTransport {
@@ -71,15 +73,16 @@ export class RTCTransport {
     });
   }
   async connect(config) {
+    const url = rtcSignalingURL(config, location.href);
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
     await this.until(this.pc, "icegatheringstatechange", () => this.pc.iceGatheringState === "complete");
-    const url = new URL(config.url, location.href);
-    if (url.origin !== location.origin) throw Error("WebRTC 信令必须使用当前游戏服务器。");
+    // Approval is bound by the config loader, never read from remote JSON.
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(this.pc.localDescription), signal: this.abort.signal,
       cache: "no-store",
+      credentials: "omit", redirect: "error",
     });
     if (!response.ok) throw Error("WebRTC 服务连接失败，请稍后重试。");
     await this.pc.setRemoteDescription(await response.json());

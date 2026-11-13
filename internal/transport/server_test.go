@@ -11,7 +11,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,8 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	webtransport "github.com/quic-go/webtransport-go"
 )
+
+const toyTestOrigin = "https://www.bilibilitoy.com"
 
 type client struct {
 	transport *webtransport.Transport
@@ -91,7 +95,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(hub, Config{Addr: addr, PublicURL: origin, Root: root, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin}})
+	s := New(hub, Config{Addr: addr, PublicURL: origin, Root: root, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin, toyTestOrigin}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -184,7 +188,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	resume := welcome["resume"].(string)
 	var b reliableClient
 	if mixed {
-		b = dialRTC(t, httpClient, origin, game.Hello{Type: "hello", Room: code, Name: "Bob"})
+		b = dialRTC(t, httpClient, origin, toyTestOrigin, game.Hello{Type: "hello", Room: code, Name: "Bob"})
 	} else {
 		b = dial(game.Hello{Type: "hello", Room: code, Name: "Bob"})
 	}
@@ -290,7 +294,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	a.close()
 	var restored reliableClient
 	if mixed {
-		restored = dialRTC(t, httpClient, origin, game.Hello{Type: "hello", Room: code, Resume: resume})
+		restored = dialRTC(t, httpClient, origin, origin, game.Hello{Type: "hello", Room: code, Resume: resume})
 	} else {
 		restored = dial(game.Hello{Type: "hello", Room: code, Resume: resume})
 	}
@@ -323,4 +327,175 @@ func runTransportMatch(t *testing.T, mixed bool) {
 		testRTCOfferRejections(t, httpClient, origin, s)
 	}
 	t.Logf("real HTTP/3: room %s, two players, input/snapshot datagrams, server hit/kill, winner, resume and origin rejection verified", code)
+}
+
+func TestAPICORS(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := &game.World{}
+	world.Build()
+	origin := "https://hotel.example:8008"
+	server := New(game.NewHub(world), Config{
+		PublicURL: origin,
+		Root:      root,
+		TLS:       &tls.Config{MinVersion: tls.VersionTLS13},
+		Origins:   []string{toyTestOrigin},
+	})
+	request := func(t *testing.T, method, path, requestOrigin, preflightMethod, preflightHeaders string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, origin+path, strings.NewReader(`{}`))
+		if requestOrigin != "" {
+			req.Header.Set("Origin", requestOrigin)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if preflightMethod != "" {
+			req.Header.Set("Access-Control-Request-Method", preflightMethod)
+		}
+		if preflightHeaders != "" {
+			req.Header.Set("Access-Control-Request-Headers", preflightHeaders)
+		}
+		out := httptest.NewRecorder()
+		server.TCP.Handler.ServeHTTP(out, req)
+		if out.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Fatal("CORS must not authorize credentials")
+		}
+		return out
+	}
+	assertVary := func(t *testing.T, out *httptest.ResponseRecorder, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			found := false
+			for _, value := range out.Header().Values("Vary") {
+				for _, token := range strings.Split(value, ",") {
+					found = found || strings.EqualFold(strings.TrimSpace(token), name)
+				}
+			}
+			if !found {
+				t.Errorf("Vary missing %s: %v", name, out.Header().Values("Vary"))
+			}
+		}
+	}
+	for _, path := range []string{"/api/config", "/api/health"} {
+		for _, requestOrigin := range []string{"", origin, toyTestOrigin} {
+			t.Run("GET "+path+" "+requestOrigin, func(t *testing.T) {
+				out := request(t, http.MethodGet, path, requestOrigin, "", "")
+				if out.Code != http.StatusOK || out.Header().Get("Content-Type") != "application/json" {
+					t.Fatalf("API GET: %d %v", out.Code, out.Header())
+				}
+				if got := out.Header().Get("Access-Control-Allow-Origin"); got != requestOrigin {
+					t.Fatalf("allow origin %q, want %q", got, requestOrigin)
+				}
+				assertVary(t, out, "Origin")
+				var payload map[string]any
+				if err := json.Unmarshal(out.Body.Bytes(), &payload); err != nil {
+					t.Fatal(err)
+				}
+				if path == "/api/config" {
+					rtc, ok := payload["rtc"].(map[string]any)
+					if !ok || rtc["url"] != "/api/rtc/offer" || payload["url"] != origin+"/connect" {
+						t.Fatalf("invalid transport configuration: %v", payload)
+					}
+				} else if transports, ok := payload["transports"].([]any); !ok || len(transports) != 2 {
+					t.Fatalf("missing health transport information: %v", payload)
+				}
+			})
+		}
+	}
+	for _, tc := range []struct {
+		path, method, headers string
+	}{
+		{"/api/config", http.MethodGet, ""},
+		{"/api/health", http.MethodGet, ""},
+		{"/api/rtc/offer", http.MethodPost, "content-type"},
+		{"/api/rtc/offer", http.MethodPost, "CoNtEnT-TyPe"},
+	} {
+		t.Run("preflight "+tc.path+" "+tc.headers, func(t *testing.T) {
+			out := request(t, http.MethodOptions, tc.path, toyTestOrigin, tc.method, tc.headers)
+			if out.Code != http.StatusNoContent || out.Body.Len() != 0 {
+				t.Fatalf("preflight: %d %s", out.Code, out.Body.String())
+			}
+			if out.Header().Get("Access-Control-Allow-Origin") != toyTestOrigin || out.Header().Get("Access-Control-Allow-Methods") != tc.method {
+				t.Fatalf("invalid preflight grant: %v", out.Header())
+			}
+			if tc.headers != "" && !strings.EqualFold(out.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+				t.Fatalf("JSON header not permitted: %v", out.Header())
+			}
+			assertVary(t, out, "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers")
+		})
+	}
+	for _, deniedOrigin := range []string{"null", "https://unrelated.example", toyTestOrigin + ".evil.example", "https://evilbilibilitoy.com", "http://www.bilibilitoy.com", origin + ".evil.example"} {
+		for _, tc := range []struct {
+			method, path, preflightMethod, headers string
+		}{
+			{http.MethodGet, "/api/config", "", ""},
+			{http.MethodGet, "/api/health", "", ""},
+			{http.MethodPost, "/api/rtc/offer", "", ""},
+			{http.MethodOptions, "/api/rtc/offer", http.MethodPost, "Content-Type"},
+		} {
+			t.Run("reject "+tc.method+" "+tc.path+" "+deniedOrigin, func(t *testing.T) {
+				out := request(t, tc.method, tc.path, deniedOrigin, tc.preflightMethod, tc.headers)
+				if out.Code != http.StatusForbidden || out.Header().Get("Access-Control-Allow-Origin") != "" {
+					t.Fatalf("unapproved origin: %d %v", out.Code, out.Header())
+				}
+				assertVary(t, out, "Origin")
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name, method, path, requestOrigin, preflightMethod, headers string
+		status                                                   int
+	}{
+		{"missing preflight origin", http.MethodOptions, "/api/rtc/offer", "", http.MethodPost, "Content-Type", http.StatusForbidden},
+		{"missing preflight method", http.MethodOptions, "/api/rtc/offer", toyTestOrigin, "", "Content-Type", http.StatusForbidden},
+		{"wrong offer method", http.MethodOptions, "/api/rtc/offer", toyTestOrigin, http.MethodGet, "", http.StatusForbidden},
+		{"wrong config method", http.MethodOptions, "/api/config", toyTestOrigin, http.MethodPost, "Content-Type", http.StatusForbidden},
+		{"authorization header", http.MethodOptions, "/api/rtc/offer", toyTestOrigin, http.MethodPost, "Authorization", http.StatusForbidden},
+		{"extra header", http.MethodOptions, "/api/rtc/offer", toyTestOrigin, http.MethodPost, "Content-Type, X-Token", http.StatusForbidden},
+		{"GET custom header", http.MethodOptions, "/api/health", toyTestOrigin, http.MethodGet, "X-Token", http.StatusForbidden},
+		{"offer GET", http.MethodGet, "/api/rtc/offer", toyTestOrigin, "", "", http.StatusMethodNotAllowed},
+		{"config POST", http.MethodPost, "/api/config", toyTestOrigin, "", "", http.StatusMethodNotAllowed},
+		{"health DELETE", http.MethodDelete, "/api/health", toyTestOrigin, "", "", http.StatusMethodNotAllowed},
+		{"missing offer origin", http.MethodPost, "/api/rtc/offer", "", "", "", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := request(t, tc.method, tc.path, tc.requestOrigin, tc.preflightMethod, tc.headers)
+			if out.Code != tc.status || out.Header().Get("Access-Control-Allow-Origin") != "" || out.Header().Get("Access-Control-Allow-Methods") != "" || out.Header().Get("Access-Control-Allow-Headers") != "" {
+				t.Fatalf("unauthorized CORS request: %d %v", out.Code, out.Header())
+			}
+			assertVary(t, out, "Origin")
+			if tc.method == http.MethodOptions {
+				assertVary(t, out, "Access-Control-Request-Method", "Access-Control-Request-Headers")
+			}
+		})
+	}
+	t.Run("invalid offer remains a readable business rejection", func(t *testing.T) {
+		out := request(t, http.MethodPost, "/api/rtc/offer", toyTestOrigin, "", "")
+		if out.Code != http.StatusBadRequest || out.Header().Get("Access-Control-Allow-Origin") != toyTestOrigin {
+			t.Fatalf("invalid SDP response: %d %v", out.Code, out.Header())
+		}
+	})
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/", http.StatusOK},
+		{"/client/net.js", http.StatusOK},
+		{"/.git/config", http.StatusNotFound},
+		{"/.local/dev-key.pem", http.StatusNotFound},
+		{"/cmd/server/main.go", http.StatusNotFound},
+		{"/api/unknown", http.StatusNotFound},
+	} {
+		t.Run("no CORS for "+tc.path, func(t *testing.T) {
+			out := request(t, http.MethodGet, tc.path, toyTestOrigin, "", "")
+			if out.Code != tc.status || out.Header().Get("Access-Control-Allow-Origin") != "" {
+				t.Fatalf("non-API response: %d %v", out.Code, out.Header())
+			}
+			out = request(t, http.MethodOptions, tc.path, toyTestOrigin, http.MethodPost, "Content-Type")
+			if out.Header().Get("Access-Control-Allow-Origin") != "" || out.Header().Get("Access-Control-Allow-Methods") != "" || out.Header().Get("Access-Control-Allow-Headers") != "" {
+				t.Fatalf("non-API preflight granted: %v", out.Header())
+			}
+		})
+	}
 }

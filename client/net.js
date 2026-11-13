@@ -259,6 +259,7 @@ export class Connection extends EventTarget {
             this.hello = {
               ...this.hello,
               create: false,
+              quick: false,
               room: e.room,
               resume: e.resume,
             };

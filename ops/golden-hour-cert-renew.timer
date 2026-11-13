@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Golden Hour certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 03,15:00:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=golden-hour-cert-renew.service
+
+[Install]
+WantedBy=timers.target
