@@ -7,7 +7,7 @@
 | 范围 | 已核实状态 |
 | --- | --- |
 | GitHub | `LankiYang/golden-hour`，`main`；本次已通过 GitHub API 设置 `private=true`，不是 fork，无需删仓重建 |
-| 源码基线 | 原本地 HEAD 为 `52f82f314c55a044730455a6af4a16ee60bf2dd5`，后续触控、稳定性、大厅及 SDK 改造在本次集中提交；实际交付 SHA 以远端 `main` / `git log` 为准 |
+| 源码基线 | 本地 HEAD 原为 `52f82f314c55a044730455a6af4a16ee60bf2dd5`；触控、稳定性、大厅及 SDK 改造已集中提交为 `5789264060a3e9edbc64c449e6b8b60035fd80ed`（`Add Toy SDK identity, cumulative kills, touch and lobby features`）并推送到私密 `main`。后续变更以 `git log` 为准 |
 | Go 游戏服务 | 宁波 `114.66.0.56:8008`，当前 `toy-sdk-20261113` 应用及 `golden-hour-server-toy-sdk` 二进制，核查 active、0 玩家 / 0 房间，续期 timer enabled |
 | Toy 标识 | 作品「随时随地cod」，ID `54263300497408`，slug `golden-hour` |
 | Toy 提审记录 | 上一轮用户已确认提交 SDK 版，返回 `auditing`；对应预览 <https://www.bilibili.com/toy/preview/author_p45d5dw3/index.html> |
