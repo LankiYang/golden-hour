@@ -174,7 +174,7 @@ function resume(drag = false) {
   else engine.lock();
 }
 function status(value) {
-  label("online-status", value);
+  label("online-status", value + (net.writer && net.metrics.transport ? ` · ${net.metrics.transport === "webrtc" ? "WebRTC" : "WebTransport"}` : ""));
 }
 function error(value) {
   label("online-error", value);
@@ -197,9 +197,14 @@ async function join(create) {
   visible("online-error", false);
   status("正在连接战场…");
   try {
-    const response = await fetch("/api/config", { cache: "no-store" });
+    net.checkSupport();
+    const response = await fetch("/api/config", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
     if (!response.ok) throw Error("联机服务未启动，请通过 Go 服务打开游戏。");
     const config = await response.json();
+    if (query.get("transport") === "webrtc") config.preferredTransport = "webrtc";
     await engine.enter(ctx.settings.primary);
     const name = $("online-name").value.trim() || "干员";
     try {
