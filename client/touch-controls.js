@@ -1,4 +1,6 @@
 import { TouchInput, stickVector } from "./touch-input.js";
+import { startupPolicy } from "./performance-policy.js";
+import { defaultLayout, normalizeLayout, controlRect, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
 
 const heldActions = {
   fire: "Mouse0",
@@ -19,14 +21,21 @@ const actions = [
   ["dive", "飞扑", true],
 ];
 
-class TouchControls {
+export class TouchControls {
   constructor() {
     this.coarse = matchMedia("(pointer: coarse)");
-    this.enabled = this.coarse.matches;
+    this.handheld = startupPolicy({ coarse: this.coarse.matches, mobile: navigator.userAgentData?.mobile,
+      userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints }).mobile;
+    this.enabled = this.handheld;
     this.usedTouch = false;
     this.pointers = new Map();
     this.owners = new Map();
     this.vector = {};
+    this.lookVector = {};
+    this.lookOwner = null;
+    try { this.storage = globalThis.localStorage; } catch { this.storage = null; }
+    this.layout = readLayout(this.storage, Math.max(innerWidth, innerHeight), Math.min(innerWidth, innerHeight));
+    try { this.customLayout = JSON.parse(this.storage?.getItem(LAYOUT_KEY))?.version === 1; } catch { this.customLayout = false; }
     this.buttons = new Map();
     this.root = document.createElement("div");
     this.root.id = "touch-controls";
@@ -55,8 +64,14 @@ class TouchControls {
     this.rotate.id = "touch-rotate";
     this.rotate.hidden = true;
     this.rotate.setAttribute("role", "status");
-    this.rotate.innerHTML = '<div class="touch-rotate-icon" aria-hidden="true">↻</div><div class="touch-rotate-title">请横屏游玩</div><div class="touch-rotate-note">旋转手机或平板，使用左侧摇杆移动、右侧拖动瞄准。若无法旋转，请关闭设备的方向锁定。</div>';
-    document.body.append(this.root, this.utility, this.rotate);
+    this.rotate.innerHTML = '<div class="touch-rotate-icon" aria-hidden="true">↻</div><div class="touch-rotate-title">请横屏游玩</div><div class="touch-rotate-note">旋转手机或平板，使用左侧摇杆移动、右侧拖动瞄准。若无法旋转，请关闭设备的方向锁定。</div><button class="btn">返回主菜单</button>';
+    this.rotate.querySelector("button").addEventListener("click", () => {
+      if (this.bind()) this.gh.debug.ctx.hud.menus.cb.onQuit();
+    });
+    this.safeBounds = document.createElement("div");
+    this.safeBounds.className = "touch-safe-bounds";
+    this.safeBounds.setAttribute("aria-hidden", "true");
+    document.body.append(this.safeBounds, this.root, this.utility, this.rotate);
     this.buttons.get("fullscreen").hidden = !(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
     this.root.addEventListener("pointerdown", (event) => this.pointerDown(event));
     this.utility.addEventListener("pointerdown", (event) => this.pointerDown(event));
@@ -103,7 +118,7 @@ class TouchControls {
     return button;
   }
   setDevice() {
-    const enabled = this.coarse.matches || this.usedTouch;
+    const enabled = this.coarse.matches || this.handheld || this.usedTouch;
     if (!enabled && this.enabled) this.deactivate();
     this.enabled = enabled;
     document.body.classList.toggle("touch-device", enabled);
@@ -114,9 +129,40 @@ class TouchControls {
     if (portrait && !this.portrait) this.suspend();
     else if (this.pointers.size) this.reset();
     this.portrait = portrait;
-    this.rotate.hidden = !portrait;
     document.body.classList.toggle("touch-portrait", portrait);
+    const { width, height } = this.viewport();
+    if (!this.customLayout) this.layout = defaultLayout(Math.max(width, height), Math.min(width, height));
+    this.applyLayout();
     this.update();
+  }
+  viewport() {
+    const rect = this.safeBounds.getBoundingClientRect();
+    return rect.width && rect.height ? rect : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  }
+  setLayout(value) {
+    const { width, height } = this.viewport();
+    this.reset();
+    this.layout = normalizeLayout(value, width, height);
+    this.customLayout = true;
+    this.applyLayout();
+    return saveLayout(this.storage, this.layout);
+  }
+  applyLayout() {
+    const { width, height } = this.viewport();
+    for (const [id, item] of Object.entries(this.layout.controls)) {
+      const element = id === "stick" ? this.stick : this.buttons.get(id);
+      if (!element) continue;
+      const utility = this.utility.contains(element);
+      if (utility && !this.layoutPlaying) {
+        for (const property of ["left", "top", "width", "height", "--touch-opacity"]) element.style.removeProperty(property);
+        continue;
+      }
+      const rect = controlRect(item, width, height);
+      element.style.left = `${rect.left}px`;
+      element.style.top = `${rect.top}px`;
+      element.style.width = element.style.height = `${rect.size}px`;
+      element.style.setProperty("--touch-opacity", item.opacity);
+    }
   }
   bind() {
     const gh = globalThis.GH;
@@ -151,6 +197,7 @@ class TouchControls {
     const pointers = [...this.pointers.values()];
     this.pointers.clear();
     this.owners.clear();
+    this.lookOwner = null;
     for (const pointer of pointers)
       if (pointer.element.hasPointerCapture(pointer.id)) pointer.element.releasePointerCapture(pointer.id);
     this.stick.style.setProperty("--stick-x", "0px");
@@ -160,6 +207,7 @@ class TouchControls {
   }
   update() {
     if (!this.bind()) {
+      this.rotate.hidden = true;
       this.utility.hidden = !this.enabled;
       for (const action of ["score", "pause", "inspect"]) this.buttons.get(action).hidden = true;
       return;
@@ -167,6 +215,8 @@ class TouchControls {
     const { G, debug } = this.gh;
     const playing = G.state === "playing";
     const paused = G.state === "paused";
+    const rotationHidden = !this.portrait || !(playing || (paused && debug.ctx.hud.menus.page === "pause"));
+    if (this.rotate.hidden !== rotationHidden) this.rotate.hidden = rotationHidden;
     const alive = debug.player.alive;
     const online = document.body.classList.contains("online-session");
     const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && debug.ctx.match.state !== "countdown" && debug.ctx.match.state !== "over";
@@ -197,6 +247,10 @@ class TouchControls {
       this.buttons.get("pause").setAttribute("aria-label", pauseLabel);
     }
     document.body.classList.toggle("touch-playing", this.enabled && playing);
+    if (this.layoutPlaying !== playing) {
+      this.layoutPlaying = playing;
+      this.applyLayout();
+    }
     document.body.classList.toggle("touch-dead", this.enabled && playing && !alive);
     for (const [action, button] of this.buttons) {
       if (action in heldActions || action === "crouch" || action === "swap" || action === "aim" || action === "sprint")
@@ -228,7 +282,8 @@ class TouchControls {
       kind = "stick";
       element = this.stick;
     } else if (event.target === this.look || action === "fire") {
-      kind = "look";
+      if (!action && !canStartLook(event.clientX, this.viewport(), this.lookOwner !== null)) return;
+      kind = action === "fire" && !this.layout.fireLook ? "button" : "look";
       element = button || this.look;
       code = heldActions[action];
     } else if (action in heldActions) {
@@ -241,6 +296,7 @@ class TouchControls {
     if (kind === "stick") pointer.rect = element.getBoundingClientRect();
     this.pointers.set(event.pointerId, pointer);
     this.owners.set(element, event.pointerId);
+    if (kind === "look" && this.lookOwner === null) this.lookOwner = event.pointerId;
     element.setPointerCapture(event.pointerId);
     if (code) this.state.press(code);
     if (kind === "stick") this.moveStick(pointer, event);
@@ -252,7 +308,17 @@ class TouchControls {
     event.preventDefault();
     if (pointer.kind === "stick") this.moveStick(pointer, event);
     if (pointer.kind === "look") {
-      this.state.look((event.clientX - pointer.x) * 2, (event.clientY - pointer.y) * 2);
+      if (this.lookOwner === null) this.lookOwner = event.pointerId;
+      if (this.lookOwner === event.pointerId) {
+        const { player, ctx } = this.gh.debug;
+        const delta = touchLookDelta(event.clientX - pointer.x, event.clientY - pointer.y,
+          this.layout.sensitivity, player.adsK, this.lookVector);
+        // Keep touch sensitivity separate from the desktop mouse slider. Both
+        // native training and PvP apply this same multiplier after reading input.
+        const mouseScale = ctx.settings.sens * (1 + (ctx.settings.adsSens - 1) * player.adsK);
+        const compensation = Number.isFinite(mouseScale) && mouseScale > 0 ? mouseScale : 1;
+        this.state.look(delta.x / compensation, delta.y / compensation);
+      }
       pointer.x = event.clientX;
       pointer.y = event.clientY;
     }
@@ -270,6 +336,7 @@ class TouchControls {
     if (!pointer) return;
     this.pointers.delete(event.pointerId);
     this.owners.delete(pointer.element);
+    if (this.lookOwner === event.pointerId) this.lookOwner = null;
     if (pointer.code) this.state.release(pointer.code);
     if (pointer.kind === "stick") {
       this.state.move(0, 0);
@@ -323,4 +390,4 @@ class TouchControls {
   }
 }
 
-globalThis.GHTouch = new TouchControls();
+if (typeof document !== "undefined") globalThis.GHTouch = new TouchControls();

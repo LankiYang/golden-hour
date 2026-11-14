@@ -1,19 +1,11 @@
 import { apiOrigin } from "./api-config.js";
 
-export const ROOM_CODE_LENGTH = 8;
-// Room entry is a fixed credential, never free-form content. Strip anything
-// that is not a hexadecimal room-code character and cap it at eight.
-export function normalizeRoomCode(value) {
-  return String(value ?? "").toUpperCase().replace(/[^A-F0-9]/g, "").slice(0, ROOM_CODE_LENGTH);
-}
-export function isRoomCode(value) {
-  return /^[A-F0-9]{8}$/.test(value);
-}
-
-// Matchmaking belongs to the server, including replacement of an active bot.
-export function joinHello(mode, name, room, isPublic = true) {
+// Room identifiers stay inside the lobby/transport protocol; players select a room.
+export function joinHello(mode, name, room) {
   if (mode === "quick") return { name, quick: true };
-  if (mode === "create") return { name, create: true, public: isPublic };
+  // Older deployed servers require this constant flag to list a created room.
+  if (mode === "create") return { name, create: true, public: true };
+  if (mode !== "listed" || typeof room !== "string" || !room) throw Error("请从大厅选择房间。");
   return { name, room };
 }
 
@@ -73,7 +65,7 @@ export class RoomDirectory {
         }
       });
       source.addEventListener("error", () => {
-        if (current()) offline("实时列表连接中断，正在等待恢复。你仍可快速加入或输入房间码。");
+        if (current()) offline("实时列表连接中断，正在等待恢复。你可以等待列表恢复或尝试快速加入。");
       });
     } catch (error) {
       offline(error.message);

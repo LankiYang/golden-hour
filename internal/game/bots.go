@@ -2,15 +2,21 @@ package game
 
 import "math"
 
-// Filler bots occupy real seats and use the same movement, weapons and damage
-// rules as human players. Disconnected seats use AI during the reconnect grace.
+// Filler bots occupy real seats and use native single-player combat profiles
+// through server-authoritative physics and hit detection. Disconnected seats
+// use AI during the reconnect grace.
 type BotState struct {
-	Target                               uint32
-	ThinkAt, RouteAt, FireAfter, StuckAt float64
-	Path                                 []int
-	LastPos                              Vec
-	Seed                                 uint32
-	AimYaw, AimPitch, Strafe             float64
+	Target                                          uint32
+	ThinkAt, RouteAt, StuckAt                       float64
+	Path                                            []int
+	LastPos, LastSeen, Goal                         Vec
+	Seed                                            uint32
+	Skill, NoiseSeed, Seen, Settle, ErrorX, ErrorY  float64
+	AimYaw, AimPitch, Strafe, StrafeAt, CrouchAt    float64
+	HeardAt, HuntUntil, NextShotAt, BurstPauseUntil float64
+	Burst                                           int
+	Crouch                                          bool
+	Mode                                            string
 }
 
 func humanCount(r *Room) int {
@@ -61,7 +67,14 @@ func (h *Hub) fillBots(r *Room) {
 					break
 				}
 			}
-			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: int(h.nextID) % 3}
+			// Native createBots uses AR, SMG, AR, shotgun, AR per team.
+			botSlot := 0
+			for _, q := range r.Players {
+				if q.Bot && q.Team == team {
+					botSlot++
+				}
+			}
+			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 0}[botSlot%5]}
 			r.Players[p.ID] = p
 			if r.Phase == "live" || r.Phase == "countdown" {
 				h.spawn(r, p)
@@ -145,102 +158,302 @@ func (w *World) route(from, to Vec) []int {
 	return path
 }
 
-func (h *Hub) botInput(r *Room, p *Player) {
-	if p.AI == nil {
-		p.AI = &BotState{Seed: p.ID*747796405 + 2891336453, LastPos: p.Motion.Pos, StuckAt: h.Now, FireAfter: h.Now + .6}
+func botHeight(p *Player) float64 {
+	if p.Motion.Crouch {
+		return 1.2
 	}
-	a := p.AI
-	eye := p.Motion.Pos.Add(Vec{0, 1.62, 0})
-	if h.Now >= a.ThinkAt {
-		a.ThinkAt = h.Now + .22
-		best, cost := uint32(0), math.MaxFloat64
-		for _, q := range r.Players {
-			if q.Team == p.Team || !q.Alive {
-				continue
-			}
-			d := q.Motion.Pos.Sub(p.Motion.Pos)
-			v := d.Dot(d)
-			if !h.World.visible(eye, q.Motion.Pos.Add(Vec{0, 1.35, 0})) {
-				v += 10000
-			}
-			if v < cost || (v == cost && q.ID < best) {
-				best, cost = q.ID, v
-			}
+	return 1.8
+}
+func botEye(p *Player) Vec {
+	y := 1.6
+	if p.Motion.Crouch {
+		y = 1.05
+	}
+	return p.Motion.Pos.Add(Vec{0, y, 0})
+}
+func angleDelta(from, to float64) float64 {
+	d := math.Mod(to-from, 2*math.Pi)
+	if d > math.Pi {
+		d -= 2 * math.Pi
+	} else if d < -math.Pi {
+		d += 2 * math.Pi
+	}
+	return d
+}
+func turnAngle(from, to, rate float64) float64 {
+	return from + angleDelta(from, to)*(1-math.Exp(-rate*Step))
+}
+
+// _perceive from the native i7: vision cone, audible threats, two visibility
+// samples, target preference, and fresh reaction/aim error after reacquisition.
+func (h *Hub) botPerceive(r *Room, p *Player) {
+	a, eye := p.AI, botEye(p)
+	best, cost := uint32(0), math.MaxFloat64
+	for _, q := range r.Players {
+		if q == p || q.Team == p.Team || !q.Alive || (q.Bot && h.Now-q.SpawnAt < 1.2) {
+			continue
 		}
+		d := q.Motion.Pos.Sub(p.Motion.Pos)
+		distance := math.Hypot(d.X, d.Z)
+		if distance > 60 || math.Abs(d.Y) > 9 {
+			continue
+		}
+		heard := h.Now-q.LastShotAt < .6 && distance < 34 || !q.Bot && q.Input.Buttons&ButtonSprint != 0 && distance < 9
+		forward := (-d.X*math.Sin(a.AimYaw) - d.Z*math.Cos(a.AimYaw)) / math.Max(distance, 1e-9)
+		if forward < .25 && distance > 3.5 && !heard && q.ID != a.Target {
+			continue
+		}
+		height := botHeight(q)
+		chest := 1.25
+		if height <= 1.3 {
+			chest = height * .6
+		}
+		if !h.World.visible(eye, q.Motion.Pos.Add(Vec{0, chest, 0})) && !h.World.visible(eye, q.Motion.Pos.Add(Vec{0, height - .12, 0})) {
+			continue
+		}
+		score := distance
+		if q.ID == a.Target {
+			score -= 6
+		}
+		if heard {
+			score -= 4
+		}
+		if score < cost || score == cost && (best == 0 || q.ID < best) {
+			best, cost = q.ID, score
+		}
+	}
+	if best != 0 {
 		if a.Target != best {
-			a.Target = best
-			a.FireAfter = h.Now + .35 + a.random()*.35
-			a.RouteAt = 0
+			a.Seen, a.Settle = 0, 0
+			a.ErrorX, a.ErrorY = (a.random()*2-1)*1.6, (a.random()*2-1)*1.6
 		}
-		a.AimYaw = (a.random() - .5) * .055
-		a.AimPitch = (a.random() - .5) * .035
-		a.Strafe = (a.random() - .5) * .9
+		a.Target, a.LastSeen, a.Mode = best, r.Players[best].Motion.Pos, "engage"
+	} else if a.Target != 0 {
+		a.Target, a.Mode, a.HuntUntil, a.RouteAt = 0, "hunt", h.Now+4+a.random()*3, 0
+		a.Seen, a.Settle = 0, 0
+		a.Goal = a.LastSeen
 	}
-	q := r.Players[a.Target]
-	p.Input = Input{Yaw: p.Yaw}
-	if q == nil || !q.Alive {
+}
+
+// Native update's aiming block. Keep its equations intact; the test fixture
+// executes the original JavaScript block and compares each 60 Hz Go step.
+func (h *Hub) botAim(p, target *Player, difficulty botDifficulty) bool {
+	a := p.AI
+	a.Seen += Step
+	a.Settle = math.Min(1, a.Settle+Step*.9)
+	height := botHeight(target)
+	aimHeight := 1.28
+	if height <= 1.3 {
+		aimHeight = height * .62
+	}
+	d := target.Motion.Pos.Add(Vec{0, aimHeight, 0}).Sub(botEye(p))
+	distance := math.Sqrt(d.Dot(d))
+	speed := math.Hypot(target.Motion.Vel.X, target.Motion.Vel.Z)
+	air := 1.0
+	if !target.Bot && !target.Motion.Ground {
+		air = 1.8
+	}
+	errorScale := difficulty.Aim / a.Skill * (.45 + .9*(1-a.Settle)) * (1 + speed*.16) * air
+	phase := h.Now*1.7 + a.NoiseSeed*9
+	errorYaw := (a.ErrorX*(1-a.Settle*.7) + math.Sin(phase)*.5 + math.Sin(phase*2.3)*.3) * .022 * errorScale
+	errorPitch := (a.ErrorY*(1-a.Settle*.7) + math.Cos(phase*1.3)*.5) * .016 * errorScale
+	wantYaw := math.Atan2(-d.X, -d.Z) + errorYaw
+	wantPitch := math.Atan2(d.Y, math.Hypot(d.X, d.Z)) + errorPitch
+	rate := 9.5 / (1 + difficulty.Aim*.5)
+	a.AimYaw = turnAngle(a.AimYaw, wantYaw, rate)
+	a.AimPitch += (wantPitch - a.AimPitch) * (1 - math.Exp(-rate*Step))
+	p.Yaw = turnAngle(p.Yaw, a.AimYaw, 10)
+	p.Pitch = a.AimPitch
+	alignment := math.Abs(angleDelta(a.AimYaw, wantYaw)) + math.Abs(a.AimPitch-wantPitch)
+	reaction := difficulty.React / a.Skill
+	if h.Now-a.HeardAt < 2 {
+		reaction *= .6
+	}
+	return a.Seen > reaction && alignment < .09+2.2/(distance+3)*.05 && p.ReloadAt <= 0 && distance < 55
+}
+
+func (h *Hub) botReload(r *Room, p *Player) {
+	if p.ReloadAt > 0 {
 		return
 	}
-	target := q.Motion.Pos.Add(Vec{0, 1.35, 0})
-	d := target.Sub(eye)
-	distance := math.Sqrt(d.Dot(d))
-	visible := distance < 65 && h.World.visible(eye, target)
-	goal := q.Motion.Pos
-	if !visible || distance > 18 {
-		if h.Now >= a.RouteAt {
-			a.RouteAt = h.Now + 1.1 + a.random()*.4
-			a.Path = h.World.route(p.Motion.Pos, q.Motion.Pos)
+	w := p.botWeapon()
+	duration := 2.2
+	if w.ID == "shotgun" {
+		duration = 2.6
+	}
+	p.Reserve[p.Weapon] = max(p.Reserve[p.Weapon], w.Mag)
+	p.ReloadAt, p.FireAt = h.Now+duration, h.Now+duration
+	p.AI.Burst = 0
+	h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": duration})
+}
+
+func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
+	a, w := p.AI, p.botWeapon()
+	if p.Ammo[p.Weapon] <= 0 {
+		h.botReload(r, p)
+		return
+	}
+	if a.Burst <= 0 && h.Now >= a.BurstPauseUntil {
+		a.Burst = 1
+		if w.Auto {
+			a.Burst = int(math.Floor((3+a.random()*5)*difficulty.Burst + .5))
 		}
+	}
+	if a.Burst <= 0 || h.Now+1e-6 < a.NextShotAt || h.Now+1e-6 < p.FireAt || p.ReloadAt > 0 {
+		return
+	}
+	spread := .9 + difficulty.Aim*.9
+	if w.Pellets > 1 {
+		spread = w.Hip[0]
+	}
+	spread *= 1.25 - a.Settle*.5
+	weapon := Weapons[p.Weapon]
+	weapon.Damage, weapon.Head, weapon.Range = w.Damage[0], w.Head, 140
+	weapon.Interval, weapon.Pellets = 60/w.RPM, w.Pellets
+	before := p.Ammo[p.Weapon]
+	h.shootWithRules(r, p, Command{Tick: h.TickID, Yaw: a.AimYaw, Pitch: a.AimPitch}, weapon, &w, spread*math.Pi/180, difficulty.Damage)
+	if p.Ammo[p.Weapon] == before {
+		return
+	}
+	a.Burst--
+	interval := 60 / w.RPM
+	if !w.Auto {
+		interval *= 1.3 + a.random()*.9
+	}
+	a.NextShotAt, p.FireAt = h.Now+interval, h.Now+interval
+	if a.Burst <= 0 {
+		a.BurstPauseUntil = h.Now + (.25+a.random()*.45)/difficulty.Burst
+	}
+}
+
+func (h *Hub) botPickGoal(r *Room, p *Player) {
+	a := p.AI
+	var nearest *Player
+	distance := math.MaxFloat64
+	for _, q := range r.Players {
+		if q.Team == p.Team || !q.Alive {
+			continue
+		}
+		d := q.Motion.Pos.Sub(p.Motion.Pos)
+		if v := d.Dot(d); v < distance {
+			nearest, distance = q, v
+		}
+	}
+	if nearest != nil && a.random() < .72 {
+		a.Goal = nearest.Motion.Pos.Add(Vec{a.random()*18 - 9, 0, a.random()*18 - 9})
+	} else if len(h.World.Nodes) > 0 {
+		a.Goal = h.World.Nodes[int(a.random()*float64(len(h.World.Nodes)))%len(h.World.Nodes)].Vec()
+	} else {
+		a.Goal = p.Motion.Pos
+	}
+	a.RouteAt = 0
+}
+
+func (h *Hub) botInput(r *Room, p *Player) {
+	if p.AI == nil {
+		a := &BotState{Seed: p.ID*747796405 + 2891336453, LastPos: p.Motion.Pos, StuckAt: h.Now,
+			AimYaw: p.Yaw, AimPitch: p.Pitch, NoiseSeed: float64(p.ID)*1.37 + .5, HeardAt: -99, Mode: "patrol", Goal: p.Motion.Pos}
+		a.Skill = .85 + a.random()*.35
+		a.ThinkAt, a.BurstPauseUntil = h.Now+a.random()*.2, p.SpawnAt+.2+a.random()*.4
+		p.AI = a
+	}
+	a, difficulty := p.AI, r.botDifficulty()
+	if h.Now >= a.ThinkAt {
+		a.ThinkAt = h.Now + .14 + a.random()*.06
+		h.botPerceive(r, p)
+	}
+	p.Input = Input{Yaw: p.Yaw, Pitch: p.Pitch}
+	q := r.Players[a.Target]
+	if q != nil && !q.Alive {
+		a.Target, q = 0, nil
+		a.Seen, a.Settle = 0, 0
+		a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
+	}
+	worldX, worldZ := 0.0, 0.0
+	if q != nil {
+		d := q.Motion.Pos.Sub(p.Motion.Pos)
+		distance := math.Hypot(d.X, d.Z)
+		preferred := [4]float64{17, 11, 6, 17}[p.Weapon]
+		if h.Now >= a.StrafeAt {
+			a.Strafe, a.StrafeAt = 0, h.Now+.5+a.random()
+			if a.random() >= .2 {
+				a.Strafe = -1
+				if a.random() >= .5 {
+					a.Strafe = 1
+				}
+			}
+			if h.Now >= a.CrouchAt {
+				a.Crouch = a.random() < .22 && distance > 7
+				a.CrouchAt = h.Now + 1.2 + a.random()*1.4
+			}
+		}
+		advance := 0.0
+		if distance > preferred*1.25 {
+			advance = 1
+		} else if distance < preferred*.5 {
+			advance = -.8
+		}
+		if p.HP < 38 || p.ReloadAt > 0 {
+			advance = -1
+		}
+		if distance > 1e-6 {
+			worldX, worldZ = d.X/distance*advance-d.Z/distance*a.Strafe*.9, d.Z/distance*advance+d.X/distance*a.Strafe*.9
+		}
+		if a.Crouch && advance == 0 {
+			p.Input.Buttons |= ButtonCrouch
+		}
+		p.Input.Buttons |= ButtonADS
+		if h.botAim(p, q, difficulty) {
+			h.botFire(r, p, difficulty)
+		}
+	} else {
+		a.Seen, a.Settle = 0, 0
+		if a.Mode == "hunt" && (h.Now > a.HuntUntil || math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .55 && math.Abs(a.Goal.Y-p.Motion.Pos.Y) < 1.2) {
+			a.Mode, a.Path = "patrol", nil
+		}
+		if a.Mode == "patrol" && (math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .8 || a.Path == nil && h.Now >= a.RouteAt) {
+			h.botPickGoal(r, p)
+		}
+		if h.Now >= a.RouteAt {
+			a.RouteAt = h.Now + 4 + a.random()*3
+			a.Path = h.World.route(p.Motion.Pos, a.Goal)
+		}
+		goal := a.Goal
 		for len(a.Path) > 0 {
 			n := h.World.Nodes[a.Path[0]].Vec()
-			if math.Hypot(n.X-p.Motion.Pos.X, n.Z-p.Motion.Pos.Z) < .8 && math.Abs(n.Y-p.Motion.Pos.Y) < .8 {
+			if math.Hypot(n.X-p.Motion.Pos.X, n.Z-p.Motion.Pos.Z) < .55 && math.Abs(n.Y-p.Motion.Pos.Y) < 1.2 {
 				a.Path = a.Path[1:]
 			} else {
 				goal = n
 				break
 			}
 		}
-	}
-	move := goal.Sub(p.Motion.Pos)
-	length := math.Hypot(move.X, move.Z)
-	if visible {
-		p.Yaw = math.Atan2(-d.X, -d.Z) + a.AimYaw
-		p.Pitch = math.Atan2(d.Y, math.Hypot(d.X, d.Z)) + a.AimPitch
-	} else if length > .05 {
-		p.Yaw = math.Atan2(-move.X, -move.Z)
-		p.Pitch = 0
-	}
-	p.Input.Yaw, p.Input.Pitch = p.Yaw, p.Pitch
-	if length > .5 && (!visible || distance > 12) {
-		x, z := move.X/length, move.Z/length
-		p.Input.Forward = -x*math.Sin(p.Yaw) - z*math.Cos(p.Yaw)
-		p.Input.Right = x*math.Cos(p.Yaw) - z*math.Sin(p.Yaw)
-		if !visible {
-			p.Input.Buttons |= ButtonSprint
-		}
-	}
-	if visible {
-		p.Input.Right = clamp(p.Input.Right+a.Strafe, -1, 1)
-		p.Input.Buttons |= ButtonADS
-		if h.Now >= a.FireAfter {
-			if p.Ammo[p.Weapon] == 0 && p.ReloadAt == 0 {
-				// Bots can resupply between magazines, but must finish normal reloads.
-				p.Reserve[p.Weapon] = max(p.Reserve[p.Weapon], Weapons[p.Weapon].Mag)
-				p.ReloadAt = h.Now + Weapons[p.Weapon].Reload
-				p.FireAt = p.ReloadAt
-				h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": Weapons[p.Weapon].Reload})
-			} else {
-				h.shoot(r, p, Command{Tick: h.TickID, Yaw: p.Yaw, Pitch: p.Pitch})
+		d := goal.Sub(p.Motion.Pos)
+		if length := math.Hypot(d.X, d.Z); length > .1 {
+			worldX, worldZ = d.X/length, d.Z/length
+			a.AimYaw = turnAngle(a.AimYaw, math.Atan2(-worldX, -worldZ), 6)
+			p.Yaw = turnAngle(p.Yaw, a.AimYaw, 9)
+			if a.Mode == "hunt" {
+				p.Input.Buttons |= ButtonSprint
 			}
 		}
+		a.AimPitch *= math.Exp(-5 * Step)
+		p.Pitch = a.AimPitch
+		if float64(p.Ammo[p.Weapon]) < float64(p.botWeapon().Mag)*.45 {
+			h.botReload(r, p)
+		}
+	}
+	p.Input.Yaw, p.Input.Pitch = p.Yaw, p.Pitch
+	p.Input.Forward = -worldX*math.Sin(p.Yaw) - worldZ*math.Cos(p.Yaw)
+	p.Input.Right = worldX*math.Cos(p.Yaw) - worldZ*math.Sin(p.Yaw)
+	if p.Ammo[p.Weapon] <= 0 {
+		h.botReload(r, p)
 	}
 	if h.Now-a.StuckAt > 1 {
-		if math.Hypot(p.Motion.Pos.X-a.LastPos.X, p.Motion.Pos.Z-a.LastPos.Z) < .45 && length > 2 {
+		if math.Hypot(p.Motion.Pos.X-a.LastPos.X, p.Motion.Pos.Z-a.LastPos.Z) < .45 && math.Hypot(worldX, worldZ) > .1 {
 			p.Input.Buttons |= ButtonJump
-			p.Input.Right = 1
 			a.RouteAt = 0
 		}
-		a.LastPos = p.Motion.Pos
-		a.StuckAt = h.Now
+		a.LastPos, a.StuckAt = p.Motion.Pos, h.Now
 	}
 }

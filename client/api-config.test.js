@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { apiOrigin, loadApiConfig, rtcSignalingURL, invitationText, copyInvitation } from "./api-config.js";
+import { apiOrigin, loadApiConfig, rtcSignalingURL } from "./api-config.js";
 
 const toyPage = "https://www.bilibilitoy.com/toy/golden-hour/version-7/index.html?api-origin=https://evil.test";
 const backend = "https://114.66.0.56:8008";
@@ -77,23 +77,4 @@ test("cross-origin request failures expose a real health trust entry, remain tru
     assert.equal(error.trustURL, undefined);
     return true;
   });
-});
-
-test("Toy invitation uses the official link plus manually entered room code, never an iframe version URL", async () => {
-  const text = invitationText(toyPage, "ABCD1234", "https://www.bilibili.com/toy/golden-hour/index.html");
-  assert.ok(text.includes("https://www.bilibili.com/toy/golden-hour/index.html"));
-  assert.ok(text.includes("房间码：ABCD1234"));
-  assert.ok(text.includes("输入房间码"));
-  assert.ok(!text.includes("bilibilitoy.com"));
-  assert.ok(!text.includes("?room="));
-  assert.equal(await copyInvitation(text, undefined), false);
-  assert.equal(await copyInvitation(text, { writeText: async () => { throw Error("NotAllowedError"); } }), false);
-});
-
-test("native invitations retain automatic room links and acknowledge only successful clipboard writes", async () => {
-  const text = invitationText("https://hotel.test/game/index.html?old=1#menu", "ABCD1234");
-  assert.equal(text, "https://hotel.test/game/index.html?room=ABCD1234#menu");
-  let copied;
-  assert.equal(await copyInvitation(text, { writeText: async value => { copied = value; } }), true);
-  assert.equal(copied, text);
 });

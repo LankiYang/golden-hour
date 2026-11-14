@@ -49,26 +49,3 @@ export async function loadApiConfig(origin, pageURL, request = globalThis.fetch)
     throw error;
   }
 }
-
-export function invitationText(pageURL, room, shareURL) {
-  if (shareURL) {
-    const url = new URL(shareURL);
-    if (url.protocol !== "https:" || url.username || url.password)
-      throw Error("分享地址必须使用 HTTPS。");
-    // The official Toy wrapper does not promise to forward query parameters.
-    return `暮色酒店：${url.href}\n房间码：${room}\n打开游戏后选择「联机对战」，输入房间码加入。`;
-  }
-  const url = new URL(pageURL);
-  url.search = "";
-  url.searchParams.set("room", room);
-  return url.href;
-}
-
-export async function copyInvitation(text, clipboard = globalThis.navigator?.clipboard) {
-  try {
-    await clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}

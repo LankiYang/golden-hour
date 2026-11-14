@@ -10,6 +10,8 @@ import {
 } from "./simulation.js";
 import { WEAPONS } from "./net.js";
 import { clearInputState } from "./desktop-input.js";
+import { requestPointerLock } from "./pointer-lock.js";
+import { updateLocomotion } from "./locomotion.js";
 
 // The bundle is used only for rendering, models, audio and weapon animation.
 // PvP simulation and authority live in the new client modules and Go server.
@@ -252,18 +254,25 @@ export class Engine extends EventTarget {
       this.enableDrag();
       return;
     }
+    if (this.lockRequest) return;
     const attempt = ++this.lockAttempt;
+    const controller = new AbortController();
+    const doc = this.input.el.ownerDocument;
     this.input.allowLock = true;
     this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
+    const promise = requestPointerLock(this.input.el, { signal: controller.signal });
+    this.lockRequest = { controller, promise };
     try {
-      await this.input.el.requestPointerLock();
+      await promise;
       if (attempt !== this.lockAttempt && this.gh.G.state !== "playing") this.input.unlock();
     } catch {
-      // A rejected request from before blur must not auto-resume drag mode.
       if (attempt === this.lockAttempt && this.active && this.gh.G.state === "playing") {
-        if (document.hidden || !document.hasFocus()) this.pause();
-        else this.dispatchEvent(new CustomEvent("lockerror"));
+        const focused = !doc.hidden && doc.hasFocus();
+        this.pause();
+        if (focused) this.dispatchEvent(new Event("lockerror"));
       }
+    } finally {
+      if (this.lockRequest?.controller === controller) this.lockRequest = null;
     }
   }
   enableDrag() {
@@ -328,6 +337,12 @@ export class Engine extends EventTarget {
   update(dt, ars) {
     const p = this.player;
     if (!this.predicted) return;
+    if (!p.alive) {
+      this.input.enabled = false;
+      p._deadCam(dt);
+      this.renderRemotes(dt);
+      return;
+    }
     if (this.input.locked || this.input.touchActive || this.dragActive) {
       const sens =
         0.0022 *
@@ -344,8 +359,14 @@ export class Engine extends EventTarget {
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
       const input = this.readInput();
+      const m = this.predicted;
+      Object.assign(this.previousPosition, { x: m.x, y: m.y, z: m.z });
       if (this.phase === "live" && p.alive)
-        this.world.move(this.predicted, input);
+        this.world.move(m, input);
+      // Use actual displacement: the simulation retains desired velocity at
+      // walls, which must not keep the native running animation at full speed.
+      this.visualVelocity.x = (m.x - this.previousPosition.x) / STEP;
+      this.visualVelocity.z = (m.z - this.previousPosition.z) / STEP;
       this.pending.push(input);
       if (this.pending.length > 120) this.pending.shift();
       if (input.seq % 2 === 0) this.net.input(input);
@@ -353,22 +374,22 @@ export class Engine extends EventTarget {
     const m = this.predicted,
       decay = Math.exp(-15 * dt);
     for (const key of ["x", "y", "z"]) this.error[key] *= decay;
-    p.e.x = m.x + this.error.x;
-    p.e.y = m.y + this.error.y;
-    p.e.z = m.z + this.error.z;
+    const alpha = this.accumulator / STEP;
+    for (const key of ["x", "y", "z"])
+      p.e[key] = this.previousPosition[key] + (m[key] - this.previousPosition[key]) * alpha + this.error[key];
+    const wasGrounded = p.e.onGround, previousVY = p.vel.y;
     p.e.h = m.crouch ? 1.2 : 1.8;
     p.e.onGround = m.ground;
     p.pos.set(p.e.x, p.e.y, p.e.z);
-    p.vel.set(m.vx, m.vy, m.vz);
-    p.stance = m.crouch ? "crouch" : "stand";
+    p.vel.set(this.visualVelocity.x, m.vy, this.visualVelocity.z);
+    const stance = m.crouch ? "crouch" : "stand";
+    if (p.stance !== stance) p.ev.stance++;
+    p.stance = stance;
     p.mode = "normal";
-    p.speed = Math.hypot(m.vx, m.vz);
-    p.sprinting = this.input.held("ShiftLeft") && p.speed > 5;
-    p.stepPhase += dt * p.speed * 1.2;
-    const sy = Math.sin(p.yaw),
-      cy = Math.cos(p.yaw);
-    p.moveX = (m.vx * cy - m.vz * sy) / (p.speed || 1);
-    p.moveZ = (m.vx * sy + m.vz * cy) / (p.speed || 1);
+    updateLocomotion(p, dt, ars, {
+      sprint: this.input.held("ShiftLeft") || this.input.held("ShiftRight"),
+      wasGrounded, previousVY,
+    });
     p._camera(dt, ars);
     this.input.enabled =
       !!this.net.writer &&
@@ -427,18 +448,28 @@ export class Engine extends EventTarget {
     this.predicted = motion(me);
     if (s.phase === "live" && me.alive)
       for (const input of this.pending) this.world.move(this.predicted, input);
-    if (
+    const continuous =
       !first &&
       !respawn &&
       Math.hypot(
         before.x - this.predicted.x,
         before.y - this.predicted.y,
         before.z - this.predicted.z,
-      ) < 2
-    ) {
+      ) < 2;
+    if (continuous) {
       this.error.x += before.x - this.predicted.x;
       this.error.y += before.y - this.predicted.y;
       this.error.z += before.z - this.predicted.z;
+      // Move both interpolation endpoints with reconciliation; the decaying
+      // error then preserves the displayed position instead of adding a hitch.
+      for (const key of ["x", "y", "z"])
+        this.previousPosition[key] += this.predicted[key] - before[key];
+    } else {
+      this.error = { x: 0, y: 0, z: 0 };
+      this.previousPosition = { x: this.predicted.x, y: this.predicted.y, z: this.predicted.z };
+      this.visualVelocity = { x: this.predicted.vx, z: this.predicted.vz };
+      this.accumulator = 0;
+      this.player.e.onGround = this.predicted.ground;
     }
     this.player.health = me.hp;
     this.player.alive = me.alive;
@@ -480,6 +511,8 @@ export class Engine extends EventTarget {
     this.gh.G.state = "paused";
     this.gh.G.timeScale = 1;
     this.lockAttempt++;
+    this.lockRequest?.controller.abort();
+    this.lockRequest = null;
     this.input.allowLock = false;
     this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     this.dragActive = false;
@@ -602,11 +635,15 @@ export class Engine extends EventTarget {
       if (delta < -Math.PI) delta += 2 * Math.PI;
       state.yaw = prev.yaw + delta * t;
       state.pitch = prev.pitch + (p.pitch - prev.pitch) * t;
-      state.speed = Math.hypot(p.vx, p.vz);
+      const vx = prev.vx + (p.vx - prev.vx) * t;
+      const vz = prev.vz + (p.vz - prev.vz) * t;
+      state.speed = Math.hypot(vx, vz);
+      // Character rigs use the native bot convention (positive Z is back),
+      // unlike the first-person player's forward-positive viewmodel contract.
       state.moveX =
-        (p.vx * Math.cos(p.yaw) - p.vz * Math.sin(p.yaw)) / (state.speed || 1);
+        (vx * Math.cos(state.yaw) - vz * Math.sin(state.yaw)) / (state.speed || 1);
       state.moveZ =
-        (p.vx * Math.sin(p.yaw) + p.vz * Math.cos(p.yaw)) / (state.speed || 1);
+        (vx * Math.sin(state.yaw) + vz * Math.cos(state.yaw)) / (state.speed || 1);
       state.stance = p.crouch ? "crouch" : "stand";
       state.sprint = state.speed > 5;
       state.airborne = !p.ground;
@@ -673,6 +710,8 @@ export class Engine extends EventTarget {
     this.active = false;
     document.body.classList.remove("online-session");
     this.lockAttempt++;
+    this.lockRequest?.controller.abort();
+    this.lockRequest = null;
     this.input.allowLock = false;
     this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     this.dragActive = false;

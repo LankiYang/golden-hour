@@ -23,7 +23,7 @@ const PROPERTIES = [
 
 // Cache pixel data, not WebGL objects or shader binaries: those belong to a
 // particular GPU/context. No network or room state is stored in this database.
-export function captureMaterials(tree) {
+export function captureMaterials(tree, budget = MAX_TEXTURE_BYTES) {
   const textures = [],
     seen = new Map();
   let bytes = 0;
@@ -41,7 +41,7 @@ export function captureMaterials(tree) {
       if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray))
         throw Error("Unsupported cached pixels");
       bytes += data.byteLength;
-      if (bytes > MAX_TEXTURE_BYTES)
+      if (bytes > Math.min(budget, MAX_TEXTURE_BYTES))
         throw Error("Material cache budget exceeded");
       const record = {
         data,
@@ -142,13 +142,36 @@ function database() {
     request.onblocked = () => reject(Error("Startup cache locked"));
   });
 }
-export async function readCache(key) {
+export async function readCache(key, budget = MAX_TEXTURE_BYTES) {
   const db = await database();
   try {
     return await new Promise((resolve, reject) => {
-      const request = db.transaction("cache").objectStore("cache").get(key);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      const tx = db.transaction("cache"), store = tx.objectStore("cache");
+      let value;
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const manifest = request.result;
+        if (!manifest || manifest.bytes > budget) return;
+        // Read all records in one transaction, so another tab cannot replace
+        // the manifest halfway through a read. Old single-record caches work.
+        if (manifest.storage !== 2) { value = manifest; return; }
+        const { storage, count, ...pack } = manifest;
+        if (!Number.isInteger(count) || count < 1 || count > 256) {
+          tx.abort();
+          return;
+        }
+        value = { ...pack, textures: new Array(count) };
+        for (let i = 0; i < count; i++) {
+          const pixels = store.get([key, i]);
+          pixels.onsuccess = () => {
+            if (!pixels.result) { tx.abort(); return; }
+            value.textures[i] = pixels.result;
+          };
+        }
+      };
+      tx.oncomplete = () => resolve(value);
+      tx.onerror = () => reject(tx.error || Error("Material cache read failed"));
+      tx.onabort = () => reject(tx.error || Error("Incomplete material cache"));
     });
   } finally {
     db.close();
@@ -161,11 +184,20 @@ export async function writeCache(key, value) {
       const tx = db.transaction("cache", "readwrite"),
         store = tx.objectStore("cache");
       // Derived data from an older bundle is disposable; bound disk usage.
-      store.clear();
-      store.put(value, key);
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
+      try {
+        store.clear();
+        // Chromium caps each serialized IDB value at about 128 MiB. The desktop
+        // pack exceeds that; store each texture separately in this atomic write.
+        const { textures, ...manifest } = value;
+        store.put({ ...manifest, storage: 2, count: textures.length }, key);
+        textures.forEach((texture, i) => store.put(texture, [key, i]));
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
     });
   } finally {
     db.close();

@@ -71,26 +71,6 @@
   outline: 1px solid var(--or2);
   outline-offset: 3px;
 }
-#online-code {
-  text-transform: uppercase;
-}
-.online-room-code {
-  padding: 2rem 0 2.6rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-.online-room-code span {
-  font-size: var(--f1);
-  color: rgba(255, 255, 255, 0.55);
-  letter-spacing: 0.3em;
-}
-.online-room-code strong {
-  color: var(--or2);
-  font-size: 6rem;
-  letter-spacing: 0.12em;
-  font-weight: 600;
-}
 .online-commands p,
 .online-squad p {
   color: rgba(255, 255, 255, 0.55);
@@ -246,15 +226,23 @@ body.touch-device #ui :is(.online-room-entry, .online-hall-heading) .btn {
   min-height: 44px;
 }
 
-.toy-profile {
+.toy-career {
   position: absolute;
   right: 4.8rem;
-  bottom: 12rem;
-  width: 40rem;
+  top: 4.8rem;
+  width: max(40rem, 316px);
+  display: grid;
+  gap: 1rem;
+}
+#ui .toy-career :is(#pcard, #mastery) { position: static; width: 100%; }
+body.touch-device #ui .toy-career { display: contents; }
+.toy-profile {
+  position: static;
+  width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.5rem 1.2rem;
-  margin-bottom: 1.5rem;
+  margin-top: 1rem;
   text-transform: none;
 }
 .toy-profile strong {
@@ -262,15 +250,16 @@ body.touch-device #ui :is(.online-room-entry, .online-hall-heading) .btn {
   font-size: var(--f3);
 }
 .toy-profile > span {
-  grid-row: 2;
+  grid-row: 1;
   color: rgba(255, 255, 255, 0.6);
   font-size: var(--f1);
 }
 .toy-profile > .btn {
   grid-column: 2;
-  grid-row: 1 / 3;
+  grid-row: 1;
   font-size: var(--f1);
 }
+.toy-profile > .btn[hidden] { display: none; }
 .toy-rank-layout h3 {
   margin: 2rem 0 1rem;
   font-size: max(22px, 3.2rem);
@@ -334,11 +323,16 @@ body.touch-device #ui .toy-rank-table :is(th, td) {
 }
 body.touch-device #ui .toy-profile {
   position: static;
-  grid-column: 2;
-  grid-row: 4;
+  grid-column: auto;
+  grid-row: auto;
   width: auto;
   margin: 0;
 }
+.toy-unlock-checks { padding: 2rem; font-size: var(--f3); }
+.toy-unlock-checks p { padding: 1rem 0; color: rgba(255, 255, 255, .6); }
+.toy-unlock-checks .complete { color: var(--good); }
+body.touch-device #ui .toy-unlock-layout { position: static; padding: 12px; }
+body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
 @media (max-width: 600px) {
   body.touch-device #ui .toy-profile {
     grid-column: 1;

@@ -134,6 +134,14 @@ func TestBotCannotSeeOrShootThroughWalls(t *testing.T) {
 			break
 		}
 	}
+	// Automatic public deployment spawns all fillers. Isolate this line-of-sight
+	// fixture so the selected bot cannot legitimately shoot another spawned actor.
+	for id, actor := range r.Players {
+		if actor != p && actor != bot {
+			delete(r.Players, id)
+		}
+	}
+	bot.Motion.Pos = Vec{0, 0, 0}
 	bot.Alive = true
 	bot.HP = 100
 	bot.Ammo[0] = 30

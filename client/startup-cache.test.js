@@ -77,3 +77,8 @@ test("canvas material pixels retain their original upload type", () => {
   assert.equal(pack.textures[0].properties.flipY, true);
   assert.deepEqual(Array.from(pack.textures[0].data), [5, 6, 7, 8]);
 });
+
+test("mobile capture obeys its own smaller byte budget", () => {
+  assert.throws(() => captureMaterials({ map: texture() }, 3), /budget/);
+  assert.equal(captureMaterials({ map: texture() }, 4).bytes, 4);
+});

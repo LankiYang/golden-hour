@@ -197,3 +197,29 @@ test("a lock request rejected without focus returns the current match to its pau
     else globalThis.document = previous;
   }
 });
+
+test("online Safari event-only lock failure pauses instead of enabling sticky drag mode", async () => {
+  const { gh, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  canvas.requestPointerLock = () => {};
+  let failures = 0;
+  engine.addEventListener("lockerror", () => failures++);
+  const request = engine.lock();
+  doc.dispatchEvent(new Event("pointerlockerror"));
+  await request;
+  assert.equal(failures, 1);
+  assert.equal(gh.G.state, "paused");
+  assert.deepEqual(pages, ["pause"]);
+  assert.equal(engine.dragActive, false);
+  assert.ok(!engine.dragMode);
+  gh.G.state = "playing"; // The native Continue button, a fresh user gesture.
+  canvas.requestPointerLock = () => {
+    doc.pointerLockElement = canvas;
+    doc.dispatchEvent(new Event("pointerlockchange"));
+  };
+  await engine.lock();
+  assert.equal(doc.pointerLockElement, canvas);
+  assert.equal(gh.G.state, "playing");
+  assert.equal(failures, 1);
+});

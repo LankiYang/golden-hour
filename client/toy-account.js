@@ -1,8 +1,11 @@
+import { ProgressLedger } from "./progress-ledger.js";
+
 const CLOUD_PREFIX = "gh_kills_v1_";
 const COMPONENT_KEY = "gh_toy_component_v1";
 const LOCAL_PREFIX = "gh_toy_pending_v1_";
 const SDK_URL = "https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js";
 const MAX_SCORE = 16777215;
+export const DEFAULT_PLAYER_NAME = "干员";
 const loaders = new WeakMap();
 
 function browserStorage() {
@@ -83,7 +86,7 @@ function errorText(stage, error) {
   // SDK errors can contain account or cloud payloads. Only expose the numeric code.
   const raw = error?.code ?? error?.errorCode;
   const code = /^\d{1,9}$/.test(String(raw)) ? `（错误码 ${raw}）` : "";
-  return `${stage}失败${code}，可稍后手动重试；未同步击杀仍保留。`;
+  return `${stage}失败${code}，可稍后手动重试；未同步进度仍保留。`;
 }
 
 /**
@@ -100,6 +103,7 @@ export class ToyAccount extends EventTarget {
     this._sdk = sdk;
     this._injected = !!sdk;
     this._storage = storage;
+    this.progress = new ProgressLedger(storage);
     this._locks = locks;
     this._window = window;
     this._document = document;
@@ -109,6 +113,7 @@ export class ToyAccount extends EventTarget {
     this._authorization = null;
     this._prepared = false;
     this._writable = false;
+    this._scoreWritable = false;
     this._identity = null;
     this._component = null;
     this._own = { online: 0, training: 0 };
@@ -122,6 +127,10 @@ export class ToyAccount extends EventTarget {
     this._warning = "";
   }
   get state() { return this._state; }
+  get isToy() { return this._injected || inToy(this._window, this._document); }
+  get playerName() { return this.state.authenticated ? this.state.nickname : this.isToy ? "匿名干员" : DEFAULT_PLAYER_NAME; }
+  get sdk() { return this._sdk; }
+  get identityKey() { return this._identity?.openId ?? null; }
   _change(patch) {
     this._state = Object.freeze({ ...this._state, ...patch });
     this.dispatchEvent(new Event("change"));
@@ -183,20 +192,25 @@ export class ToyAccount extends EventTarget {
   }
   _showCounts(patch = {}) {
     const { online, training } = this._totals();
-    this._change({ online, training, total: online + training, ...patch });
+    this._change({ online, training, total: online + training,
+      progress: this.progress.ready ? this.progress.snapshot() : null,
+      loadout: this.progress.preferences?.value ?? null,
+      progressSync: !this.progress.ready ? "idle" : !this._writable ? "readonly" : this.progress.pending() ? "pending" : "synced",
+      ...patch });
   }
   prepare() {
     if (this._prepared) return Promise.resolve(this.state);
     if (this._prepare) return this._prepare;
     this._prepare = (async () => {
-      if (!this._injected && !inToy(this._window, this._document)) return this.state;
+      if (!this.isToy) return this.state;
       this._change({ status: "loading", message: "正在连接 Toy 平台…" });
       try {
         this._sdk ??= await loadSDK(this._window, this._document);
         const [cloud, score] = await Promise.all([
           this._sdk.isSupport("setCloudStorage"), this._sdk.isSupport("submitScore"),
         ]);
-        this._writable = cloud === true && score === true;
+        this._writable = cloud === true;
+        this._scoreWritable = score === true;
         this._prepared = true;
         this._change({ status: "anonymous", sync: this._writable ? "idle" : "readonly",
           message: this._writable ? "匿名游玩不计入排行榜。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
@@ -208,6 +222,7 @@ export class ToyAccount extends EventTarget {
     return this._prepare;
   }
   authorize() {
+    if (!this.isToy) return Promise.resolve(this.state);
     if (this._authorization) return this._authorization;
     // Invoke the SDK in the user-action turn when prepare() already completed.
     let profile;
@@ -216,7 +231,7 @@ export class ToyAccount extends EventTarget {
       profile.catch(() => {});
     }
     this._change({ status: "authorizing", authenticated: false, nickname: "", online: 0, training: 0, total: 0,
-      message: "正在读取 Toy 身份与累计击杀…" });
+      progress: null, loadout: null, progressSync: "loading", message: "正在读取 Toy 身份与成长云档…" });
     this._authorization = this._enqueue(async () => {
       let stage = "Toy 授权";
       try {
@@ -240,15 +255,17 @@ export class ToyAccount extends EventTarget {
         await this._componentID();
         stage = "云档读取";
         await this._accountLock(async () => {
-          this._cloud = cloudComponents(await this._sdk.getCloudStorage());
+          const data = await this._sdk.getCloudStorage();
+          this._cloud = cloudComponents(data);
+          this.progress.open({ identity: openId, component: this._component, data });
           this._own = merge(this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }, this._readLocal());
           this._totals();
           try { this._persist(); } catch { this._warning = "本地保存失败，未同步击杀仅在当前页面保留。"; }
         });
         // Restore the actual board high-water mark, including a component upload whose score submission failed.
         stage = "个人榜位读取";
-        this._score = this._rankScore(await this._sdk.getMyRank({ board: 1, period: "all" }));
-        this._needsScore = this._totals().online + this._totals().training > this._score;
+        this._score = this._scoreWritable ? this._rankScore(await this._sdk.getMyRank({ board: 1, period: "all" })) : 0;
+        this._needsScore = this._scoreWritable && this._totals().online + this._totals().training > this._score;
         this._showCounts({ status: "ready", nickname: user.nickname, sync: this._writable ? (this._pending() ? "pending" : "synced") : "readonly",
           message: this._writable ? this._warning : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
@@ -256,12 +273,13 @@ export class ToyAccount extends EventTarget {
           this._identity = null;
           this._own = { online: 0, training: 0 };
           this._cloud = new Map();
+          this.progress.reset();
           this._rankCache = null;
         }
         // A failed rank read must not discard a successfully loaded ledger or its authenticated identity.
         const ready = stage === "个人榜位读取";
         this._change({ status: ready ? "ready" : "error", sync: "error",
-          message: errorText(stage, error) + (!ready && this.state.authenticated ? " 统计尚未就绪，本次游玩暂不计入。" : "") });
+          message: errorText(stage, error) + (!ready && this.state.authenticated ? " 云档尚未就绪，击杀暂不计入排行榜；成长以本地试玩保存，可在恢复后选择导入。" : "") });
         if (ready) this._showCounts();
       }
       return this.state;
@@ -269,8 +287,26 @@ export class ToyAccount extends EventTarget {
     return this._authorization;
   }
   _pending() {
-    return !equal(this._own, this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }) || this._needsScore;
+    return !equal(this._own, this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }) || this._needsScore || this.progress.pending();
   }
+  _progressOperation(operation) {
+    if (this.state.status !== "ready" || !this.progress.ready) return Promise.resolve(false);
+    const identity = this._identity;
+    return this._enqueue(async () => {
+      if (this._identity !== identity) return false;
+      try {
+        await this._accountLock(() => operation(this.progress));
+        this._showCounts({ sync: this._writable ? "pending" : "readonly", message: this.progress.warning || this._warning });
+        return true;
+      } catch (error) {
+        this._change({ sync: "error", progressSync: "error", message: errorText("成长存档保存", error) });
+        return false;
+      }
+    });
+  }
+  recordProgress(delta) { return this._progressOperation(store => store.record(delta)); }
+  saveLoadout(value) { return this._progressOperation(store => store.saveLoadout(value)); }
+  importLegacy(value) { return this._progressOperation(store => store.importLegacy(value)); }
   _rankScore(mine) {
     if (!mine || typeof mine.ranked !== "boolean") throw Error("invalid rank");
     if (!mine.ranked) return 0;
@@ -316,29 +352,38 @@ export class ToyAccount extends EventTarget {
         await this._accountLock(async () => {
           this._own = this._readLocal();
           if (!this._pending()) return;
-          this._change({ sync: "syncing", message: "正在同步累计击杀…" });
-          this._cloud = cloudComponents(await this._sdk.getCloudStorage());
+          this._change({ sync: "syncing", message: "正在同步成长云档与战绩…" });
+          const data = await this._sdk.getCloudStorage();
+          this._cloud = cloudComponents(data);
+          this.progress.mergeCloud(data);
+          this.progress.mergeLocal();
           const key = CLOUD_PREFIX + this._component;
           this._own = merge(this._own, this._cloud.get(key) ?? { online: 0, training: 0 });
           try { this._persist(); } catch { this._warning = "本地保存失败，未同步击杀仅在当前页面保留。"; }
-          if (!equal(this._own, this._cloud.get(key) ?? { online: 0, training: 0 })) {
+          const writes = this.progress.writes();
+          if (!equal(this._own, this._cloud.get(key) ?? { online: 0, training: 0 })) writes[key] = JSON.stringify(this._own);
+          if (Object.keys(writes).length) {
             stage = "云档保存";
-            await this._sdk.setCloudStorage({ [key]: JSON.stringify(this._own) });
-            this._needsScore = true;
+            await this._sdk.setCloudStorage(writes);
+            this._needsScore = this._scoreWritable;
             stage = "云档汇总读取";
-            this._cloud = cloudComponents(await this._sdk.getCloudStorage());
+            const confirmedData = await this._sdk.getCloudStorage();
+            this._cloud = cloudComponents(confirmedData);
+            this.progress.mergeCloud(confirmedData);
+            if (this.progress.pending()) throw Error("growth write not confirmed");
+            this.progress.persist();
             const confirmed = this._cloud.get(key);
-            if (!confirmed || confirmed.online < this._own.online || confirmed.training < this._own.training) throw Error("cloud write not confirmed");
-            this._own = merge(this._own, confirmed);
+            if (writes[key] && (!confirmed || confirmed.online < this._own.online || confirmed.training < this._own.training)) throw Error("cloud write not confirmed");
+            if (confirmed) this._own = merge(this._own, confirmed);
           }
           const { online, training } = this._totals();
           const total = online + training;
-          if (this._score === null || total > this._score) {
+          if (this._scoreWritable && (this._score === null || total > this._score)) {
             this._needsScore = true;
             stage = "个人榜位读取";
             this._score = Math.max(this._score ?? 0, this._rankScore(await this._sdk.getMyRank({ board: 1, period: "all" })));
           }
-          if (total > this._score) {
+          if (this._scoreWritable && total > this._score) {
             stage = total > MAX_SCORE ? "排行榜提交（累计击杀超出平台上限 16777215）" : "排行榜提交";
             if (total > MAX_SCORE) throw Error("score exceeds platform range");
             await this._sdk.submitScore({ board: 1, score: total });
@@ -346,11 +391,11 @@ export class ToyAccount extends EventTarget {
           }
           this._needsScore = false;
           this._rankCache = null;
-          this._showCounts({ sync: "synced", message: this._warning });
+          this._showCounts({ sync: "synced", message: this.progress.warning || this._warning || (!this._scoreWritable ? "成长云档已保存；当前环境不支持提交排行榜。" : "") });
         });
       } catch (error) {
         if (Number(error?.code ?? error?.errorCode) === 307044) this._retryAfter = Date.now() + 30000;
-        this._change({ sync: "error", message: errorText(stage, error) });
+        this._showCounts({ sync: "error", message: errorText(stage, error) });
       }
       return this.state;
     }).finally(() => { this._flushRequest = null; });

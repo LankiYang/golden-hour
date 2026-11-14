@@ -195,25 +195,13 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	defer b.close()
 	wb := b.event(t, "welcome")
 	bid := uint32(wb["id"].(float64))
-	a.send(t, game.Command{Type: "ready", Ready: true})
-	b.send(t, game.Command{Type: "ready", Ready: true})
-	// Wait until both ready commands have been applied, independent of goroutine ordering.
-	for deadline := time.Now().Add(time.Second); ; {
-		hub.Lock()
-		r := hub.Rooms[code]
-		all := r.Players[id].Ready && r.Players[bid].Ready
-		hub.Unlock()
-		if all {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("ready messages not applied")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	a.send(t, game.Command{Type: "start"})
+	// Creating a room starts it immediately; a later join receives the current
+	// room state instead of a second round-start event or a ready handshake.
 	a.event(t, "round-start")
-	b.event(t, "round-start")
+	joinedRoom := b.event(t, "room")
+	if joinedRoom["phase"] != "countdown" && joinedRoom["phase"] != "live" {
+		t.Fatalf("late join did not enter the active round: %+v", joinedRoom)
+	}
 	hub.Lock()
 	r := hub.Rooms[code]
 	r.EndAt = hub.Now
@@ -445,7 +433,7 @@ func TestAPICORS(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, method, path, requestOrigin, preflightMethod, headers string
-		status                                                   int
+		status                                                      int
 	}{
 		{"missing preflight origin", http.MethodOptions, "/api/rtc/offer", "", http.MethodPost, "Content-Type", http.StatusForbidden},
 		{"missing preflight method", http.MethodOptions, "/api/rtc/offer", toyTestOrigin, "", "Content-Type", http.StatusForbidden},

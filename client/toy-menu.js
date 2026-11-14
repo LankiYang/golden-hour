@@ -1,14 +1,19 @@
 // Extend the native menu controller, rather than putting another overlay over
 // the game's keyboard/touch navigation and pause lifecycle.
-export function installToyMenus({ account, engine }) {
+export function installToyMenus({ account, engine, progression, access }) {
   const { ctx } = engine;
   const menus = ctx.hud.menus;
   let returnPage = "main", attempted = false, authorizing = false, rankBusy = false;
   const profile = document.createElement("div");
   profile.className = "toy-profile";
-  profile.innerHTML = `<strong data-toy-name>匿名干员</strong><span data-toy-summary>匿名试玩 · 不计入排行榜</span><button class="btn" data-nav data-act="toy-authorize">同步 B站身份</button>`;
-  menus.pages.main.append(profile);
+  profile.innerHTML = `<span data-toy-save-state role="status">本地试玩</span><button class="btn" data-nav data-act="toy-profile-action">同步 B站身份</button>`;
+  const career = document.createElement("div");
+  career.className = "toy-career";
+  const main = menus.pages.main;
+  main.append(career);
+  career.append(main.querySelector("#pcard"), main.querySelector("#mastery"));
   for (const name of ["main", "pause"]) {
+    if (!account.isToy) continue;
     const button = document.createElement("button");
     button.className = "nv";
     button.dataset.nav = "";
@@ -27,6 +32,8 @@ export function installToyMenus({ account, engine }) {
         <p id="toy-account-status" role="status"></p>
         <button class="nv" data-nav data-act="toy-authorize"><b>同步 B站身份</b><em>自动使用 SDK 昵称</em></button>
         <button class="nv" data-nav data-act="toy-sync"><b>同步成绩</b><em>云档 · 排行榜</em></button>
+        <button class="nv" data-nav data-act="toy-import-progress" hidden><b>导入这台设备的旧进度</b><em>合并到当前 B站账号 · 不重复累加</em></button>
+        <p>等级、总经验、场次、胜场、击杀、各枪精通和枪匠配置共用成长云档。旧本地进度尚未绑定账号，可在这里选择导入。</p>
         <p>匿名试玩的击杀不计榜、不回填。登录后，单人与联机共享累计击杀榜；云档与榜单只在结算、离开或页面隐藏等节点同步。</p>
       </section>
       <section class="online-squad">
@@ -46,7 +53,7 @@ export function installToyMenus({ account, engine }) {
   };
   function render() {
     const state = account.state;
-    const name = state.authenticated ? state.nickname : "匿名干员";
+    const name = account.playerName;
     engine.player.name = name;
     setText("[data-toy-name]", name);
     setText("[data-toy-summary]", state.authenticated ? `Toy 身份 · 累计 ${state.total} 击杀` : "匿名试玩 · 不计入排行榜");
@@ -54,16 +61,28 @@ export function installToyMenus({ account, engine }) {
     setText("#toy-account-status", state.message || (state.authenticated ? "已读取 Toy 身份。" : "开始游玩时尝试读取 Toy 昵称；不授权也可匿名试玩。"));
     for (const button of menus.root.querySelectorAll('[data-act="toy-authorize"]')) button.disabled = authorizing || engine.active;
     for (const button of menus.root.querySelectorAll('[data-act="toy-sync"]')) button.disabled = !state.authenticated || state.sync === "syncing";
-    setText("#pcard .pc-k", "TOY 干员 · " + name);
+    setText("#pcard .pc-k", (account.isToy ? "TOY 干员 · " : "干员档案 · ") + name);
+    const card = menus.pages.main.querySelector("#pcard");
+    if (card && profile.parentNode !== card) card.append(profile);
+    const labels = { loading: "正在恢复云档…", pending: "成长进度待同步", synced: "成长云档已同步", readonly: "当前环境只读", error: "云档同步失败" };
+    setText("[data-toy-save-state]", state.authenticated ? (state.sync === "error" ? "云档同步失败，请重试" : labels[state.progressSync] || "正在读取成长云档…") : "本地试玩 · 未同步云档");
+    const button = profile.querySelector("button");
+    button.hidden = !account.isToy;
+    button.textContent = state.authenticated ? "同步云档" : "同步 B站身份";
+    button.disabled = authorizing || state.sync === "syncing" || engine.active;
+    page.querySelector('[data-act="toy-import-progress"]').hidden = !state.authenticated || state.status !== "ready" || !progression?.hasLegacy;
   }
   async function authorize({ explicit = false } = {}) {
+    if (!account.isToy) return account.state;
     if (engine.active || authorizing || (!explicit && (attempted || account.state.authenticated))) return account.state;
     attempted = true;
     authorizing = true;
     render();
     try {
       await account.prepare();
-      return await account.authorize();
+      const result = await account.authorize();
+      await access?.check();
+      return result;
     } finally {
       authorizing = false;
       render();
@@ -101,12 +120,15 @@ export function installToyMenus({ account, engine }) {
   }
   const originalAct = menus._act;
   menus._act = function (action, direction) {
+    if (action === "toy-profile-action") return void (account.state.status === "ready" ? account.flush() : authorize({ explicit: true }));
+    if (action === "toy-import-progress") return void progression?.importLegacy().then(render);
     if (action === "toy-authorize") {
       this.cb.sound("click");
       void authorize({ explicit: true }).then(() => menus.page === "toy-ranks" && ranks(true));
       return;
     }
     if (action === "toy-ranks") {
+      if (!account.isToy) return;
       this.cb.sound("click");
       returnPage = ["pause", "end"].includes(this.page) ? this.page : "main";
       this.go("toy-ranks");

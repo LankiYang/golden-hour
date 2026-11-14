@@ -62,19 +62,16 @@ func live(h *Hub, r *Room) {
 }
 func TestRoomAuthorityAndLifecycle(t *testing.T) {
 	h, a, b, r := pair(t)
-	h.Handle(b, Command{Type: "start"})
-	if r.Phase != "lobby" {
-		t.Fatal("non-host started round")
-	}
-	h.Handle(a, Command{Type: "ready", Ready: true})
-	h.Handle(a, Command{Type: "start"})
-	if r.Phase != "lobby" {
-		t.Fatal("unready opponent accepted")
-	}
-	h.Handle(b, Command{Type: "ready", Ready: true})
-	h.Handle(a, Command{Type: "start"})
 	if r.Phase != "countdown" {
-		t.Fatal("ready room did not start")
+		t.Fatal("public room did not start automatically")
+	}
+	if len(h.PublicRooms().Rooms) != 1 {
+		t.Fatal("created room missing from the hall")
+	}
+	before := r.Round
+	h.Handle(b, Command{Type: "start"})
+	if r.Round != before {
+		t.Fatal("mid-countdown start reset the round")
 	}
 	h.Tick(h.Started.Add(4 * time.Second))
 	if r.Phase != "live" {
