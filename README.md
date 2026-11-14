@@ -158,7 +158,7 @@ Toy 来自 `https://www.bilibilitoy.com`；服务端仅允许明确配置的来�
 
 非 B站 Toy 页面直接使用默认名字「干员」，不加载或请求 Toy 身份，原生首页保留本地成长，不显示平台登录 / 排行榜入口；联机房主名和玩家名也使用同一默认名字。B站 Toy 宿主仍使用 SDK 昵称及云档 / 互动核验。
 
-2026-11-14 本地开发版进一步接入完整成长云档：首页原生等级 / 经验 / 战绩 / 武器精通与枪匠配置跨设备合并，旧本地成长须在档案页主动导入，匿名击杀不回填榜单。KR-7、STRIX 9 初始可用；装备 VESPER 9、M12 时通过官方 SDK 核验关注作者及 [宣传视频](https://www.bilibili.com/video/BV1drWB6wEyr) 的点赞、投币、收藏。沿用原生菜单，不改变等级或迷彩公式。CLI 创作者登录已完成；网页玩家授权独立，真实平台云写仍待正式宿主验收，当前未上传 / 提审。数据模型、官方类型出处与校验边界见 [Toy 文档](docs/toy.md)。
+2026-11-14 版本进一步接入完整成长云档：首页原生等级 / 经验 / 战绩 / 武器精通与枪匠配置跨设备合并，旧本地成长须在档案页主动导入，匿名击杀不回填榜单。KR-7、STRIX 9 初始可用；装备 VESPER 9、M12 时通过官方 SDK 核验关注作者及 [宣传视频](https://www.bilibili.com/video/BV1drWB6wEyr) 的点赞、投币、收藏。沿用原生菜单，不改变等级或迷彩公式。CLI 创作者登录已完成；网页玩家授权独立，真实平台云写仍待正式宿主验收。本版已于 17:00 +08 更新独立服务器，尚未上传 / 提审 Toy。数据模型、官方类型出处与校验边界见 [Toy 文档](docs/toy.md)。
 
 - 加载官方 Toy JS SDK；点击联机、单人训练或「同步 B站身份」时读取 `getUserProfile()`，首次授权由平台确认。原生干员名、玩家卡与联机昵称使用 SDK 昵称，不再提供玩家或房间改名输入；房间标题仍为房主昵称加「的房间」。IP 独立页面、未登录、拒绝授权或 SDK 不可用时可匿名试玩，匿名击杀不上榜、不在授权后回填。
 - 榜位 `1`、周期 `all` 为当前 Toy 用户的联机与单人训练累计击杀。联机只接受服务端可靠 `kill` 事件的回合号与绝对击杀计数；重复事件和旧回合不重复计入，恢复连接时以当前席位计数建立基线，不补计断线代打的击杀。单人包装原生击杀、结算、重开与退出生命周期，包含最后一杀及结束慢动作期间的击杀。
@@ -168,7 +168,7 @@ Toy 来自 `https://www.bilibilitoy.com`；服务端仅允许明确配置的来�
 
 SDK 版验证：`npm test` 的 107 项通过，宁波 Linux `go test -p 1 ./...` 全部通过并构建成功。用户确认后已提交本次 SDK 版本审核，平台返回 `auditing`；提交返回预览为 `https://www.bilibili.com/toy/preview/author_p45d5dw3/index.html`，Toy ID `54263300497408`、名称「随时随地cod」和 slug `golden-hour` 保持不变。仅在隔离 Chrome 中固定信任经 SSH 核验的服务器公钥后，实际 Toy 沙箱经 WebRTC 快速开局；目录确认 1 真人 / 9 人机，实收 `round-start.round=1` 和带绝对 `kills` 的可靠击杀事件，退出后服务归零。匿名战后累计仍为 0；正式宿主的匿名总榜真实读取成功。登录后的真实昵称、云档和上榜仍待玩家账号验收，未报告为通过。预检仅提示 23 个 JS/CSS 文件名不含内容指纹，更新时可能重下资源。
 
-当前交付状态（2026-11-14）：GitHub `LankiYang/golden-hour` 已设为**私密**，源码与文档已集中推送到 `main`；仓库私密不会收回外部克隆，也不会让已交付的 Toy 前端或服务器资源变为私密。Toy 列表查询仍返回作品级 `published` / `PUBLIC`，但正式入口 <https://www.bilibili.com/toy/golden-hour/index.html> 在同一时段的静态读取和真实 Chrome 中均显示“该内容已下架”，原因未确认，不能据此宣称 SDK 版本已上线。Toy 定位、发布闸门和 SDK 边界见 [Toy 运行与发布](docs/toy.md)，部署位置、证书续期和回退见 [服务器运维](docs/server.md)，接手检查单见 [交接说明](HANDOFF.md)。
+交付状态（2026-11-14）：GitHub `LankiYang/golden-hour` 为**私密**，此前累积源码已进入 `main`；本轮运行代码为 `d7efdce`，通过 `feat/mobile-layout-lobby` 分支及 PR 交付，合并状态另查。仓库私密不会收回外部克隆，也不会让服务器或 Toy 前端资源变为私密。00:24 的 Toy 列表返回作品级 `published` / `PUBLIC`，但正式入口 <https://www.bilibili.com/toy/golden-hour/index.html> 在同一时段的静态读取和真实 Chrome 中均显示“该内容已下架”，原因未确认；本轮没有重查或重新提交 Toy，不能据此宣称 Toy 新版已上线。Toy 定位、发布闸门和 SDK 边界见 [Toy 运行与发布](docs/toy.md)，部署位置、证书续期和回退见 [服务器运维](docs/server.md)，接手检查单见 [交接说明](HANDOFF.md)。
 
 
 ### 手机 WebView 启动预算
@@ -233,11 +233,12 @@ docker run --rm -p 8443:8443/tcp -p 8443:8443/udp -p 8444:8444/udp \
 
 `GET /api/health` 返回在线人数、房间数和服务端 tick；`GET /api/rooms` 提供公开房间摘要，`GET /api/rooms/events` 推送实时目录。房间存在于单个进程内存中，重启后清空；多实例需按房间路由到同一个进程。Go 服务不包含账号、按水平匹配与持久化战绩；Toy 端另以官方 SDK 保存当前用户的累计击杀。本版不包含 PvP 军犬、投掷物、近战和动态环境破坏同步。
 
-## 宁波 IP 独立部署（2026-11-13）
+## 宁波 IP 独立部署（2026-11-14 更新）
 
 - 页面和同源信令：`https://114.66.0.56:8008/`；WebTransport 使用 TCP/UDP 8008，WebRTC 使用 UDP 8009。
-- 以基础提交 [52f82f314c55a044730455a6af4a16ee60bf2dd5](https://github.com/LankiYang/golden-hour/commit/52f82f314c55a044730455a6af4a16ee60bf2dd5) 加入触屏、小地图、桌面输入保护、WebGL 恢复、Toy 跨域信令、公开大厅与原子快速加入，以及 Toy 身份和累计击杀；`app` 指向 `releases/toy-sdk-20261113`。该批本地修改已在 2026-11-14 的集中源码同步中推送到私密 `main`；服务端当前仍运行此前由该累积源码构建的版本，实际 SHA、目录和二进制以 [服务器运维](docs/server.md) 的核查记录为准。
-- 应用目录 `/opt/golden-hour/app`，二进制 `/opt/golden-hour/bin/golden-hour-server-toy-sdk`，部署配置 `/opt/golden-hour/ops`；使用独立的 `golden-hour` 系统账号和 `golden-hour.service`，开机自启、失败重启，不修改既有 nginx 站点。SDK 版本在确认 0 玩家 / 0 房间后更新；8008/8009 端口、证书和自动续期任务保持不变。
+- 本轮运行源码为 [d7efdce7a00e135073b1d591553eb5b7af8184ab](https://github.com/LankiYang/golden-hour/commit/d7efdce7a00e135073b1d591553eb5b7af8184ab)，包含公开大厅简化、可编辑触屏布局、鼠标锁定 / 动画修复、启动缓存 / 预烘焙、人机核心交火对齐、Toy 成长云档 / 互动解锁和非 Toy 默认名。17:00 +08 确认空服后部署，`app` 指向 `releases/toy-growth-d7efdce-20261114`；之后的部署文档提交不属于运行二进制。
+- 应用目录 `/opt/golden-hour/app`，二进制 `/opt/golden-hour/bin/golden-hour-server-d7efdce`，部署配置 `/opt/golden-hour/ops`；独立 `golden-hour` 账号和服务，通过新增 `20-release.conf` 指定新二进制。服务器通过 158 项 JS 和 Go 全量串行测试，本地 / 远端二进制 SHA 一致；旧目录、二进制和回退备份保留，详见 [服务器运维](docs/server.md)。
+- 本轮公网 Chrome 双客户端经 WebRTC 验证 1 真人 / 9 人机→2 真人 / 8 人机，651 个快照、140 次射击、3 次换弹、4 次击杀；画布锁鼠标、移动和射击（30→28）、SSE 目录与退出归零通过，无页面异常或 Toy 请求。独立页面默认名「干员」，预烘焙军械和角色加载正常。WebTransport 公网建链本轮未确认，已知混合 WT / RTC 偶发握手超时未修复；真实 Toy 云写仍需正式宿主验收。
 - 自签 ECDSA P-256 证书有效期 13 天，包含公网 IP SAN；`.local` 指向 `/var/lib/golden-hour/tls/current`，保留原生 WebTransport 指纹下发。明文 HTTP 端口关闭。
 - `golden-hour-cert-renew.timer` 每天 03:00、15:00（服务器时区）检查，附加最多 10 分钟随机延迟，补跑关机期间错过的任务。剩余有效期不超过 3 天时生成新证书、原子切换证书和私钥，再重启游戏服务；启动前也检查证书。未到续期时间不会重启。
 - 自签证书不受浏览器默认信任，首次访问及换证后可能需要再次确认信任。续期重启会断开对局并清空内存房间。
