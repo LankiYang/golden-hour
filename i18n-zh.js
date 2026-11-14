@@ -109,7 +109,7 @@
     'MASTER VOLUME': '主音量',
     'EFFECTS VOLUME': '音效音量',
     'MUSIC VOLUME': '音乐音量',
-    'QUALITY PRESET': '画质预设',
+    'QUALITY PRESET': '特效质量',
     'MOTION BLUR': '动态模糊',
     'MINIMAP': '小地图',
     'CROSSHAIR COLOUR': '准星颜色',
@@ -148,8 +148,8 @@
       '武器、命中、脚步与环境音，相对主音量调节。',
     'Menu score and the lounge band playing in the Ember Bar. Shooting the speaker also works.':
       '菜单配乐与余烬酒吧的现场乐队。打掉音响也能让它安静。',
-    'One switch for resolution scale, anti-aliasing, shadows, ambient occlusion, reflections and light shafts.':
-      '一个开关同时调整分辨率缩放、抗锯齿、阴影、环境光遮蔽、反射与光束。',
+    'Effects preset for shadow quality and costly lighting, reflection, and post-processing work. Render resolution is adjusted separately.':
+      '只调整阴影、光照、反射与后处理特效。渲染分辨率由独立滑杆控制，切换特效档位不会改变分辨率。',
     'Film-style blur on fast camera turns and on the weapon and hands as they move (reload, recoil, swap). The weapon stays sharp at rest. Off is the competitive choice.':
       '快速转视角以及换弹、后坐、切枪时，画面与手臂产生电影感模糊。静止时武器保持清晰。竞技玩家建议关闭。',
     'Borderless fullscreen. F11 does the same; Esc leaves it.': '无边框全屏。F11 效果相同；Esc 退出。',
@@ -159,12 +159,9 @@
       '选择在落日背景下最不显眼的颜色。准星压在敌人身上时始终变红。',
     'Size of the in-match HUD. Menus are not affected.': '对局内 HUD 的大小，不影响菜单。',
     'Shows the movement keys at the start of your first few matches.': '在最初几局开局时显示移动按键提示。',
-    '70% resolution, no anti-aliasing, no ambient occlusion or floor reflections. For integrated graphics.':
-      '70% 分辨率，关闭抗锯齿、环境光遮蔽与地面反射。适合集成显卡。',
-    '85% resolution, 2× MSAA, half-rate floor reflections and light shafts.': '85% 分辨率，2× MSAA，半速地面反射与光束。',
-    'Full resolution, 4× MSAA, ambient occlusion and 4K sun shadows. Recommended.': '全分辨率，4× MSAA，环境光遮蔽与 4K 太阳阴影。推荐。',
+    'Full resolution, 4× MSAA, ambient occlusion and 4K sun shadows. Recommended.': '4× MSAA、环境光遮蔽与 4K 太阳阴影；分辨率独立设置。',
     'High, plus sharper reflections, denser light shafts and up to 2× pixel density on high-DPI displays.':
-      '高画质之上：更锐利的反射、更密集的光束，高 DPI 屏幕上最高 2× 像素密度。',
+      '高档特效基础上提供更锐利的反射、更密集的光束；不再额外提高像素密度。',
 
     /* ===== 枪匠 ===== */
     'WEAPON': '武器',

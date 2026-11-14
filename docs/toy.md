@@ -9,7 +9,7 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 本项目有三条独立链路：
 
 1. **入口与前端托管**：正式分享地址为 `https://www.bilibili.com/toy/golden-hour/index.html`。实际游戏文档运行在 `https://www.bilibilitoy.com` 的版本化 iframe 内；路径形态为 `/toy/golden-hour/<version>/index.html`，其中 `<version>` 只是版本占位符，不是已查询到的当前版本号。包内引用必须能在该子路径下解析。
-2. **独立游戏后端**：浏览器向 `https://114.66.0.56:8008` 请求配置、房间目录和信令，并建立 WebTransport 或 WebRTC 连接。Go 服务在宁波服务器运行，负责房间、移动、命中、伤害、弹药、重生与比分裁决。Toy 不负责启动或更新它。
+2. **独立游戏后端**：启用联机时，浏览器向 `https://114.66.0.56:8008` 请求配置、房间目录和信令，并建立 WebTransport 或 WebRTC 连接。当前 Toy 打包默认暂停联机，不发出这些请求；Go 服务及其部署不在本次修改范围内。Go 服务在宁波服务器运行，负责房间、移动、命中、伤害、弹药、重生与比分裁决。Toy 不负责启动或更新它。
 3. **平台身份与存档**：官方 Toy JS SDK 通过宿主提供 B站昵称、云档和排行榜；这与 Go 对局服务是不同能力。游戏服务器不接收 Toy OpenID，不保存 Toy 云档。
 
 **私有 GitHub 不等于私有网页资产。** 仓库私有只限制仓库读取；已经上传给 Toy、或由游戏服务器公开提供的 HTML、JavaScript、图片和数据仍会交付给有访问权限的浏览器，访问者可以查看和保存。不得把令牌、Cookie、证书私钥或其他秘密写入前端。Toy 的可见性也不能替代保密存储；本地 `package.json` 的 `private: true` 只防止误发 npm 包，与 GitHub/Toy 可见性无关。
@@ -32,6 +32,8 @@ SDK 提交返回 `auditing` 来自此前 README 记录；原记录没有该次�
 
 **正式入口下架差异（2026-11-14）：** 与上述列表查询同一时段，静态读取和真实 Chrome 打开正式分享地址均返回“该内容已下架”，没有加载出游戏 iframe；而 CLI 列表仍为 `published` / `PUBLIC`。两者层级不同，本次未确认是审核、平台处置、缓存还是作品级可见性导致的差异。不要把 `published` 当成本次 SDK 版本已通过或入口已可用，也不要在原因未明时擅自重新提审、删作品或改可见性；先取得平台侧状态 / 原因并单独授权写操作。
 
+**本轮暂停联机提审（2026-11-14）：** 用户确认临时停用联机后，先上传原作品得到预览 <https://www.bilibili.com/toy/preview/author_bKcp2Hcq/index.html>；用户随后明确批准提交审核，执行 `toy update 54263300497408 bin/toy --json --yes`，平台返回 `status=auditing`，提交回执预览为 <https://www.bilibili.com/toy/preview/author_rp8k4kvV/index.html>。尚未确认审核通过或正式入口切换。提交前实际 Toy iframe 已确认空后端配置、单人训练主菜单及保留的排行榜入口，没有游戏服务器请求；排行榜仍如实提示作者预览缺少作品上下文，不能据此宣称真实账号云档 / 上榜已验收。本地实际训练已验证开局、移动和射击（30→29），109 项 JavaScript 测试通过。
+
 最后已记录的验证边界：
 
 - SDK 版已有 107 项 JavaScript 测试通过记录，Linux Go 测试通过；这是历史记录，不表示本文又执行过检查。
@@ -47,13 +49,13 @@ SDK 提交返回 `auditing` 来自此前 README 记录；原记录没有该次�
 npm run package-toy
 ```
 
-默认生成 `bin/toy`，入口为 `bin/toy/index.html`，后端 Origin 为 `https://114.66.0.56:8008`，分享地址为上述正式 Toy URL。仅在确需切换后端时使用脚本支持的参数：
+默认生成 `bin/toy`，入口为 `bin/toy/index.html`，当前后端 Origin 为空，表示**暂停联机**：不显示联机入口，不订阅大厅，不建立对局；`room` / `pvp` 链接参数也不能绕过。单人训练、Toy 身份、云档与排行榜保留。原服务器地址在打包脚本中注释保存，分享地址仍为上述正式 Toy URL。仅在明确需要恢复联机时使用：
 
 ```sh
 npm run package-toy -- --api-origin https://114.66.0.56:8008 --out bin/toy --share-url https://www.bilibili.com/toy/golden-hour/index.html
 ```
 
-参数以 `node tools/package-toy.mjs --help` 为准；`--api-origin` 必须是完整 Origin，不能含路径、查询参数或登录信息，公网必须 HTTPS（localhost HTTP 开发除外）。更换后端还需要对应服务端来源许可和网络配置，单改包地址不会完成部署。
+参数以 `node tools/package-toy.mjs --help` 为准；空 `data-api-origin` 是关闭标记，不会回退到 Toy 所在域名；原生开发页未设置该属性时仍可使用同源后端。非空 `--api-origin` 必须是完整 Origin，不能含路径、查询参数或登录信息，公网必须 HTTPS（localhost HTTP 开发除外）。更换后端还需要对应服务端来源许可和网络配置，单改包地址不会完成部署。
 
 脚本依据 `tools/package-toy.mjs` 的显式白名单复制 25 个公开文件：入口、汉化、既有 `dist/game.js`、`assets/armoury.json`、浏览器模块及 CSS。它将实际渲染器 SHA-256 写入 `data-bundle`，并注入 `data-api-origin`、`data-share-url`；不是只手改一个版本标签。它使用临时目录生成完整包再替换输出，旧输出内的杂项不会被保留。
 

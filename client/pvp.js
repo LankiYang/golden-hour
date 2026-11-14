@@ -12,6 +12,7 @@ const engine = new Engine(net);
 const account = new ToyAccount();
 const onlineKills = new OnlineKills(account);
 const query = new URLSearchParams(location.search);
+const multiplayerEnabled = document.documentElement.dataset.apiOrigin !== "";
 let lastRosterAt = 0;
 let room = null,
   busy = false,
@@ -42,6 +43,10 @@ training.dataset.nav = "";
 training.dataset.act = "deploy";
 training.innerHTML = "<b>单人训练</b><em>离线 · 人机作战</em>";
 deploy.after(training);
+if (!multiplayerEnabled) {
+  training.classList.add("primary");
+  deploy.remove();
+}
 const page = menus._page(
   "online",
   `
@@ -93,7 +98,7 @@ const directory = new RoomDirectory({
   onChange: renderDirectory,
 });
 function syncDirectory() {
-  directory.setActive(menus.page === "online" && !menus.root.classList.contains("hidden") && !room && !busy && !document.hidden);
+  directory.setActive(multiplayerEnabled && menus.page === "online" && !menus.root.classList.contains("hidden") && !room && !busy && !document.hidden);
 }
 document.addEventListener("visibilitychange", syncDirectory);
 page.addEventListener("click", (event) => {
@@ -124,6 +129,7 @@ menus._key = function (event) {
 };
 const originalGo = menus.go;
 menus.go = function (name, force) {
+  if (!multiplayerEnabled && name === "online") return;
   originalGo.call(this, name, force);
   if (name === "online") {
     this.root.dataset.bg = room ? "dim" : "menu";
@@ -157,6 +163,7 @@ menus.back = function () {
 };
 const originalAct = menus._act;
 menus._act = function (action, direction) {
+  if (!multiplayerEnabled && (action === "online" || action?.startsWith("online-"))) return;
   if (action?.startsWith("online-room:")) {
     this.cb.sound("click");
     join("code", action.slice("online-room:".length));
@@ -287,7 +294,7 @@ function renderDirectory({ state, rooms, message, trustURL }) {
   }
 }
 async function join(mode, listedCode) {
-  if (busy || room) return;
+  if (!multiplayerEnabled || busy || room) return;
   const code = normalizeRoomCode(listedCode || $("online-code").value);
   if (mode === "code" && !isRoomCode(code))
     return error("请输入完整的 8 位房间码。");
@@ -530,8 +537,8 @@ engine.addEventListener("lockerror", () => {
 engine.addEventListener("lock", ({ detail: locked }) => {
   if (!locked && inMatch() && engine.gh.G.state === "playing") engine.pause();
 });
-setInterval(() => {
+if (multiplayerEnabled) setInterval(() => {
   if (net.writer) command({ type: "ping", nonce: performance.now() });
 }, 1500);
 $("online-code").value = (query.get("room") || "").toUpperCase();
-if (query.has("room") || query.has("pvp")) openRoom();
+if (multiplayerEnabled && (query.has("room") || query.has("pvp"))) openRoom();

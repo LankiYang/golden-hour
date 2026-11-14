@@ -61,83 +61,138 @@ test("binary input matches Go wire fixture and safely reuses a buffer", () => {
   assert.deepEqual(backing.subarray(5, 30), packet);
 });
 
-test("auto quality ignores startup/manual/hidden/menu and isolated spikes", () => {
+function automaticSession({ quality = "medium", scale = 1 } = {}) {
   const policy = new AdaptiveQuality(0);
-  const sample = {
-    now: 9000,
-    automatic: true,
-    playing: true,
-    hidden: false,
-    count: 100,
-    mean: 30,
-    p95: 40,
-    quality: "medium",
-    scale: 0.85,
+  const graphics = { quality, scale };
+  return {
+    policy,
+    graphics,
+    observe(now, overrides = {}) {
+      const action = policy.observe({
+        now,
+        automatic: true,
+        playing: true,
+        hidden: false,
+        count: 100,
+        mean: 30,
+        p95: 40,
+        ...graphics,
+        ...overrides,
+      });
+      if (action) Object.assign(graphics, action);
+      return action;
+    },
   };
-  assert.equal(policy.observe({ ...sample, now: 1000 }), null);
+}
+
+test("automatic effects lower high/ultra through medium and low without changing resolution", () => {
+  for (const quality of ["high", "ultra"]) {
+    for (const scale of [1, 0.85, 0.55]) {
+      const session = automaticSession({ quality, scale });
+      assert.equal(session.observe(9000), null);
+      assert.deepEqual(session.observe(11000), { quality: "medium" });
+      assert.deepEqual(session.graphics, { quality: "medium", scale });
+      assert.equal(session.observe(19000), null);
+      assert.deepEqual(session.observe(21000), { quality: "low" });
+      assert.deepEqual(session.graphics, { quality: "low", scale });
+    }
+  }
+});
+
+test("startup grace and each cooldown require two new sustained observations", () => {
+  const session = automaticSession();
+  assert.equal(session.observe(1000), null);
+  assert.equal(session.observe(7999), null);
+  assert.equal(session.observe(8000), null);
+  assert.deepEqual(session.observe(10000), { quality: "low" });
+  assert.equal(session.observe(12000), null);
+  assert.equal(session.observe(17999), null);
+  assert.deepEqual(session.graphics, { quality: "low", scale: 1 });
+  assert.equal(session.observe(18000), null);
+  assert.deepEqual(session.observe(20000), { scale: 0.9 });
+  assert.deepEqual(session.graphics, { quality: "low", scale: 0.9 });
+});
+
+test("manual/hidden/menu/sparse observations break a pending downgrade", () => {
   for (const override of [
     { automatic: false },
     { playing: false },
     { hidden: true },
     { count: 3 },
   ]) {
-    assert.equal(policy.observe({ ...sample, ...override }), null);
+    const session = automaticSession();
+    assert.equal(session.observe(9000), null);
+    assert.equal(session.observe(11000, override), null);
+    assert.equal(session.observe(13000), null);
+    assert.deepEqual(session.observe(15000), { quality: "low" });
   }
-  assert.equal(policy.observe(sample), null);
-  assert.equal(policy.observe({ ...sample, mean: 16, p95: 20 }), null);
-  assert.equal(policy.observe(sample), null);
-  assert.deepEqual(policy.observe({ ...sample, now: 11000 }), {
-    quality: "low",
-    scale: 0.7,
-  });
-  assert.equal(policy.observe({ ...sample, now: 12000 }), null);
+  const manual = automaticSession({ quality: "ultra", scale: 0.5 });
+  for (const now of [9000, 11000, 20000, 22000])
+    assert.equal(manual.observe(now, { automatic: false }), null);
+  assert.deepEqual(manual.graphics, { quality: "ultra", scale: 0.5 });
 });
 
-test("automatic resolution has cooldown and a hard floor", () => {
-  const policy = new AdaptiveQuality(0);
-  const sample = {
-    automatic: true,
-    playing: true,
-    hidden: false,
-    count: 100,
-    mean: 40,
-    p95: 55,
-    quality: "low",
-    scale: 0.7,
-  };
-  assert.equal(policy.observe({ ...sample, now: 9000 }), null);
-  assert.deepEqual(policy.observe({ ...sample, now: 11000 }), {
-    quality: "low",
-    scale: 0.55,
-  });
-  assert.equal(policy.observe({ ...sample, now: 12000, scale: 0.55 }), null);
-  assert.equal(policy.observe({ ...sample, now: 20000, scale: 0.55 }), null);
-  assert.deepEqual(policy.observe({ ...sample, now: 22000, scale: 0.55 }), {
-    quality: "low",
-    scale: 0.45,
-  });
-  assert.equal(policy.observe({ ...sample, now: 32000, scale: 0.45 }), null);
-  assert.equal(policy.observe({ ...sample, now: 34000, scale: 0.45 }), null);
+test("transient spikes and threshold-edge frames do not form a sustained slowdown", () => {
+  const session = automaticSession();
+  assert.equal(session.observe(9000), null);
+  assert.equal(session.observe(11000, { mean: 23, p95: 34 }), null);
+  assert.equal(session.observe(13000), null);
+  assert.equal(session.observe(15000, { mean: 16, p95: 20 }), null);
+  assert.equal(session.observe(17000, { mean: 23.01, p95: 30 }), null);
+  assert.deepEqual(session.observe(19000, { mean: 20, p95: 34.01 }), { quality: "low" });
 });
 
-test("very slow devices still trigger automatic quality", () => {
-  const policy = new AdaptiveQuality(0);
-  const sample = {
-    now: 9000,
-    automatic: true,
-    playing: true,
-    hidden: false,
-    count: 9,
-    mean: 200,
-    p95: 250,
-    quality: "medium",
-    scale: 0.85,
-  };
-  assert.equal(policy.observe(sample), null);
-  assert.deepEqual(policy.observe({ ...sample, now: 11000 }), {
-    quality: "low",
-    scale: 0.7,
-  });
+test("only low effects permit resolution steps and automatic resolution stops at 70%", () => {
+  const session = automaticSession({ quality: "low" });
+  assert.equal(session.observe(9000), null);
+  assert.deepEqual(session.observe(11000), { scale: 0.9 });
+  assert.equal(session.observe(19000), null);
+  assert.deepEqual(session.observe(21000), { scale: 0.8 });
+  assert.equal(session.observe(29000), null);
+  assert.deepEqual(session.observe(31000), { scale: 0.7 });
+  assert.equal(session.observe(39000), null);
+  assert.equal(session.observe(41000), null);
+  assert.equal(session.observe(49000), null);
+  assert.equal(session.observe(51000), null);
+  assert.deepEqual(session.graphics, { quality: "low", scale: 0.7 });
+});
+
+test("resolution fallback retains slider steps and clamps the last partial step", () => {
+  for (const [scale, expected] of [[0.95, 0.85], [0.85, 0.75], [0.75, 0.7], [0.71, 0.7]]) {
+    const session = automaticSession({ quality: "low", scale });
+    assert.equal(session.observe(9000), null);
+    assert.deepEqual(session.observe(11000), { scale: expected });
+    assert.deepEqual(session.graphics, { quality: "low", scale: expected });
+  }
+});
+
+test("automatic fallback never raises a resolution explicitly selected at or below its floor", () => {
+  for (const scale of [0.7, 0.65, 0.5]) {
+    const session = automaticSession({ quality: "low", scale });
+    for (const now of [9000, 11000, 20000, 22000])
+      assert.equal(session.observe(now), null);
+    assert.deepEqual(session.graphics, { quality: "low", scale });
+  }
+});
+
+test("an explicit graphics change resets grace and the pending slow streak", () => {
+  const session = automaticSession();
+  assert.equal(session.observe(9000), null);
+  session.graphics.scale = 0.6;
+  session.policy.reset(10000);
+  assert.equal(session.observe(11000), null);
+  assert.equal(session.observe(17999), null);
+  assert.equal(session.observe(18000), null);
+  assert.deepEqual(session.observe(20000), { quality: "low" });
+  assert.deepEqual(session.graphics, { quality: "low", scale: 0.6 });
+});
+
+test("very slow devices with enough samples still lower effects before resolution", () => {
+  const session = automaticSession({ scale: 0.85 });
+  const slow = { count: 9, mean: 200, p95: 250 };
+  assert.equal(session.observe(9000, slow), null);
+  assert.deepEqual(session.observe(11000, slow), { quality: "low" });
+  assert.deepEqual(session.graphics, { quality: "low", scale: 0.85 });
 });
 
 test("hotel prediction grid matches a full scan, including stamp wrap", () => {

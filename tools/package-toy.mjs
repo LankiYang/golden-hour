@@ -6,7 +6,9 @@ import { parseArgs } from "node:util";
 import { apiOrigin } from "../client/api-config.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-export const defaultApiOrigin = "https://114.66.0.56:8008";
+// Temporarily paused; restore this address to enable multiplayer again.
+// export const defaultApiOrigin = "https://114.66.0.56:8008";
+export const defaultApiOrigin = "";
 export const defaultShareURL = "https://www.bilibili.com/toy/golden-hour/index.html";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json",
@@ -43,7 +45,7 @@ async function canonicalDestination(destination) {
 
 export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, shareURL = defaultShareURL } = {}) {
   root = await fs.realpath(root);
-  const origin = apiOrigin(configuredOrigin, "https://www.bilibilitoy.com/");
+  const origin = configuredOrigin === "" ? "" : apiOrigin(configuredOrigin, "https://www.bilibilitoy.com/");
   const share = new URL(shareURL);
   if (share.protocol !== "https:" || share.username || share.password || share.search || share.hash ||
       share.origin !== "https://www.bilibili.com" || !/^\/toy\/[^/]+\/index\.html$/.test(share.pathname))
@@ -101,7 +103,7 @@ const help = `Build the public-only Golden Hour Toy package (no upload or review
 Usage: node tools/package-toy.mjs [--api-origin ORIGIN] [--out DIRECTORY] [--share-url URL]
 
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
-              Default: ${defaultApiOrigin}
+              Default: disabled (empty Origin); pass an Origin to re-enable.
 --out         Fresh output directory. Default: bin/toy (relative to the repo).
               Inside the repo only bin subdirectories are allowed. Existing output
               is replaced, so stale/private files cannot survive a rebuild.

@@ -3,6 +3,8 @@
 const approvedRTCOrigins = new WeakMap();
 
 export function apiOrigin(value, pageURL) {
+  // An explicit empty address disables multiplayer; absence keeps native development same-origin.
+  if (value === "") throw Error("联机功能暂未开放，请使用单人训练。");
   const page = new URL(pageURL);
   if (!value) return page.origin;
   const url = new URL(value);

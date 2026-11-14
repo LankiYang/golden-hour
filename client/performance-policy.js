@@ -37,8 +37,9 @@ export function limitTextureData(data, width, height, limit) {
   return { data: pixels, width: w, height: h };
 }
 
-// Only sustained slow gameplay can lower automatic quality. Startup, menus,
-// hidden tabs and manually selected presets must never trigger a downgrade.
+// Only sustained slow gameplay can lower automatic effects, then resolution.
+// Actions change either quality or scale; effect changes preserve user resolution.
+// Startup, menus, hidden tabs and manual presets must never trigger a downgrade.
 export class AdaptiveQuality {
   constructor(now = 0) {
     this.reset(now);
@@ -66,9 +67,10 @@ export class AdaptiveQuality {
     this.slow = mean > 23 || p95 > 34 ? this.slow + 1 : 0;
     if (this.slow < 2) return null;
     this.reset(now);
-    if (quality !== "low") return { quality: "low", scale: 0.7 };
-    if (scale > 0.56) return { quality: "low", scale: 0.55 };
-    if (scale > 0.46) return { quality: "low", scale: 0.45 };
+    if (quality === "high" || quality === "ultra") return { quality: "medium" };
+    if (quality === "medium") return { quality: "low" };
+    if (quality === "low" && scale > 0.7)
+      return { scale: Math.max(0.7, Number((scale - 0.1).toFixed(10))) };
     return null;
   }
 }

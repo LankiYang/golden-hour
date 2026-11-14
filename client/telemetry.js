@@ -44,14 +44,12 @@ async function install() {
     last = 0;
   }
   const originalQuality = gfx.setQuality.bind(gfx);
-  function apply(quality, scale) {
-    // A resolution-only adjustment can resize existing targets without
-    // rebuilding every post-processing pass or recompiling materials.
-    if (quality !== gfx.quality || scale === undefined)
-      originalQuality(quality);
-    if (scale !== undefined && scale !== gfx.q.scale) {
-      gfx.q = { ...gfx.q, scale };
-      gfx.resize();
+  const originalScale = gfx.setRenderScale.bind(gfx);
+  function apply({ quality, scale }) {
+    if (quality !== undefined) {
+      if (quality !== gfx.quality) originalQuality(quality);
+    } else if (scale !== undefined) {
+      originalScale(scale);
     }
     reset();
   }
@@ -62,8 +60,12 @@ async function install() {
       navigator.hardwareConcurrency <= 4 ||
       navigator.deviceMemory <= 4;
     const target = value === "auto" ? (thin ? "low" : "medium") : value;
-    if (target !== gfx.quality || value !== "auto" || gfx.q.scale < 0.7)
-      apply(target);
+    apply({ quality: target });
+    policy.reset(performance.now());
+  };
+  gfx.setRenderScale = (value) => {
+    originalScale(value);
+    reset();
     policy.reset(performance.now());
   };
   // An old desktop/high preset must not rebuild large targets just after the
@@ -168,7 +170,7 @@ async function install() {
       const contextState = device.status === "failed" ? " · 显卡资源恢复失败"
         : device.status === "lost" || device.status === "restoring" ? " · 显卡上下文恢复中"
         : device.restoreCount ? " · 显卡上下文已恢复" : "";
-      status.textContent = `${acceleration}${contextState} · ${state.fps} FPS · ${state.buffer.join(" × ")} · ${state.automatic ? "自动 / " : ""}${{ low: "低", medium: "中", high: "高", ultra: "极高" }[state.quality]}\n${gpu}\nWebGL 策略：${device.strategy || "未公开"} · ${device.powerPreference || "浏览器默认"}\n本次加载 ${(startupState.readyMs / 1000).toFixed(1)} 秒${startupState.cache?.materials === "hit" ? " · 本地材质缓存" : ""}${startupState.cache?.armoury === "prebaked" ? " · 预生成武器图像" : ""}`;
+      status.textContent = `${acceleration}${contextState} · ${state.fps} FPS · 特效 ${state.automatic ? "自动 / " : ""}${{ low: "低", medium: "中", high: "高", ultra: "极高" }[state.quality]} · 渲染分辨率 ${Math.round(state.scale * 100)}% · ${state.buffer.join(" × ")}\n${gpu}\nWebGL 策略：${device.strategy || "未公开"} · ${device.powerPreference || "浏览器默认"}\n本次加载 ${(startupState.readyMs / 1000).toFixed(1)} 秒${startupState.cache?.materials === "hit" ? " · 本地材质缓存" : ""}${startupState.cache?.armoury === "prebaked" ? " · 预生成武器图像" : ""}`;
       status.style.overflowWrap = "anywhere";
     }
     const next = policy.observe({
@@ -182,7 +184,7 @@ async function install() {
       quality: state.quality,
       scale: state.scale,
     });
-    if (next) apply(next.quality, next.scale);
+    if (next) apply(next);
     reset();
   }, 2000);
 }

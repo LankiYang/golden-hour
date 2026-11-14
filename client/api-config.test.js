@@ -26,6 +26,13 @@ test("native pages and localhost development resolve API and RTC at their origin
   assert.equal(apiOrigin("http://localhost:8080", page), "http://localhost:8080");
 });
 
+test("an explicitly disabled backend never falls back to the Toy host or a query-supplied server", async t => {
+  let requests = 0;
+  const origin = await server(t, (_req, res) => { requests++; res.end("{}"); });
+  await assert.rejects(loadApiConfig("", origin + "/toy/golden-hour/v1/index.html?api-origin=" + backend), /联机功能暂未开放/);
+  assert.equal(requests, 0);
+});
+
 test("Toy config approves only its HTML-selected backend and ignores JSON origin grants", async () => {
   const config = await loadApiConfig(backend, toyPage, async () => ({
     ok: true,
