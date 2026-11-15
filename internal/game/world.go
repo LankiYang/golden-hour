@@ -29,11 +29,19 @@ type NavNode struct {
 	Links []int      `json:"links"`
 }
 
+type WorldBounds struct {
+	MinX float64 `json:"minX"`
+	MaxX float64 `json:"maxX"`
+	MinZ float64 `json:"minZ"`
+	MaxZ float64 `json:"maxZ"`
+}
+
 func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
-	Nodes     []NavNode  `json:"nodes"`
-	Colliders []Collider `json:"colliders"`
+	Nodes     []NavNode   `json:"nodes"`
+	Colliders []Collider  `json:"colliders"`
+	Bounds    WorldBounds `json:"bounds,omitempty"`
 	grid      map[[2]int][]int
 	seen      []uint32
 	queryID   uint32
@@ -54,6 +62,9 @@ func Hotel() *World {
 	return w
 }
 func (w *World) Build() {
+	if w.Bounds.MinX == 0 && w.Bounds.MaxX == 0 && w.Bounds.MinZ == 0 && w.Bounds.MaxZ == 0 {
+		w.Bounds = WorldBounds{MinX: -31, MaxX: 31, MinZ: -24, MaxZ: 25}
+	}
 	w.grid = make(map[[2]int][]int)
 	for i, c := range w.Colliders {
 		for x := int(math.Floor(c.Min[0] / 4)); x <= int(math.Floor(c.Max[0]/4)); x++ {
@@ -233,8 +244,8 @@ func (w *World) Move(m *Motion, in Input) {
 		}
 	}
 	// Keep malformed/unstable simulations from leaving the finite hotel domain.
-	m.Pos.X = clamp(m.Pos.X, -31, 31)
-	m.Pos.Z = clamp(m.Pos.Z, -24, 25)
+	m.Pos.X = clamp(m.Pos.X, w.Bounds.MinX, w.Bounds.MaxX)
+	m.Pos.Z = clamp(m.Pos.Z, w.Bounds.MinZ, w.Bounds.MaxZ)
 }
 func rayBox(o, d Vec, min, max [3]float64, limit float64) float64 {
 	near, far := 0.0, limit
@@ -307,14 +318,15 @@ func raySphere(o, d, center Vec, r float64) float64 {
 }
 
 type Spawn struct {
-	Pos  Vec
-	Yaw  float64
-	Team int
+	Pos  Vec     `json:"pos"`
+	Yaw  float64 `json:"yaw"`
+	Team int     `json:"team"`
+	Role string  `json:"role,omitempty"`
 }
 
 var Spawns = []Spawn{
-	{Vec{-24.5, 0, 4.25}, -1.57, 0}, {Vec{-22.5, 0, -2.5}, -1.57, 0}, {Vec{-24.5, 0, -16.5}, -1.2, 0},
-	{Vec{-16.5, 0, -17.5}, 0, 0}, {Vec{-10.5, 0, -11.5}, -1.57, 0}, {Vec{-20, 0, 15.5}, -1.57, 0}, {Vec{-16, 0, 3}, -1.57, 0},
-	{Vec{25, 0, -16.5}, 1.57, 1}, {Vec{20, 0, -11}, 1.57, 1}, {Vec{25.6, 0, -6.3}, 1.57, 1},
-	{Vec{24.3, 0, 6.2}, 1.57, 1}, {Vec{14, 0, -2.5}, 3.14, 1}, {Vec{20, 0, 15.5}, 1.57, 1}, {Vec{10.5, 0, -18}, 1.57, 1},
+	{Pos: Vec{-24.5, 0, 4.25}, Yaw: -1.57, Team: 0}, {Pos: Vec{-22.5, 0, -2.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-24.5, 0, -16.5}, Yaw: -1.2, Team: 0},
+	{Pos: Vec{-16.5, 0, -17.5}, Team: 0}, {Pos: Vec{-10.5, 0, -11.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-20, 0, 15.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-16, 0, 3}, Yaw: -1.57, Team: 0},
+	{Pos: Vec{25, 0, -16.5}, Yaw: 1.57, Team: 1}, {Pos: Vec{20, 0, -11}, Yaw: 1.57, Team: 1}, {Pos: Vec{25.6, 0, -6.3}, Yaw: 1.57, Team: 1},
+	{Pos: Vec{24.3, 0, 6.2}, Yaw: 1.57, Team: 1}, {Pos: Vec{14, 0, -2.5}, Yaw: 3.14, Team: 1}, {Pos: Vec{20, 0, 15.5}, Yaw: 1.57, Team: 1}, {Pos: Vec{10.5, 0, -18}, Yaw: 1.57, Team: 1},
 }

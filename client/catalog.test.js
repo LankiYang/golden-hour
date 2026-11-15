@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadCatalog, loadMapData, validateCatalog, validateMapData } from "./catalog.js";
+
+const catalog = {
+  defaultMap: "hotel",
+  defaultMode: "tdm",
+  maps: [{ id: "hotel", name: "暮色酒店", version: "1", clientScene: "hotel", modes: ["tdm"] }],
+  modes: [{ id: "tdm", name: "团队死斗", clientAdapter: "teams" }],
+};
+
+test("catalog validates registered map and mode IDs against their defaults", () => {
+  assert.deepEqual(validateCatalog(catalog), catalog);
+  assert.throws(() => validateCatalog({ ...catalog, defaultMap: "missing" }), /不完整/);
+  assert.throws(() => validateCatalog({ ...catalog, modes: [{ ...catalog.modes[0], id: "../tdm" }] }), /不完整/);
+  assert.throws(() => validateCatalog({ ...catalog, maps: [{ ...catalog.maps[0], modes: [] }] }), /不完整/);
+});
+
+test("catalog loads only from the HTML-approved API origin without credentials", async () => {
+  let request;
+  const result = await loadCatalog("https://api.test", "https://toy.test/play", async (...args) => {
+    request = args;
+    return { ok: true, json: async () => catalog };
+  });
+  assert.deepEqual(result, catalog);
+  assert.equal(request[0].href, "https://api.test/api/catalog");
+  assert.equal(request[1].credentials, "omit");
+  assert.equal(request[1].cache, "no-store");
+  await assert.rejects(loadCatalog("https://evil.test/path", "https://toy.test/play", async () => ({ ok: true, json: async () => catalog })), /完整的 Origin/);
+  await assert.rejects(loadCatalog("https://api.test", "https://toy.test/play", async () => ({ ok: false })), /不可用/);
+});
+
+test("map geometry is versioned, validated and requested from the approved backend", async () => {
+  const map = {
+    mapId: "warehouse", version: "v2", bounds: { minX: -4, maxX: 4, minZ: -8, maxZ: 8 },
+    colliders: [{ min: [-5, -1, -9], max: [5, 0, 9], noMove: false, noRay: false }],
+    nodes: [{ pos: [0, 0, 0], links: [] }],
+  };
+  let request;
+  const data = await loadMapData("https://api.test", "https://toy.test/play", "warehouse", "v2", async (url, init) => {
+    request = { url, init };
+    return { ok: true, json: async () => map };
+  });
+  assert.deepEqual(data, map);
+  assert.equal(request.url.href, "https://api.test/api/maps/warehouse?v=v2");
+  assert.equal(request.init.cache, "force-cache");
+  assert.equal(request.init.credentials, "omit");
+  assert.throws(() => validateMapData({ ...map, colliders: [] }, "warehouse", "v2"), /碰撞数据/);
+  await assert.rejects(loadMapData("https://api.test/path", "https://toy.test/play", "warehouse", "v2", async () => ({ ok: true })), /完整的 Origin/);
+});

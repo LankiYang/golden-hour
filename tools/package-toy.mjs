@@ -9,7 +9,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "https://cod.apikeygame.top:8008";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
-  "client/api-config.js", "client/bootstrap.js", "client/desktop-input.js",
+  "client/api-config.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js",
   "client/touch-layout.js", "client/touch-settings.js",

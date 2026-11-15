@@ -13,7 +13,7 @@ const (
 )
 
 func (h *Hub) melee(r *Room, p *Player, c Command) {
-	if r.Phase != "live" || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || h.Now+1e-6 < p.MeleeAt {
+	if !h.mode(r).Active(r) || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || h.Now+1e-6 < p.MeleeAt {
 		return
 	}
 	p.MeleeAt = h.Now + meleeInterval
@@ -38,7 +38,7 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 	limit := meleeRange
 	var victim *Player
 	for _, q := range r.Players {
-		if q.ID == p.ID || q.Team == p.Team || !q.Alive || h.Now < q.ProtectedUntil {
+		if q.ID == p.ID || h.mode(r).Friendly(p, q) || !q.Alive || h.Now < q.ProtectedUntil {
 			continue
 		}
 		state := q.atTick(tick)
@@ -52,7 +52,7 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 		}
 		if distance > 1e-6 {
 			toward := delta.Mul(1 / distance)
-			if toward.Dot(dir) < meleeAimDot || h.World.Ray(origin, toward, distance) < distance {
+			if toward.Dot(dir) < meleeAimDot || h.world(r).Ray(origin, toward, distance) < distance {
 				continue
 			}
 		}

@@ -1,10 +1,13 @@
 import { apiOrigin } from "./api-config.js";
 
 // Room identifiers stay inside the lobby/transport protocol; players select a room.
-export function joinHello(mode, name, room) {
-  if (mode === "quick") return { name, quick: true };
+export function joinHello(mode, name, room, selection = {}) {
+  const config = {};
+  if (typeof selection.mapId === "string" && selection.mapId) config.mapId = selection.mapId;
+  if (typeof selection.modeId === "string" && selection.modeId) config.modeId = selection.modeId;
+  if (mode === "quick") return { name, quick: true, ...config };
   // Older deployed servers require this constant flag to list a created room.
-  if (mode === "create") return { name, create: true, public: true };
+  if (mode === "create") return { name, create: true, public: true, ...config };
   if (mode !== "listed" || typeof room !== "string" || !room) throw Error("请从大厅选择房间。");
   return { name, room };
 }
@@ -55,9 +58,11 @@ export class RoomDirectory {
           const data = JSON.parse(event.data);
           if (data?.type !== "rooms" || !Array.isArray(data.rooms) || !data.rooms.every((room) =>
             room && /^[A-F0-9]{8}$/.test(room.room) && typeof room.hostName === "string" &&
-            ["lobby", "countdown", "live", "over"].includes(room.phase) && room.capacity === 10 &&
-            Number.isInteger(room.humans) && room.humans > 0 && room.humans <= 10 &&
-            Number.isInteger(room.bots) && room.bots >= 0 && room.bots <= 10 && typeof room.joinable === "boolean"
+            ["lobby", "countdown", "live", "over"].includes(room.phase) && Number.isInteger(room.capacity) && room.capacity > 0 && room.capacity <= 255 &&
+            Number.isInteger(room.humans) && room.humans > 0 && room.humans <= room.capacity &&
+            Number.isInteger(room.bots) && room.bots >= 0 && room.bots <= room.capacity && typeof room.joinable === "boolean" &&
+            (room.mapId === undefined || /^[a-z0-9][a-z0-9_-]{0,31}$/.test(room.mapId)) &&
+            (room.modeId === undefined || /^[a-z0-9][a-z0-9_-]{0,31}$/.test(room.modeId))
           )) throw Error("房间列表数据无效，请重试。");
           this.onChange({ state: "ready", rooms: data.rooms });
         } catch (error) {

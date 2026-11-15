@@ -2,6 +2,8 @@ import { Connection } from "./net.js";
 import { Engine } from "./engine.js";
 import { loadApiConfig } from "./api-config.js";
 import { RoomDirectory, joinHello } from "./lobby.js";
+import { loadCatalog, loadMapData } from "./catalog.js";
+import { filterClientCatalog, mapSceneAdapter, modeAdapter } from "./content-adapters.js";
 import { ToyAccount } from "./toy-account.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
@@ -24,6 +26,14 @@ let joinGeneration = 0;
 let room = null,
   busy = false,
   returnPage = null;
+let roomGeometryReady = false,
+  latestSnapshot = null,
+  roomSetupPromise = null,
+  resolveRoomSetup = null,
+  rejectRoomSetup = null;
+const mapDataCache = new Map();
+let clientCatalog = null;
+let activeRoomAdapters = null;
 await engine.ready();
 const { ctx } = engine;
 // Read-only diagnostics consumed by the local graphics settings report.
@@ -41,6 +51,24 @@ const label = (id, value) => {
 const inMatch = () => room && ["live", "countdown"].includes(room.phase);
 const current = () => room?.players.find((p) => p.id === net.id);
 const difficultyLabel = (value) => ({ recruit: "新兵", regular: "普通", hardened: "强化", veteran: "老兵" }[value] || "普通");
+
+function getMapData(id, version) {
+  const key = `${id}@${version}`;
+  if (!mapDataCache.has(key)) {
+    const request = loadMapData(document.documentElement.dataset.apiOrigin, location.href, id, version)
+      .then((data) => {
+        while (mapDataCache.size >= 4) mapDataCache.delete(mapDataCache.keys().next().value);
+        mapDataCache.set(key, Promise.resolve(data));
+        return data;
+      })
+      .catch((error) => {
+        mapDataCache.delete(key);
+        throw error;
+      });
+    mapDataCache.set(key, request);
+  }
+  return mapDataCache.get(key);
+}
 
 // Register one more page with the game's own menu controller. All navigation,
 // backgrounds, transitions, keyboard controls, gunsmith and HUD stay native.
@@ -63,9 +91,11 @@ const page = menus._page(
   <header class="topbar"><button class="backb" data-nav data-act="online-back">‹ <span>返回</span></button><h2>联机作战</h2><span class="online-mode">暮色酒店 · 团队死斗 · 先到 40 分</span></header>
   <div class="online-layout">
     <div class="online-commands">
-      <div class="sech"><span id="online-section">公共房间大厅</span><span id="online-members">5 对 5</span></div>
+      <div class="sech"><span id="online-section">公共房间大厅</span><span id="online-members">房间规则</span></div>
       <div id="online-connect">
         <div class="row online-field"><span>干员呼号</span><strong id="online-name" data-toy-name>匿名干员</strong></div>
+        <label class="row online-field"><span>地图</span><select id="online-map" aria-label="选择地图"><option value="hotel">暮色酒店</option></select></label>
+        <label class="row online-field"><span>模式</span><select id="online-mode-select" aria-label="选择模式"><option value="tdm">团队死斗</option></select></label>
         <button class="nv primary" id="online-quick" data-nav data-act="online-quick"><b>快速加入</b><em>立即进入战场 ›</em></button>
         <p class="online-connect-hint">优先加入正在进行的公开对局；没有空位时自动创建，补齐人机后立即开战。</p>
         <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>公开大厅 · 自动开战 ›</em></button>
@@ -99,6 +129,52 @@ const directory = new RoomDirectory({
   pageURL: location.href,
   onChange: renderDirectory,
 });
+let catalogPromise;
+function ensureCatalog() {
+  if (!multiplayerEnabled) return Promise.resolve(null);
+  if (!catalogPromise) {
+    catalogPromise = loadCatalog(document.documentElement.dataset.apiOrigin, location.href)
+      .then(filterClientCatalog)
+      .then((catalog) => {
+        clientCatalog = catalog;
+        const fill = (id, entries, selected, suffix, previous = $(id).value) => {
+          const select = $(id);
+          select.replaceChildren();
+          for (const entry of entries) {
+            const option = document.createElement("option");
+            option.value = entry.id;
+            option.textContent = entry.name + suffix(entry);
+            select.append(option);
+          }
+          select.value = entries.some((entry) => entry.id === previous) ? previous : selected;
+          select.disabled = entries.length < 2;
+        };
+        const mapSelect = $("online-map"), modeSelect = $("online-mode-select");
+        const selectedMap = catalog.maps.find((map) => map.id === mapSelect.value) ||
+          catalog.maps.find((map) => map.id === catalog.defaultMap);
+        fill("online-map", catalog.maps, selectedMap.id, (map) => map.version ? ` · ${map.version}` : "");
+        const supportedModes = catalog.modes.filter((mode) => selectedMap.modes.includes(mode.id));
+        const selectedMode = supportedModes.some((mode) => mode.id === modeSelect.value)
+          ? modeSelect.value
+          : selectedMap.modes.includes(catalog.defaultMode) ? catalog.defaultMode : supportedModes[0].id;
+        fill("online-mode-select", supportedModes, selectedMode, () => "");
+        mapSelect.addEventListener("change", () => {
+          const map = catalog.maps.find((entry) => entry.id === mapSelect.value);
+          const compatible = catalog.modes.filter((mode) => map.modes.includes(mode.id));
+          const selected = compatible.some((mode) => mode.id === modeSelect.value)
+            ? modeSelect.value
+            : compatible[0].id;
+          fill("online-mode-select", compatible, selected, () => "", selected);
+        });
+        return catalog;
+      })
+      .catch((error) => {
+        catalogPromise = null;
+        throw error;
+      });
+  }
+  return catalogPromise;
+}
 function syncDirectory() {
   directory.setActive(multiplayerEnabled && menus.page === "online" && !menus.root.classList.contains("hidden") && !room && !busy && !document.hidden);
 }
@@ -222,6 +298,7 @@ function openRoom() {
   ctx.hud.show(inMatch() ? "pause" : "menu");
   menus.go("online");
   renderRoom();
+  void ensureCatalog().catch(() => {});
 }
 function resume(drag = false) {
   if (!inMatch()) return openRoom();
@@ -256,6 +333,82 @@ function setJoinBusy() {
   for (const button of $("online-list").querySelectorAll("button"))
     button.disabled = busy || button.dataset.joinable !== "true";
 }
+function disposeAdapter(cleanup) {
+  if (typeof cleanup !== "function") return;
+  try { cleanup(); } catch {}
+}
+function disposeRoomAdapters() {
+  disposeAdapter(activeRoomAdapters?.modeCleanup);
+  disposeAdapter(activeRoomAdapters?.sceneCleanup);
+  activeRoomAdapters = null;
+}
+async function prepareRoomAdapters(value, mapData, generation) {
+  const catalog = clientCatalog || await ensureCatalog();
+  const map = catalog.maps.find((entry) => entry.id === value.mapId && entry.version === value.mapVersion && entry.clientScene === value.clientScene);
+  const mode = catalog.modes.find((entry) => entry.id === value.modeId && entry.clientAdapter === value.modeAdapter);
+  const sceneAdapter = map && mapSceneAdapter(map.clientScene);
+  const gameModeAdapter = mode && modeAdapter(mode.clientAdapter);
+  if (!map || !mode || !map.modes.includes(mode.id) || !sceneAdapter || !gameModeAdapter)
+    throw Error("当前客户端不支持该房间的地图或模式，请刷新大厅后选择其他房间。");
+
+  const sceneKey = `${map.id}@${map.version}:${map.clientScene}`;
+  const modeKey = `${mode.id}:${mode.clientAdapter}`;
+  if (activeRoomAdapters?.sceneKey === sceneKey && activeRoomAdapters?.modeKey === modeKey) return true;
+  const context = { engine, room: value, mapData };
+  let sceneCleanup = activeRoomAdapters?.sceneCleanup;
+  let modeCleanup = activeRoomAdapters?.modeCleanup;
+  let replaceScene = activeRoomAdapters?.sceneKey !== sceneKey;
+  let replaceMode = activeRoomAdapters?.modeKey !== modeKey;
+  let nextSceneCleanup;
+  try {
+    if (replaceScene) nextSceneCleanup = await sceneAdapter.prepare(context);
+    if (replaceMode) {
+      const nextModeCleanup = await gameModeAdapter.prepare(context);
+      if (replaceScene) sceneCleanup = nextSceneCleanup;
+      modeCleanup = nextModeCleanup;
+    } else if (replaceScene) {
+      sceneCleanup = nextSceneCleanup;
+    }
+  } catch (failure) {
+    if (replaceScene) disposeAdapter(nextSceneCleanup);
+    throw failure;
+  }
+  if (generation !== joinGeneration) {
+    if (replaceMode) disposeAdapter(modeCleanup);
+    if (replaceScene) disposeAdapter(sceneCleanup);
+    return false;
+  }
+  if (replaceScene) disposeAdapter(activeRoomAdapters?.sceneCleanup);
+  if (replaceMode) disposeAdapter(activeRoomAdapters?.modeCleanup);
+  activeRoomAdapters = { sceneKey, modeKey, sceneCleanup, modeCleanup };
+  return true;
+}
+async function setupRoomWorld(value, generation) {
+  room = value;
+  roomGeometryReady = false;
+  const request = getMapData(value.mapId, value.mapVersion).then(async (mapData) => {
+    if (!room || room.room !== value.room || room.mapId !== value.mapId || room.mapVersion !== value.mapVersion) return;
+    const ready = await prepareRoomAdapters(value, mapData, generation);
+    if (!ready || generation !== joinGeneration || !room || room.room !== value.room || room.mapId !== value.mapId || room.mapVersion !== value.mapVersion) return;
+    if (engine.mapId === value.mapId && engine.mapVersion === value.mapVersion) engine.setRoom(value);
+    else engine.setRoom(value, mapData);
+    roomGeometryReady = true;
+    if (latestSnapshot) {
+      const snapshot = latestSnapshot;
+      latestSnapshot = null;
+      engine.snapshot(snapshot);
+    }
+    resolveRoomSetup?.();
+  }).catch((failure) => {
+    if (room?.room === value.room && room.mapVersion === value.mapVersion) {
+      rejectRoomSetup?.(failure);
+      error(`地图资源加载失败：${failure.message}`);
+    }
+    throw failure;
+  });
+  request.catch(() => {});
+  return request;
+}
 function renderDirectory({ state, rooms, message, trustURL }) {
   label("online-directory-status", state === "loading"
     ? "正在获取公开房间…"
@@ -274,7 +427,7 @@ function renderDirectory({ state, rooms, message, trustURL }) {
     const host = document.createElement("b");
     host.textContent = summary.hostName + " 的房间";
     const details = document.createElement("span");
-    details.textContent = `${phases[summary.phase]} · ${difficultyLabel(summary.difficulty)}人机 · ${summary.humans} 真人 / ${summary.bots} 人机 · ${summary.humans}/${summary.capacity} 席`;
+    details.textContent = `${summary.mapName || "暮色酒店"} · ${summary.modeName || "团队死斗"} · ${phases[summary.phase]} · ${difficultyLabel(summary.difficulty)}人机 · ${summary.humans} 真人 / ${summary.bots} 人机 · ${summary.humans}/${summary.capacity} 席`;
     info.append(host, details);
     const button = document.createElement("button");
     button.className = "btn";
@@ -307,19 +460,47 @@ async function join(mode, roomID) {
     const config = await loadApiConfig(document.documentElement.dataset.apiOrigin, location.href);
     if (generation !== joinGeneration) return;
     if (query.get("transport") === "webrtc") config.preferredTransport = "webrtc";
+    const catalog = await ensureCatalog();
+    if (generation !== joinGeneration) return;
+    const selection = mode === "listed" ? {} : {
+      mapId: $("online-map").value || "hotel",
+      modeId: $("online-mode-select").value || "tdm",
+    };
+    if (mode !== "listed" && (!catalog.maps.some((map) => map.id === selection.mapId && map.modes.includes(selection.modeId))))
+      throw Error("所选地图与模式当前不可用，请重新选择。");
     await engine.enter(ctx.settings.primary);
     if (generation !== joinGeneration) return;
+    roomGeometryReady = false;
+    latestSnapshot = null;
+    roomSetupPromise = new Promise((resolve, reject) => {
+      resolveRoomSetup = resolve;
+      rejectRoomSetup = reject;
+    });
+    roomSetupPromise.catch(() => {});
     const name = account.playerName;
-    const hello = joinHello(mode, name, roomID);
+    const hello = joinHello(mode, name, roomID, selection);
     if (mode !== "listed") hello.difficulty = ctx.settings.difficulty;
     await net.connect(hello, config);
     if (generation !== joinGeneration) return;
+    let setupTimer;
+    try {
+      await Promise.race([
+        roomSetupPromise,
+        new Promise((_, reject) => {
+          setupTimer = setTimeout(() => reject(Error("等待地图与房间状态超时，请重试。")), 10000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(setupTimer);
+    }
     await command({ type: "equip", weapon: ctx.settings.primary });
     if (generation !== joinGeneration) return;
     roomButton.hidden = false;
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";
   } catch (e) {
     if (generation !== joinGeneration) return;
+    rejectRoomSetup?.(e);
+    resolveRoomSetup = rejectRoomSetup = null;
     error(e.message);
     if (e.trustURL) {
       $("online-trust-link").href = e.trustURL;
@@ -329,6 +510,7 @@ async function join(mode, roomID) {
     await net.leave();
     if (generation !== joinGeneration) return;
     engine.exit();
+    disposeRoomAdapters();
     room = null;
     renderRoom();
     openRoom();
@@ -350,8 +532,13 @@ async function leave() {
   onlineKills.reset();
   void account.flush();
   engine.exit();
+  disposeRoomAdapters();
   toyMenus.render();
   room = null;
+  roomGeometryReady = false;
+  latestSnapshot = null;
+  roomSetupPromise = null;
+  resolveRoomSetup = rejectRoomSetup = null;
   busy = false;
   setJoinBusy();
   returnPage = null;
@@ -391,7 +578,9 @@ const actions = {
 };
 function renderRoom() {
   const difficulty = difficultyLabel(room?.difficulty || ctx.settings.difficulty);
-  page.querySelector(".online-mode").textContent = `暮色酒店 · 团队死斗 · ${difficulty}人机 · 先到 40 分`;
+  page.querySelector(".online-mode").textContent = room
+    ? `${room.mapName || room.mapId} · ${room.modeName || room.modeId} · ${difficulty}人机`
+    : "选择地图与模式，创建或快速加入";
   visible("online-connect", !room);
   visible("online-hall", !room);
   syncDirectory();
@@ -399,7 +588,7 @@ function renderRoom() {
     visible(id, !!room);
   if (!room) {
     label("online-section", "公共房间大厅");
-    label("online-members", "5 对 5");
+    label("online-members", "房间规则");
     return;
   }
   const me = current(),
@@ -484,7 +673,7 @@ net.addEventListener("event", ({ detail: e }) => {
   if (e.type === "welcome") visible("online-error", false);
   if (e.type === "room") {
     room = e;
-    engine.setRoom(e);
+    void setupRoomWorld(e, joinGeneration);
     renderRoom();
     const me = room.players.find((player) => player.id === net.id);
     if (engine.active && me && reportGate.claim(room)) {
@@ -510,6 +699,10 @@ net.addEventListener("event", ({ detail: e }) => {
   }
 });
 net.addEventListener("snapshot", ({ detail: s }) => {
+  if (!roomGeometryReady) {
+    latestSnapshot = s;
+    return;
+  }
   engine.snapshot(s);
   if (room) {
     room.scores = s.scores;

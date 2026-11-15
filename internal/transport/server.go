@@ -68,6 +68,28 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/rooms", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, hub.PublicRooms())
 	}))
+	mux.HandleFunc("/api/catalog", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		s.json(w, hub.Catalog.Public())
+	}))
+	mux.HandleFunc("/api/maps/", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/api/maps/")
+		if strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		definition, ok := hub.Catalog.PublicMap(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("v") == definition["version"] {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=60")
+		}
+		s.json(w, definition)
+	}))
 	mux.HandleFunc("/api/rooms/events", s.api(http.MethodGet, s.roomsEvents))
 	assets, err := loadStatic(c.Root)
 	if err != nil {

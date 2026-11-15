@@ -43,6 +43,9 @@ test("directory opens only when active, uses the HTML-approved origin and no cre
   assert.deepEqual(changes.at(-1), { state: "ready", rooms: [] });
   sources[0].emit("rooms", { type: "rooms", rooms: [summary] });
   assert.deepEqual(changes.at(-1), { state: "ready", rooms: [summary] });
+  const largerRoom = { ...summary, room: "ABCD4321", mapId: "warehouse", modeId: "battle-royale", humans: 11, bots: 0, capacity: 64 };
+  sources[0].emit("rooms", { type: "rooms", rooms: [largerRoom] });
+  assert.deepEqual(changes.at(-1), { state: "ready", rooms: [largerRoom] });
 });
 
 test("leaving the hall or backgrounding cancels old callbacks; return requests a fresh initial snapshot", () => {
@@ -109,7 +112,7 @@ test("bad origin, unsupported EventSource and malformed summaries fail without i
   assert.equal(unsupported.changes.at(-1).state, "offline");
   const { directory, sources, changes } = harness();
   directory.setActive(true);
-  for (const rooms of [null, [{ ...summary, capacity: 11 }], [{ ...summary, humans: 0 }], [{ ...summary, room: "<script>" }]]) {
+  for (const rooms of [null, [{ ...summary, capacity: 256 }], [{ ...summary, humans: 0 }], [{ ...summary, room: "<script>" }]]) {
     sources[0].emit("rooms", { type: "rooms", rooms });
     assert.equal(changes.at(-1).state, "offline");
   }
@@ -120,6 +123,10 @@ test("bad origin, unsupported EventSource and malformed summaries fail without i
 test("entry creates public rooms and joins only the room selected in the hall", () => {
   assert.deepEqual(joinHello("quick", "干员"), { name: "干员", quick: true });
   assert.deepEqual(joinHello("create", "干员"), { name: "干员", create: true, public: true });
+  assert.deepEqual(joinHello("create", "干员", undefined, { mapId: "warehouse", modeId: "demolition" }),
+    { name: "干员", create: true, public: true, mapId: "warehouse", modeId: "demolition" });
+  assert.deepEqual(joinHello("quick", "干员", undefined, { mapId: "warehouse", modeId: "demolition" }),
+    { name: "干员", quick: true, mapId: "warehouse", modeId: "demolition" });
   assert.deepEqual(joinHello("listed", "干员", summary.room), { name: "干员", room: summary.room });
   assert.throws(() => joinHello("listed", "干员"), /大厅/);
   assert.throws(() => joinHello("code", "干员", summary.room), /大厅/);

@@ -88,6 +88,8 @@ export class Engine extends EventTarget {
     await this.ready();
     if (this.active) return;
     this.active = true;
+    this.mapId = null;
+    this.mapVersion = null;
     this.lastUpdateAt = null;
     this.remoteRenderTime = null;
     this.jumpRequestUntil = 0;
@@ -242,9 +244,14 @@ export class Engine extends EventTarget {
     ctx.match.state = "idle";
     ctx.match.live = false;
   }
-  setRoom(room) {
+  setRoom(room, mapData) {
     this.room = room;
     this.phase = room.phase;
+    if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
+      this.world = new World(mapData.colliders, mapData.bounds);
+      this.mapId = mapData.mapId;
+      this.mapVersion = mapData.version;
+    }
     if (room.phase === "lobby") this.roundStarted = false;
     if (!this.active) return;
     for (const [id, r] of this.remotes) {

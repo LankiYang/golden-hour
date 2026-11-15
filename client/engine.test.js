@@ -233,6 +233,20 @@ test("late snapshots cannot retain removed rigs and native disposal preserves sh
   assert.equal(disposed, 200);
 });
 
+test("room map metadata replaces the client prediction collision world by version", () => {
+  const { engine } = fixture();
+  engine.world = { bounds: { minX: -31, maxX: 31, minZ: -24, maxZ: 25 } };
+  const mapData = {
+    mapId: "warehouse", version: "2", bounds: { minX: -12, maxX: 12, minZ: -8, maxZ: 8 },
+    colliders: [{ min: [-12, -1, -8], max: [12, 0, 8], noMove: false, noRay: false }], nodes: [],
+  };
+  engine.setRoom({ phase: "lobby", mapId: "warehouse", mapVersion: "2", players: [] }, mapData);
+  assert.equal(engine.mapId, "warehouse");
+  assert.equal(engine.mapVersion, "2");
+  assert.deepEqual(engine.world.bounds, mapData.bounds);
+  assert.equal(engine.world.colliders.length, 1);
+});
+
 test("snapshot team changes replace and dispose the old team rig", () => {
   const { engine } = fixture();
   const order = [];
