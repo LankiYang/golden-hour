@@ -123,7 +123,7 @@ func dialRTC(t *testing.T, httpClient *http.Client, origin, requestOrigin string
 		select {
 		case <-opened:
 		case <-time.After(4 * time.Second):
-			t.Fatal("data channel did not open")
+			t.Fatalf("data channel did not open: peer=%s ICE=%s reliable=%s state=%s", pc.ConnectionState(), pc.ICEConnectionState(), c.reliable.ReadyState(), c.state.ReadyState())
 		}
 	}
 	c.send(t, hello)

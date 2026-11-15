@@ -4,6 +4,8 @@
 
 本次发布包含公开大厅 / 触屏布局、桌面输入 / 动画、启动缓存与预烘焙、原版人机核心交火对齐、Toy 成长云档与互动解锁，以及非 Toy 默认名「干员」。已通过用户授权的密码登录并严格核验主机，确认 0 玩家 / 0 房间后原子切换。仅更新独立服务器；没有上传或提审 Toy，真实 Toy 账号云写仍待正式宿主验收。
 
+**后续发布（2026-11-15 12:14 CST）**：生产 TLS 使用 `cod.apikeygame.top` 的受信任证书，`golden-hour.service` 精确允许 B 站 Toy Origin。Toy 版本 `54263300497408-v49221` 已通过审核并上线，服务端也已切换到 `/opt/golden-hour/releases/toy-review-5c5c112-20261115` 与 `/opt/golden-hour/bin/golden-hour-server-toy-review-5c5c112-20261115`。重启前用户明确接受中断对局。切换后 `/proc/<pid>/exe`、systemd 生效参数、健康状态、CORS/API config、空房间目录及监听端口已核实；服务器本机验证 TLS 域名有效。随后健康快照为 5 名玩家 / 1 个房间，房间目录可见活跃公开对局。回退快照和旧应用目标记录在 `/opt/golden-hour/backups/deploy-toy-review-5c5c112-20261115-retry1/`。维护 Mac 到公网 8008 的 curl 和浏览器访问仍 reset，因此本轮未完成切换后的独立公网 WT/RTC 客户端实战验收；请从玩家浏览器再次验证两种传输。
+
 ## 当前部署位置
 
 | 项目 | 已核实值 |
@@ -12,9 +14,9 @@
 | 系统 | Ubuntu 24.04.4 LTS，主机 `ser039721921423` |
 | 独立游戏入口 | <https://114.66.0.56:8008/> |
 | 服务账号 / 单元 | `golden-hour` / `golden-hour.service` |
-| 页面根目录 | `/opt/golden-hour/app`，当前指向 `/opt/golden-hour/releases/toy-growth-d7efdce-20261114` |
-| 正在使用的二进制 | `/opt/golden-hour/bin/golden-hour-server-d7efdce` |
-| 运维文件 | `/opt/golden-hour/ops/`；基础单元 `/etc/systemd/system/golden-hour.service`，本次新增 `golden-hour.service.d/20-release.conf` 指向新二进制 |
+| 页面根目录 | `/opt/golden-hour/app`，当前指向 `/opt/golden-hour/releases/toy-review-5c5c112-20261115` |
+| 正在使用的二进制 | `/opt/golden-hour/bin/golden-hour-server-toy-review-5c5c112-20261115` |
+| 运维文件 | `/opt/golden-hour/ops/`；基础单元 `/etc/systemd/system/golden-hour.service`；`golden-hour.service.d/zz-toy-review-release.conf` 选择当前版本并保留域名 TLS 参数 |
 | TLS 状态 | `/var/lib/golden-hour/tls/current`；发布目录的 `.local` 链接到此处 |
 | 编译工具链 | `/opt/golden-hour/toolchain/go/bin/go`，实测 Go 1.27.4 linux/amd64；模块要求 Go 1.26+ |
 | Node | 服务器实测 v24.19.0；不是 Go 游戏服务的运行时依赖 |
@@ -25,8 +27,8 @@
 
 ## 核查结果与启动边界
 
-- `golden-hour` 为 `active/running`，游戏服务和证书 timer 均为 `enabled`。
-- `/api/health` 返回 `status=ok`、`players=0`、`rooms=0`、`tickRate=60`，支持 WebTransport 与 WebRTC；`/api/rooms` 返回空目录。这是核查时的快照，不是容量或全天可用性保证。
+- `golden-hour` 为 `active/running`，游戏服务和证书 timer 均为 `enabled`。本次成功切换后健康快照为 0 玩家 / 0 房间；状态随玩家加入和退出变化。
+- `/api/health` 报告 `status=ok` 和 `tickRate=60`，支持 WebTransport 与 WebRTC。只有新发布前实时确认 0 玩家 / 0 房间，才可进行重启；这里记录的值不是持续可用性保证。
 - `ss` 确认 TCP/UDP 8008 和 UDP 8009 正在监听。本轮公网 Chrome 双客户端实际使用 WebRTC：创建时 1 真人 / 9 人机，加入后 2 真人 / 8 人机，收到 651 个快照、140 次射击、3 次换弹和 4 次击杀，比分 1:3。原生画布鼠标锁定、移动约 7.38 米、射击弹药 30→28、输入 ack 106 均通过；SSE 目录同步，退出后 0 玩家 / 0 房间，无页面异常或 Toy SDK 请求。WebTransport 本轮没有公网成功建链证明；此前已知混合 WT / RTC 偶发握手超时仍未解决。
 - 服务仅允许已配置的精确来源，包括 `https://114.66.0.56:8008` 与 `https://www.bilibilitoy.com`。不要为了跨域报错放开 `*`。
 - systemd 使用 `Restart=on-failure`、独立用户、只读系统保护、`/var/lib/golden-hour` 写权限及启动前证书检查。当前完整参数以 [服务文件](../ops/golden-hour.service) 和机器实际配置为准。
@@ -63,6 +65,24 @@ gh_ssh 'curl --fail --silent --show-error --insecure https://127.0.0.1:8008/api/
 这里 `--insecure` **仅用于已经通过 SSH 身份验证的服务器本机 loopback 健康检查**，用于避开该本机地址和自签信任问题；不是公开客户端方案，不要全局关闭 TLS 验证。玩家应核对公网地址后按浏览器流程信任证书，长期生产建议采用已满足备案及服务商要求的域名和受信 CA 证书。
 
 日志可能含玩家和会话相关信息；不要直接把原始日志、口令、SSH 私钥、TLS 私钥或完整环境变量上传仓库或聊天。
+
+## 受信任证书配置进展（2026-11-14 17:30 +08）
+
+用户要求消除 Safari 的证书警告，已实际尝试直接为 `114.66.0.56` 签发 IP 证书，尚未成功。现网仍使用下节的自签证书，未切换证书、重启游戏或修改 DNS。
+
+- [Let's Encrypt 的 IP / 六天证书已正式开放](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)，当前 ACME 目录提供 `shortlived` profile。IP 验证需要 HTTP-01 或 TLS-ALPN-01，不能使用 DNS-01。
+- 已核验官方 lego 5.6.0 Linux amd64 发布包 SHA256 `f02fc11b6f56b97e387fa7caa0268f86f5a336953b22458e6430e4651fea439a`，客户端位于 `/opt/golden-hour/acme/bin/lego`；测试 ACME 账号只保留在服务器 root 专用的 `/opt/golden-hour/acme/staging`，不复制私钥或账号数据到仓库。
+- TCP 443 原本没有监听者，短时独立 TLS 探针确认普通连接实际可达，并用既有证书完成本机验证。不能将旧的“443 不可用”概括为所有 TLS 流量均不可达。但使用 IP 反向域名 SNI 的 `acme-tls/1` 握手被重置；不带 SNI 的同一 ALPN 握手成功。Let's Encrypt staging 的真实 TLS-ALPN-01 验证也返回 `Connection reset by peer`。
+- TCP 80 的外网请求被上游 Apache 重定向至 `http://183.136.132.24`。17:39 另行实际尝试 staging HTTP-01：为本游戏临时新增独立的 IP 证书校验路径，本机原有站点文件保留；签发机构最终返回 `403 unauthorized`，读取的仍是 `183.136.132.24` 页面（响应超过大小限制）。临时 nginx 配置在退出时删除，语法检查与平滑 reload 通过。
+- 临时 443 探针已停止，游戏 PID 保持不变，8008 / 8009 与原证书续期 timer 正常，玩家 / 房间为 0。
+
+下一步需要服务商放行 IP 证书的标准验证，或提供可用于该服务器且可管理 DNS 的域名后改用 DNS-01。正式证书取得前不安装生产续期 timer，也不将测试环境证书用于玩家入口。正式切换后需用默认系统信任的 Safari / Chrome 和不带 `--cacert` / 跳过校验参数的 HTTPS 请求重新验收，不能用隔离浏览器的 SPKI 例外充当受信任证书证明。
+
+用户后续确认服务商为小鸡云。官网 <https://www.xiaojiyun.com/>，控制台入口 <https://www.xiaojiyun.com/clientarea>，登录页 <https://www.xiaojiyun.com/login>。用户完成平台登录后，已只读核查宁波实例（`servicedetail?id=12915`）：安全组 `admin` 包含全 TCP 入站、HTTP 80、HTTPS 443 等放行规则；实例「设置」仅见挂载 ISO / 启动项，没有网站白名单入口。结合普通 443 TLS 可达及两种真实 ACME 验证失败的证据，不再重复添加放行规则。
+
+已准备技术工单草稿，用户于 **2026-11-14 18:23 +08:00** 自行提交。列表已核实 **工单 `#089247`**，标题「宁波 114.66.0.56：请协助放行 Let’s Encrypt IP 证书验证」，关联宁波高防云 D型，技术部门，当前 **待处理**。可从 <https://www.xiaojiyun.com/supporttickets> 查看后续回复。本轮未修改安全组，正式证书尚未签发；等待服务商说明上游放行方式后再继续签发、安装和自动续期验收，不把提交工单写成已经解决证书问题。
+
+备用服务器 `156.225.18.250:443` 的公开端点已用默认信任校验通过；证书为 Let's Encrypt `YE2` 签发，SAN 是该 IP，有效期为 2026-11-13 23:02:50 UTC 至 2026-11-20 15:02:49 UTC。这只能证明该端点证书受信任，不代表已核查其续期配置或取得宁波的证书；证书不能因替换端口就用于另一个 IP。用户尚未选择迁移游戏，未在备用服务器创建游戏服务或复制其私钥。
 
 ## 自签证书自动续期
 

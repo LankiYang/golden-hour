@@ -223,6 +223,33 @@ body.touch-device.touch-playing .touch-utility { display: block; }
 .touch-setting :is(input, select):focus-visible { outline: 2px solid var(--or2); outline-offset: 2px; }
 .touch-settings .btn { min-height: 44px; width: 100%; white-space: normal; }
 .touch-settings-status { margin-top: 12px !important; }
+.input-device-settings { grid-column: 1 / -1; order: -2; min-width: 0; padding-bottom: 12px; }
+.input-device-settings h4 { color: var(--or2); margin: 0 0 8px; font-size: var(--f3); }
+.input-device-settings p { font-size: var(--f2); line-height: 1.6; color: rgba(255,255,255,.65); margin: 6px 0; text-transform: none; }
+.input-device-settings select { flex: 1; min-width: 150px; max-width: 360px; }
+.input-device-settings [data-gamepad-settings] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 16px; }
+.input-device-settings [data-gamepad-settings] > p { grid-column: 1 / -1; }
+.input-device-settings [hidden], .touch-settings[hidden] { display: none !important; }
+body:is(.input-touch,.input-gamepad) #pg-settings .binds { display: none; }
+@media(max-width:600px) {
+  .input-device-settings [data-gamepad-settings] { grid-template-columns: minmax(0,1fr); }
+}
+/* Put the controls a touch player can use before the desktop key reference. */
+body.touch-device #ui .touch-settings {
+  order: -1;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+  padding-bottom: 8px;
+}
+body.touch-device #ui .touch-settings > :is(h4, p, button) { grid-column: 1 / -1; }
+body.touch-device #ui .touch-settings h4 { margin: 0 0 8px; }
+body.touch-device #ui .touch-settings .touch-setting { margin: 0 0 6px; }
+body.touch-device #ui .touch-settings .touch-settings-status { margin-top: 8px !important; }
+@media (max-width: 600px) {
+  body.touch-device #ui .touch-settings { grid-template-columns: minmax(0, 1fr); }
+}
 .touch-layout-content { position: absolute; left: 4.8rem; right: 4.8rem; top: 14rem; bottom: 5rem; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr) 260px; align-content: start; gap: 24px; }
 .touch-layout-preview { min-width: 0; }
 .touch-layout-screen { position: relative; width: 100%; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; border: 1px solid var(--line); border-radius: 6px; background: radial-gradient(ellipse at 48% 45%, #4b3523, #151311 75%); }
@@ -583,4 +610,228 @@ body.touch-device #ltip p { min-height: 0; }
   body.touch-device #ui .e-cols { grid-template-columns: minmax(0, 1fr); }
   body.touch-device #ui .e-col:last-child { grid-column: auto; }
   body.touch-device #ui .topbar .tabs { flex-basis: 100%; }
+}
+
+/* Final layout pass for phone and tablet screens. */
+body.touch-device #ui .page {
+  padding-top: calc(var(--touch-safe-top) + 52px);
+  padding-bottom: calc(var(--touch-safe-bottom) + 16px);
+  scroll-padding-block: 56px 16px;
+}
+body.touch-device #ui .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  padding-top: 4px;
+  background: linear-gradient(rgba(12, 9, 8, .96), rgba(12, 9, 8, .84));
+}
+body.touch-device #ui :is(.st-panel, .gs-left, .gs-right, .online-squad) {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 900px) {
+  body.touch-device #ui #pg-gunsmith {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 10px;
+  }
+  body.touch-device #ui #pg-gunsmith .topbar,
+  body.touch-device #ui #pg-gunsmith .gs-stage { grid-column: 1 / -1; }
+  body.touch-device #ui .gs-stage {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    min-height: 0;
+    padding: 0;
+  }
+  body.touch-device #ui .gs-stage.camo { min-height: 0; padding: 0; }
+  body.touch-device #ui .gs-stage.camo .slot { display: none; }
+  body.touch-device #ui #gs-view {
+    position: relative;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    inset: auto;
+    height: clamp(126px, 20dvh, 190px);
+    min-height: 0;
+    overflow: hidden;
+  }
+  body.touch-device #ui .gs-stage .slot {
+    position: relative;
+    grid-row: auto;
+    grid-column: auto;
+    inset: auto;
+    width: auto;
+    min-height: 48px;
+    margin: 0;
+    padding: 6px;
+  }
+  body.touch-device #ui .gs-stage .slot .sk { gap: 4px; font-size: 10px; letter-spacing: .02em; }
+  body.touch-device #ui .gs-stage .slot .sv { font-size: 12px; letter-spacing: .02em; }
+  body.touch-device #ui #gs-lines { display: none; }
+  body.touch-device #ui .gs-name {
+    position: relative;
+    grid-column: 1 / -1;
+    inset: auto;
+    font-size: 12px;
+  }
+  body.touch-device #ui .gs-name b { font-size: 22px; }
+  body.touch-device #ui .gs-left,
+  body.touch-device #ui .gs-right {
+    position: relative;
+    inset: auto;
+    width: auto;
+    max-height: 30dvh;
+    min-height: 0;
+    overflow: auto;
+    padding-bottom: 4px;
+  }
+  body.touch-device #ui .gs-left { grid-column: 1; grid-row: auto; }
+  body.touch-device #ui .gs-right { grid-column: 2; grid-row: auto; }
+  body.touch-device #ui .gs-actions {
+    position: sticky;
+    bottom: 0;
+    padding: 8px 0 4px;
+    background: linear-gradient(rgba(18, 14, 11, .82), #17120e 30%);
+  }
+}
+
+@media (max-width: 600px) {
+  body.touch-device #ui #pg-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  body.touch-device #ui #pg-main .lockup,
+  body.touch-device #ui #pg-main .vnav,
+  body.touch-device #ui #pg-main :is(#pcard, #mastery, #loadcard) {
+    grid-column: 1;
+    grid-row: auto;
+    width: 100%;
+    margin: 0;
+  }
+  body.touch-device #ui #pg-main .vnav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  body.touch-device #ui #pg-main .vnav .nv {
+    min-height: 48px;
+    padding: 6px 8px;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+  }
+  body.touch-device #ui #pg-main .vnav .nv:last-child { grid-column: 1 / -1; }
+  body.touch-device #ui #pg-main .vnav .nv b { font-size: 16px; }
+  body.touch-device #ui #pg-main .vnav .nv em { justify-content: flex-start; text-align: left; }
+  body.touch-device #ui #pg-main #pcard { padding: 8px 10px; }
+  body.touch-device #ui #pg-main #pcard .rank-svg { width: 38px; height: 38px; }
+  body.touch-device #ui #pg-main .pc-k { letter-spacing: .08em; }
+  body.touch-device #ui #pg-main .pc-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 8px; padding-top: 8px; }
+  body.touch-device #ui #pg-main .pc-stats b { font-size: 18px; }
+  body.touch-device #ui #pg-main .pc-stats span { font-size: 10px; letter-spacing: 0; }
+  body.touch-device #ui #pg-main #mastery { max-height: 164px; overflow: auto; padding: 8px 10px; }
+  body.touch-device #ui #pg-main #mastery .sech { margin-bottom: 4px; }
+  body.touch-device #ui #pg-main .ms { min-height: 38px; padding: 3px 0; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 6px; }
+  body.touch-device #ui #pg-main .ms img { max-width: 42px; }
+  body.touch-device #ui #pg-main .ms .mn { font-size: 11px; }
+  body.touch-device #ui #pg-main .ms .mc { font-size: 11px; }
+  body.touch-device #ui #pg-main #loadcard { padding: 8px 10px; }
+  body.touch-device #ui #pg-main #lc-img { width: 64px; height: 42px; }
+  body.touch-device #ui #pg-main .lc-main { gap: 8px; }
+  body.touch-device #ui #pg-main .lc-sub { gap: 4px 12px; margin-top: 6px; padding-top: 6px; }
+  body.touch-device #ui #pg-main .ver { display: none; }
+
+  body.touch-device #ui #pg-pause .vnav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  body.touch-device #ui #pg-pause .vnav .nv:last-child { grid-column: 1 / -1; }
+  body.touch-device #ui #pg-pause #p-board {
+    position: relative;
+    grid-column: 1 / -1;
+    grid-row: auto;
+    inset: auto;
+    width: 100%;
+    max-height: 30dvh;
+    overflow: auto;
+  }
+
+  body.touch-device #ui #online-connect {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  body.touch-device #ui #online-connect .online-field,
+  body.touch-device #ui .online-connect-hint { grid-column: 1 / -1; }
+  body.touch-device #ui .online-connect-hint { display: none; }
+  body.touch-device #ui #online-connect .nv { min-height: 52px; padding: 6px; }
+  body.touch-device #ui #online-connect .nv b { font-size: 15px; }
+  body.touch-device #ui #online-connect .nv em { font-size: 10px; }
+  body.touch-device #ui .online-squad .tbl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  body.touch-device #ui .online-squad .tbl .rw.online-member {
+    grid-template-columns: 18px minmax(0, 1fr) 42px;
+    min-height: 44px;
+    padding: 5px 2px;
+    font-size: 11px;
+  }
+  body.touch-device #ui .online-member small { font-size: 9px; letter-spacing: 0; }
+  body.touch-device #ui .online-member span:last-child { font-size: 10px; }
+  body.touch-device #ui .online-squad h3 { font-size: 30px; }
+
+  body.touch-device #ui .st-panel.on {
+    max-height: calc(100dvh - var(--touch-safe-top) - var(--touch-safe-bottom) - 138px);
+    overflow: auto;
+    padding: 0 2px 8px 0;
+  }
+  body.touch-device #ui .binds { gap: 12px; }
+  body.touch-device #ui .bind { min-height: 40px; }
+
+  body.touch-device #ui .e-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  body.touch-device #ui .e-col { padding: 8px; }
+  body.touch-device #ui .e-col:last-child { grid-column: 1 / -1; }
+  body.touch-device #ui .e-stats { gap: 8px 4px; }
+  body.touch-device #ui .e-stats b { font-size: 22px; }
+  body.touch-device #ui .e-stats div > span { font-size: 9px; letter-spacing: 0; }
+  body.touch-device #ui .e-btns {
+    position: sticky;
+    bottom: calc(var(--touch-safe-bottom) + 4px);
+    z-index: 10;
+    width: 100%;
+    padding: 8px 0;
+    background: linear-gradient(rgba(10, 8, 7, .2), rgba(10, 8, 7, .94) 30%);
+  }
+  body.touch-device #ui .e-btns .btn { flex: 1 1 140px; min-width: 0; min-height: 48px; padding: 8px; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  body.touch-device #ui .page {
+    padding-top: calc(var(--touch-safe-top) + 44px);
+    padding-bottom: calc(var(--touch-safe-bottom) + 8px);
+  }
+  body.touch-device #ui #pg-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
+    gap: 6px 12px;
+  }
+  body.touch-device #ui #pg-main .lockup { grid-column: 1; grid-row: 1; }
+  body.touch-device #ui #pg-main .vnav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-column: 1;
+    grid-row: 2 / 6;
+    gap: 4px;
+  }
+  body.touch-device #ui #pg-main .vnav .nv:last-child { grid-column: 1 / -1; }
+  body.touch-device #ui #pg-main :is(#pcard, #mastery, #loadcard) { grid-column: 2; }
+  body.touch-device #ui #pg-main .vnav .nv { min-height: 40px; }
+  body.touch-device #ui #pg-main #mastery { max-height: 96px; }
+  body.touch-device #ui #pg-main .ms { min-height: 30px; }
+  body.touch-device #ui .gs-left,
+  body.touch-device #ui .gs-right { max-height: 34dvh; }
+  body.touch-device #ui #gs-view { height: 112px; }
+  body.touch-device #ui .e-cols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body.touch-device #ui .e-col:last-child { grid-column: auto; }
+  body.touch-device #ui .online-layout { grid-template-columns: minmax(210px, .8fr) minmax(0, 1.2fr); gap: 12px; }
+  body.touch-device #ui .online-squad .tbl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

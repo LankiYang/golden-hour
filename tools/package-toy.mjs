@@ -6,19 +6,18 @@ import { parseArgs } from "node:util";
 import { apiOrigin } from "../client/api-config.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-// Temporarily paused; restore this address to enable multiplayer again.
-// export const defaultApiOrigin = "https://114.66.0.56:8008";
-export const defaultApiOrigin = "";
+export const defaultApiOrigin = "https://cod.apikeygame.top:8008";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
   "client/api-config.js", "client/bootstrap.js", "client/desktop-input.js",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js",
   "client/touch-layout.js", "client/touch-settings.js",
+  "client/input-devices.js", "client/input-settings.js", "client/gamepad-controls.js",
   "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js",
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js",
   "client/toy-account.js", "client/toy-menu.js", "client/training-kills.js",
-  "client/online-kills.js",
+  "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
   "client/progress-ledger.js", "client/native-progress.js", "client/toy-weapons.js",
   "client/webgl-context.js", "client/webrtc.js",
   "client/pvp.css", "client/touch-controls.css",

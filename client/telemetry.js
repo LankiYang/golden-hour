@@ -150,12 +150,16 @@ async function install() {
       triangles: renderer.info.render.triangles,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
+      programs: renderer.info.programs?.length || 0,
+      heapBytes: performance.memory?.usedJSHeapSize,
       physicsBodies: physics.bodies.length,
       actors: d.ctx.match.actors.length,
       mode: GH.G.state,
       network: d.network,
     };
     report.textContent = JSON.stringify(state);
+    globalThis.GHDiagnostics?.sample({ ...state, contextLosses: device.lossCount,
+      queuedCommands: d.network?.queuedCommands || 0, inputDropped: d.network?.inputDropped || 0 });
     const panel = d.ctx.hud.menus.pages.settings.querySelector(
       '.st-panel[data-tab="graphics"] .st-side',
     );
@@ -165,6 +169,18 @@ async function install() {
         status = document.createElement("p");
         status.className = "gh-device";
         panel.append(status);
+      }
+      if (globalThis.GHDiagnostics && !panel.querySelector(".gh-copy-diagnostics")) {
+        const copy = document.createElement("button");
+        copy.className = "btn gh-copy-diagnostics";
+        copy.textContent = "复制故障诊断";
+        copy.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(JSON.stringify(globalThis.GHDiagnostics.report(), null, 2));
+            copy.textContent = "已复制诊断，可随问题反馈";
+          } catch { copy.textContent = "复制失败，请允许剪贴板访问后重试"; }
+        });
+        panel.append(copy);
       }
       const acceleration = software === true ? "软件渲染" : software === false ? "显卡加速" : "渲染器类型未公开";
       const contextState = device.status === "failed" ? " · 显卡资源恢复失败"

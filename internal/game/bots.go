@@ -77,7 +77,9 @@ func (h *Hub) fillBots(r *Room) {
 			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 0}[botSlot%5]}
 			r.Players[p.ID] = p
 			if r.Phase == "live" || r.Phase == "countdown" {
-				h.spawn(r, p)
+				// Roster snapshots carry a newly filled bot's complete state. Avoid
+				// emitting spawn ahead of the room update during a live join.
+				h.spawnState(r, p)
 			}
 			n++
 		}
@@ -159,6 +161,9 @@ func (w *World) route(from, to Vec) []int {
 }
 
 func botHeight(p *Player) float64 {
+	if p.Motion.Sliding {
+		return .95
+	}
 	if p.Motion.Crouch {
 		return 1.2
 	}
@@ -166,7 +171,9 @@ func botHeight(p *Player) float64 {
 }
 func botEye(p *Player) Vec {
 	y := 1.6
-	if p.Motion.Crouch {
+	if p.Motion.Sliding {
+		y = .72
+	} else if p.Motion.Crouch {
 		y = 1.05
 	}
 	return p.Motion.Pos.Add(Vec{0, y, 0})

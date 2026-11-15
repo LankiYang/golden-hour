@@ -83,9 +83,9 @@ func New(hub *game.Hub, c Config) *Server {
 		mux.ServeHTTP(w, r)
 	})
 	h3.Handler = handler
-	s.TCP = &http.Server{Addr: c.Addr, Handler: handler, TLSConfig: c.TLS, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	s.TCP = &http.Server{Addr: c.Addr, Handler: handler, TLSConfig: c.TLS, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if c.HTTPAddr != "" {
-		s.HTTP = &http.Server{Addr: c.HTTPAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		s.HTTP = &http.Server{Addr: c.HTTPAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	}
 	return s
 }
@@ -189,20 +189,27 @@ func (s *Server) roomsEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// A browser that stops reading must not pin a watcher and handler forever.
+	// Refresh this deadline per SSE write rather than timing out a healthy stream.
+	controller := http.NewResponseController(w)
+	defer controller.SetWriteDeadline(time.Time{})
 	write := func() bool {
 		payload, err := json.Marshal(s.Hub.PublicRooms())
 		if err != nil {
 			return false
 		}
+		controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if _, err = fmt.Fprintf(w, "event: rooms\ndata: %s\n\n", payload); err != nil {
 			return false
 		}
-		flusher.Flush()
+		if err := controller.Flush(); err != nil {
+			return false
+		}
+		controller.SetWriteDeadline(time.Time{})
 		return true
 	}
 	if !write() {
@@ -219,10 +226,14 @@ func (s *Server) roomsEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-heartbeat.C:
+			controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
+			if err := controller.Flush(); err != nil {
+				return
+			}
+			controller.SetWriteDeadline(time.Time{})
 		}
 	}
 }

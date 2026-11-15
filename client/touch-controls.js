@@ -1,4 +1,5 @@
 import { TouchInput, stickVector } from "./touch-input.js";
+import "./input-devices.js";
 import { startupPolicy } from "./performance-policy.js";
 import { defaultLayout, normalizeLayout, controlRect, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
 
@@ -17,7 +18,7 @@ const actions = [
   ["fire", "开火"], ["aim", "瞄准"], ["jump", "跳跃"],
   ["crouch", "蹲下"], ["reload", "换弹"], ["swap", "切枪"],
   ["sprint", "冲刺"], ["grenade", "手雷", true],
-  ["melee", "近战", true], ["upgrade", "军犬", true],
+  ["melee", "近战"], ["upgrade", "军犬", true],
   ["dive", "飞扑", true],
 ];
 
@@ -118,10 +119,10 @@ export class TouchControls {
     return button;
   }
   setDevice() {
-    const enabled = this.coarse.matches || this.handheld || this.usedTouch;
+    const enabled = globalThis.GHInput ? globalThis.GHInput.effective === "touch" : this.coarse.matches || this.handheld || this.usedTouch;
     if (!enabled && this.enabled) this.deactivate();
     this.enabled = enabled;
-    document.body.classList.toggle("touch-device", enabled);
+    document.body.classList.toggle("touch-device", enabled || this.handheld);
     this.resize();
   }
   resize() {
@@ -220,10 +221,11 @@ export class TouchControls {
     const alive = debug.player.alive;
     const online = document.body.classList.contains("online-session");
     const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && debug.ctx.match.state !== "countdown" && debug.ctx.match.state !== "over";
-    if ((!interactive && this.interactive) || (this.online !== undefined && this.online !== online)) this.reset();
+    if ((!interactive && this.interactive) || (this.enabled && this.online !== undefined && this.online !== online)) this.reset();
     this.interactive = interactive;
     this.online = online;
-    this.state.input.touchActive = this.enabled && !this.portrait && !document.hidden && playing;
+    if (globalThis.GHInput?.effective !== "gamepad")
+      this.state.input.touchActive = this.enabled && !this.portrait && !document.hidden && playing;
     const board = this.state.input.keys.has("Tab") || this.state.input.touchKeys.has("Tab");
     const view = this.view;
     if (view && view.state === G.state && view.phase === debug.ctx.match.state &&
@@ -272,7 +274,7 @@ export class TouchControls {
     if (button?.disabled) return;
     event.preventDefault();
     const action = button?.dataset.action;
-    if (action && !(action in heldActions)) {
+    if (action && !(action in heldActions) && !(this.online && action === "crouch")) {
       this.tap(action);
       return;
     }
@@ -286,6 +288,10 @@ export class TouchControls {
       kind = action === "fire" && !this.layout.fireLook ? "button" : "look";
       element = button || this.look;
       code = heldActions[action];
+    } else if (action === "crouch" && this.online) {
+      kind = "button";
+      element = button;
+      code = "KeyC";
     } else if (action in heldActions) {
       kind = "button";
       element = button;
@@ -363,7 +369,7 @@ export class TouchControls {
     } else if (this.interactive) {
       if (toggleActions[action]) this.state.toggle(toggleActions[action]);
       else if (action === "crouch") {
-        if (this.online) this.state.toggle("KeyC");
+        if (this.online) this.state.pulse("KeyC");
         else {
           const crouched = this.gh.debug.player.stance === "crouch" || this.gh.debug.player.mode === "slide";
           if (crouched) this.state.release("KeyC");

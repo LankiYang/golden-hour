@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net"
@@ -25,6 +26,35 @@ import (
 )
 
 const toyTestOrigin = "https://www.bilibilitoy.com"
+
+type failedSSEWriter struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *failedSSEWriter) SetWriteDeadline(deadline time.Time) error {
+	w.deadlines = append(w.deadlines, deadline)
+	return nil
+}
+func (w *failedSSEWriter) FlushError() error { return errors.New("client stopped reading") }
+
+func TestRoomEventsBoundWritesAndReleaseWatcherOnFlushFailure(t *testing.T) {
+	hub := game.NewHub(nil)
+	s := &Server{Hub: hub}
+	w := &failedSSEWriter{ResponseRecorder: httptest.NewRecorder()}
+	s.roomsEvents(w, httptest.NewRequest(http.MethodGet, "/api/rooms/events", nil))
+	if len(w.deadlines) != 2 || !w.deadlines[0].After(time.Now()) || !w.deadlines[1].IsZero() {
+		t.Fatalf("SSE must bound writes and clear the deadline on return: %v", w.deadlines)
+	}
+	// The failed reader must not retain one of the 128 directory subscriptions.
+	for i := 0; i < 128; i++ {
+		_, cancel, ok := hub.WatchRooms()
+		if !ok {
+			t.Fatalf("failed SSE flush leaked a watcher; only %d slots available", i)
+		}
+		t.Cleanup(cancel)
+	}
+}
 
 type client struct {
 	transport *webtransport.Transport
@@ -260,15 +290,38 @@ func runTransportMatch(t *testing.T, mixed bool) {
 		}
 		rtc.ack(t, bid, 7)
 	}
+	// Melee must reach the same authority from either reliable transport.
+	hub.Lock()
+	p.Motion = game.Motion{Ground: true}
+	q.Motion = game.Motion{Pos: game.Vec{Z: -1.5}, Ground: true}
+	p.Input, q.Input = game.Input{}, game.Input{}
+	p.History, q.History = nil, nil
+	p.HP, q.HP = 200, 200
+	tick := hub.TickID
+	hub.Unlock()
+	a.send(t, game.Command{Type: "melee", Tick: tick})
+	meleeHit := b.event(t, "damage")
+	if meleeHit["id"] != float64(bid) || meleeHit["weapon"] != "melee" || meleeHit["hp"] != float64(50) {
+		t.Fatal("melee damage not confirmed across transports", meleeHit)
+	}
+	b.send(t, game.Command{Type: "melee", Tick: tick, Yaw: math.Pi})
+	a.event(t, "damage") // a also receives its own earlier confirmation.
+	returnHit := a.event(t, "damage")
+	if returnHit["id"] != float64(id) || returnHit["weapon"] != "melee" || returnHit["hp"] != float64(50) {
+		t.Fatal("return melee damage not confirmed across transports", returnHit)
+	}
 	// Stop movement, aim at the other player, and confirm damage/kill over reliable QUIC streams.
 	hub.Lock()
 	p.Motion = game.Motion{Pos: game.Vec{}, Ground: true}
 	p.Input = game.Input{}
 	q.Input = game.Input{}
 	q.Motion = game.Motion{Pos: game.Vec{Z: -10}, Ground: true}
+	p.HP, q.HP = 100, 100
+	p.History, q.History = nil, nil
 	p.FireAt = 0
 	hub.Unlock()
 	a.send(t, game.Command{Type: "shot"})
+	b.event(t, "damage") // b also receives its own earlier melee confirmation.
 	damage := b.event(t, "damage")
 	if damage["id"] != float64(bid) {
 		t.Fatal("damage delivered to wrong player")

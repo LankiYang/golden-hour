@@ -1,5 +1,6 @@
 import "./touch-controls.js";
 import { installDesktopInput } from "./desktop-input.js";
+import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
 import {
   createWebGLContext,
   installWebGLRecovery,
@@ -7,8 +8,7 @@ import {
 
 import {
   readCache,
-  writeCache,
-  captureMaterials,
+  writeMaterialsCache,
   restoreMaterials,
   hydrateArmoury,
 } from "./startup-cache.js";
@@ -25,6 +25,7 @@ const policy = startupPolicy({
   platform: navigator.platform,
   maxTouchPoints: navigator.maxTouchPoints,
 });
+globalThis.GHDiagnostics = installRuntimeDiagnostics({ version, profile: policy.mobile ? "mobile" : "desktop" });
 // Mobile textures have their own key and a smaller read/write budget; never
 // deserialize the desktop's 154 MiB pixel pack into a phone's memory.
 const key = `materials-v2:${policy.mobile ? "mobile" : "desktop"}:${version}`;
@@ -118,7 +119,7 @@ const boot = (globalThis.GHBoot = {
   restoreMaterials(create, anisotropy) {
     if (!this.materials) return null;
     try {
-      const result = restoreMaterials(this.materials, create, anisotropy);
+      const result = restoreMaterials(this.materials, create, anisotropy, { consume: true });
       if (result) stats.materials = "hit";
       this.materials = null;
       return result;
@@ -178,10 +179,8 @@ const operatorJob = baking ? Promise.resolve() : fetch(new URL("assets/operators
 }).catch(() => { stats.operators = "fallback"; });
 if (!baking) {
   await Promise.allSettled([
-    Promise.race([
-      policy.cacheMaterials ? readCache(key, policy.materialCacheBytes) : Promise.resolve(null),
-      new Promise((resolve) => setTimeout(resolve, 1200)),
-    ]).then((value) => {
+    (policy.cacheMaterials ? readCache(key, policy.materialCacheBytes, { signal: AbortSignal.timeout(1200) })
+      : Promise.resolve(null)).then((value) => {
       boot.materials = value || null;
     }),
     fetch(new URL("assets/armoury.json", base), {
@@ -223,6 +222,7 @@ await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
 const desktop = installDesktopInput(globalThis.GH);
+globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
 installWebGLRecovery(globalThis.GH, desktop.suspend);
 // Geometry actually used by the renderer owns its buffers. Release unused
 // optional data (for example, if a slow download arrived after its build stage).
@@ -231,12 +231,12 @@ boot.actorMaterialPack = null;
 if (!baking && policy.cacheMaterials && boot.pendingMaterials) {
   const save = () => {
     try {
-      const pack = captureMaterials(boot.pendingMaterials, policy.materialCacheBytes);
+      const materials = boot.pendingMaterials;
       boot.pendingMaterials = null;
-      writeCache(key, pack)
-        .then(() => {
-          stats.materialsSaved = pack.textures.length;
-          stats.materialBytes = pack.bytes;
+      writeMaterialsCache(key, materials, policy.materialCacheBytes)
+        .then((saved) => {
+          stats.materialsSaved = saved.textures;
+          stats.materialBytes = saved.bytes;
         })
         .catch(() => {
           stats.cacheWrite = "unavailable";

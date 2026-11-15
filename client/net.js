@@ -4,6 +4,8 @@ const PHASES = ["lobby", "countdown", "live", "over"];
 export const WEAPONS = ["ar", "smg", "shotgun", "pistol"];
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
+const MAX_RELIABLE_COMMANDS = 128;
+const MAX_RELIABLE_BYTES = 65536;
 const MOTION_FIELDS = ["x", "y", "z", "vx", "vy", "vz", "yaw", "pitch"];
 const COUNTER_FIELDS = [
   "hp",
@@ -16,17 +18,24 @@ const COUNTER_FIELDS = [
   "reload",
 ];
 
-async function deadline(operation, timeout, message) {
-  let timer;
+async function deadline(operation, timeout, message, signal) {
+  if (signal?.aborted) throw Error("连接已取消。");
+  let timer, abort;
   try {
     return await Promise.race([
       operation(),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(Error(message)), timeout);
+        if (signal) {
+          abort = () => reject(Error("连接已取消。"));
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) abort();
+        }
       }),
     ]);
   } finally {
     clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
   }
 }
 
@@ -87,8 +96,11 @@ export function decodeSnapshot(bytes) {
     p.protected = !!(flags & 16);
     p.jumpHeld = !!(flags & 32);
     p.bot = !!(flags & 64);
+    p.sliding = !!(flags & 128);
     p.weapon = WEAPONS[v.getUint8(o + 58)];
+    p.slideCooldown = v.getUint8(o + 59) / 100;
     p.cooldown = v.getUint16(o + 60, true);
+    p.slideTime = v.getUint16(o + 62, true) / 1000;
     if (p.team > 1 || !p.weapon) return null;
     out.players.push(p);
   }
@@ -96,23 +108,32 @@ export function decodeSnapshot(bytes) {
 }
 
 export class Connection extends EventTarget {
-  constructor({ connectTimeoutMs = 12000, leaveTimeoutMs = 500 } = {}) {
+  constructor({ connectTimeoutMs = 12000, leaveTimeoutMs = 500, writeTimeoutMs = 5000, snapshotTimeoutMs = 5000 } = {}) {
     super();
     this.connectTimeoutMs = connectTimeoutMs;
     this.leaveTimeoutMs = leaveTimeoutMs;
+    this.writeTimeoutMs = writeTimeoutMs;
+    this.snapshotTimeoutMs = snapshotTimeoutMs;
     this.generation = 0;
     this.intentional = true;
     this.sendChain = Promise.resolve();
+    this.sendQueue = { count: 0, bytes: 0, abort: new AbortController() };
+    this.inputFlight = null;
     this.retry = 0;
     this.latestTick = 0;
     this.inputBytes = new Uint8Array(INPUT_BYTES);
     this.metrics = {
       inputPackets: 0,
       inputBytes: 0,
+      inputDropped: 0,
       snapshots: 0,
       snapshotBytes: 0,
       ack: 0,
       rttMs: 0,
+      queuedCommands: 0,
+      queuedBytes: 0,
+      snapshotAgeMs: 0,
+      snapshotGaps: 0,
     };
   }
   emit(type, detail) {
@@ -143,6 +164,8 @@ export class Connection extends EventTarget {
     }
   }
   async connectAttempt(hello, config, kind) {
+    clearInterval(this.watchdog);
+    this.sendQueue.abort.abort();
     this.intentional = false;
     this.hello = { ...hello };
     this.config = config;
@@ -182,7 +205,12 @@ export class Connection extends EventTarget {
         if (!outgoing?.getWriter)
           throw Error("当前浏览器缺少 WebTransport 数据报支持，请更新浏览器后重试。");
         this.datagrams = outgoing.getWriter();
+        // A pending write belongs to its old transport. Reconnection must not
+        // share its input buffer or let that write block the new input lane.
+        this.inputBytes = new Uint8Array(INPUT_BYTES);
+        this.inputFlight = null;
         this.sendChain = Promise.resolve();
+        this.sendQueue = { count: 0, bytes: 0, abort: new AbortController() };
         const accepted = new Promise((resolve, reject) => {
           this.handshake = { generation, resolve, reject };
         });
@@ -197,6 +225,13 @@ export class Connection extends EventTarget {
       this.handshake = null;
       this.retry = 0;
       this.metrics.transport = kind;
+      this.lastSnapshotAt = performance.now();
+      this.watchdog = setInterval(() => {
+        if (generation !== this.generation || this.intentional) return;
+        this.metrics.snapshotAgeMs = Math.round(performance.now() - this.lastSnapshotAt);
+        if (this.metrics.snapshotAgeMs > this.snapshotTimeoutMs) this.fail(generation);
+      }, Math.min(1000, this.snapshotTimeoutMs));
+      this.watchdog.unref?.();
       this.emit("status", "已连接");
       wt.closed.then(
         () => this.closed(generation),
@@ -205,6 +240,8 @@ export class Connection extends EventTarget {
     } catch (error) {
       if (generation === this.generation) {
         this.generation++;
+        clearInterval(this.watchdog);
+        this.sendQueue.abort.abort();
         this.handshake?.reject(error);
         this.handshake = null;
         this.writer = null;
@@ -219,22 +256,68 @@ export class Connection extends EventTarget {
   send(message) {
     if (!this.writer) return Promise.reject(Error("尚未连接服务器"));
     const writer = this.writer,
-      data = new TextEncoder().encode(JSON.stringify(message) + "\n");
-    const next = this.sendChain.then(() => writer.write(data));
+      generation = this.generation,
+      queue = this.sendQueue;
+    // Check command count before serializing: a stalled reliable stream must
+    // not retain an unbounded promise chain and command payloads while firing.
+    if (queue.count >= MAX_RELIABLE_COMMANDS) {
+      this.fail(generation);
+      return Promise.reject(Error("发送队列已满，正在恢复连接。"));
+    }
+    const data = new TextEncoder().encode(JSON.stringify(message) + "\n");
+    if (data.byteLength > 16384 || queue.bytes + data.byteLength > MAX_RELIABLE_BYTES) {
+      this.fail(generation);
+      return Promise.reject(Error("发送队列已满，正在恢复连接。"));
+    }
+    queue.count++;
+    queue.bytes += data.byteLength;
+    this.metrics.queuedCommands = queue.count;
+    this.metrics.queuedBytes = queue.bytes;
+    const next = this.sendChain.then(() => {
+      if (generation !== this.generation || writer !== this.writer)
+        throw Error("连接已取消。");
+      return deadline(() => writer.write(data), this.writeTimeoutMs, "发送超时，正在恢复连接。", queue.abort.signal);
+    });
+    const release = () => {
+      queue.count--; queue.bytes -= data.byteLength;
+      if (queue === this.sendQueue) {
+        this.metrics.queuedCommands = queue.count;
+        this.metrics.queuedBytes = queue.bytes;
+      }
+    };
+    next.then(release, () => {
+      release();
+      if (generation === this.generation && writer === this.writer)
+        this.fail(generation);
+    });
     this.sendChain = next.catch(() => {});
     return next;
   }
   async input(input) {
-    if (!this.datagrams || this.sending) return;
-    this.sending = true;
+    if (!this.datagrams) return;
+    if (this.inputFlight) {
+      this.metrics.inputDropped++;
+      return;
+    }
+    const flight = { writer: this.datagrams, generation: this.generation };
+    this.inputFlight = flight;
     try {
       // One write in flight: reuse storage only after the stream consumes it.
-      await this.datagrams.write(encodeInput(input, this.inputBytes));
-      this.metrics.inputPackets++;
-      this.metrics.inputBytes += INPUT_BYTES;
+      const bytes = encodeInput(input, this.inputBytes);
+      const sent = await deadline(() => flight.writer.write(bytes), this.writeTimeoutMs,
+        "输入发送超时。", this.sendQueue.abort.signal);
+      if (flight.generation === this.generation) {
+        if (sent === false) this.metrics.inputDropped++;
+        else {
+          this.metrics.inputPackets++;
+          this.metrics.inputBytes += INPUT_BYTES;
+        }
+      }
     } catch {
+      if (flight.generation === this.generation && flight.writer === this.datagrams)
+        this.fail(flight.generation);
     } finally {
-      this.sending = false;
+      if (this.inputFlight === flight) this.inputFlight = null;
     }
   }
   async readEvents(readable, generation) {
@@ -244,7 +327,7 @@ export class Connection extends EventTarget {
     try {
       while (generation === this.generation) {
         const { value, done } = await reader.read();
-        if (done || generation !== this.generation) break;
+        if (done || generation !== this.generation || this.failedGeneration === generation) break;
         buffer += decoder.decode(value, { stream: true });
         if (buffer.length > 65536) throw Error("可靠流消息过大");
         let n;
@@ -285,6 +368,8 @@ export class Connection extends EventTarget {
       if (this.handshake?.generation === generation)
         this.handshake.reject(Error("服务器在加入房间前关闭了连接。"));
       reader.releaseLock();
+      if (generation === this.generation && !this.intentional)
+        this.fail(generation);
     }
   }
   async readSnapshots(readable, generation) {
@@ -292,9 +377,12 @@ export class Connection extends EventTarget {
     try {
       while (generation === this.generation) {
         const { value, done } = await reader.read();
-        if (done || generation !== this.generation) break;
+        if (done || generation !== this.generation || this.failedGeneration === generation) break;
         const snapshot = decodeSnapshot(value);
         if (snapshot && snapshot.tick > this.latestTick) {
+          if (this.latestTick) this.metrics.snapshotGaps += Math.max(0, Math.floor((snapshot.tick - this.latestTick) / 2) - 1);
+          this.lastSnapshotAt = performance.now();
+          this.metrics.snapshotAgeMs = 0;
           this.metrics.snapshots++;
           this.metrics.snapshotBytes += value.byteLength;
           this.metrics.ack =
@@ -306,12 +394,26 @@ export class Connection extends EventTarget {
     } catch {
     } finally {
       reader.releaseLock();
+      if (generation === this.generation && !this.intentional)
+        this.fail(generation);
     }
   }
+  fail(generation) {
+    if (generation !== this.generation || this.intentional || this.failedGeneration === generation) return;
+    const transport = this.transport;
+    if (this.handshake?.generation === generation)
+      this.handshake.reject(Error("连接通道已中断。"));
+    else this.closed(generation);
+    try { transport?.close(); } catch {}
+  }
   closed(generation) {
-    if (generation !== this.generation || this.intentional) return;
+    if (generation !== this.generation || this.intentional || this.failedGeneration === generation) return;
+    this.failedGeneration = generation;
+    clearInterval(this.watchdog);
+    this.sendQueue.abort.abort();
     this.writer = null;
     this.datagrams = null;
+    this.inputFlight = null;
     this.emit("status", "连接中断，正在恢复");
     if (!this.hello?.resume) {
       this.emit("error", "连接已关闭，请重新加入。");
@@ -336,6 +438,7 @@ export class Connection extends EventTarget {
   }
   async leave() {
     this.intentional = true;
+    clearInterval(this.watchdog);
     if (this.writer) {
       const accepted = new Promise((resolve) => {
         this.leftResolve = resolve;
@@ -349,6 +452,7 @@ export class Connection extends EventTarget {
     }
     this.leftResolve = null;
     this.generation++;
+    this.sendQueue.abort.abort();
     try { this.transport?.close(); } catch {}
     this.transport = null;
     this.writer = null;
@@ -356,6 +460,9 @@ export class Connection extends EventTarget {
     this.id = null;
     this.hello = null;
     this.sendChain = Promise.resolve();
+    this.sendQueue = { count: 0, bytes: 0, abort: new AbortController() };
+    this.inputFlight = null;
+    this.metrics.queuedCommands = this.metrics.queuedBytes = 0;
     this.metrics.transport = null;
   }
 }

@@ -66,6 +66,16 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.deepEqual(await fs.readFile(path.join(out, "assets/armoury.json")), await fs.readFile(path.join(root, "assets/armoury.json")));
   const names = await files(out);
   assert.equal(names.length, result.files);
+  // Every relative module dependency must ship too; otherwise the menu can
+  // disappear at module evaluation while the 3D canvas keeps rendering.
+  for (const name of names.filter(name => name.startsWith("client/") && name.endsWith(".js"))) {
+    const source = await fs.readFile(path.join(out, name), "utf8");
+    const dependencies = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'](\.[^"']+)["']/g)];
+    for (const [, dependency] of dependencies) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(name), dependency));
+      assert.ok(names.includes(target), `${name} imports missing public resource ${target}`);
+    }
+  }
   for (const name of names) {
     assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json)|client\/[a-z-]+\.(?:js|css))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
@@ -74,6 +84,15 @@ test("Toy package serves complete public resources below a versioned path with a
     const denied = await fetch(new URL(secret, pageURL));
     assert.equal(denied.status, 404, secret);
   }
+});
+
+test("default Toy package points at the live multiplayer backend", async t => {
+  const directory = await temporary(t);
+  const out = path.join(directory, "public");
+  const result = await packageToy({ root, out });
+  assert.equal(result.apiOrigin, "https://cod.apikeygame.top:8008");
+  const html = await fs.readFile(path.join(out, "index.html"), "utf8");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://cod.apikeygame.top:8008");
 });
 
 test("rebuilding replaces the whole output and removes stale private files", async t => {

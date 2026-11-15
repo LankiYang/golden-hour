@@ -42,8 +42,10 @@ export class OnlineKills {
         const me = event.players.find(player => player.id === playerID);
         if (me) {
           this.settled = this.round;
-          this.progression.finish(this.earnedScore, this.ending.winner === me.team);
+          const won = this.ending.winner === me.team;
+          const award = this.progression.finish(this.earnedScore, won);
           this.account.flush();
+          return { room: event.room, round: this.round, score: this.earnedScore, won, award };
         }
       }
       return;

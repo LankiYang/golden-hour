@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   captureMaterials,
   restoreMaterials,
+  writeMaterialsCache,
 } from "./startup-cache.js";
 
 const vec = (x, y) => ({
@@ -81,4 +82,75 @@ test("canvas material pixels retain their original upload type", () => {
 test("mobile capture obeys its own smaller byte budget", () => {
   assert.throws(() => captureMaterials({ map: texture() }, 3), /budget/);
   assert.equal(captureMaterials({ map: texture() }, 4).bytes, 4);
+});
+
+test("cache budget is checked before allocating any canvas pixel readbacks", () => {
+  let readbacks = 0;
+  const canvas = texture();
+  canvas.isDataTexture = false;
+  canvas.image = { width: 4, height: 4, getContext() { readbacks++; throw Error("readback"); } };
+  assert.throws(() => captureMaterials({ first: texture(), canvas }, 4), /budget/);
+  assert.equal(readbacks, 0);
+});
+
+test("an invalid later record or reference cannot create partial restored textures", () => {
+  const pack = captureMaterials({ a: texture(), b: texture() });
+  let created = 0;
+  pack.textures[1].data = new Uint8Array(3);
+  assert.throws(() => restoreMaterials(pack, () => { created++; return create(); }, 4), /Invalid/);
+  assert.equal(created, 0);
+  pack.textures[1].data = new Uint8Array(4);
+  pack.tree.b.texture = 12;
+  assert.throws(() => restoreMaterials(pack, () => { created++; return create(); }, 4), /reference/);
+  assert.equal(created, 0);
+});
+
+test("consumed cache records release pixels while restored textures retain shared references", () => {
+  const original = texture();
+  const pack = captureMaterials({ a: original, b: original });
+  const restored = restoreMaterials(pack, create, 4, { consume: true });
+  assert.deepEqual(pack.textures, [null]);
+  assert.equal(restored.a, restored.b);
+  assert.deepEqual([...restored.a.image.data], [1, 2, 3, 4]);
+});
+
+test("material cache writer reads the next canvas only after the previous IDB write", async (t) => {
+  const requests = [], captures = [];
+  let tx, closed = 0;
+  const store = { clear() {}, put(value) {
+    const request = { value: structuredClone(value) };
+    requests.push(request);
+    return request;
+  } };
+  const db = { transaction() { tx = { objectStore: () => store, abort() {} }; return tx; }, close() { closed++; } };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "indexedDB", previous);
+    else delete globalThis.indexedDB;
+  });
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { open() {
+    const request = { result: db };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  } } });
+  const canvas = (id) => {
+    const value = texture();
+    value.isDataTexture = false;
+    value.image = { width: 1, height: 1, getContext: () => ({ getImageData() {
+      captures.push(id);
+      return { data: new Uint8ClampedArray([id, 2, 3, 4]) };
+    } }) };
+    return value;
+  };
+  const writing = writeMaterialsCache("key", { a: canvas(1), b: canvas(2) });
+  await new Promise(setImmediate);
+  assert.deepEqual(captures, [], "manifest starts without material readbacks");
+  requests[0].onsuccess();
+  assert.deepEqual(captures, [1]);
+  requests[1].onsuccess();
+  assert.deepEqual(captures, [1, 2]);
+  requests[2].onsuccess();
+  tx.oncomplete();
+  assert.deepEqual(await writing, { bytes: 8, textures: 2 });
+  assert.equal(closed, 1);
 });

@@ -4,9 +4,11 @@ import { loadApiConfig } from "./api-config.js";
 import { RoomDirectory, joinHello } from "./lobby.js";
 import { ToyAccount } from "./toy-account.js";
 import { OnlineKills } from "./online-kills.js";
+import { MatchReportGate } from "./online-results.js";
 import { installToyMenus } from "./toy-menu.js";
 import { installTrainingKills } from "./training-kills.js";
 import { installTouchSettings } from "./touch-settings.js";
+import { installInputSettings } from "./input-settings.js";
 import { installNativeProgress } from "./native-progress.js";
 import { ToyWeaponAccess, installWeaponGate } from "./toy-weapons.js";
 
@@ -14,9 +16,11 @@ const net = new Connection();
 const engine = new Engine(net);
 const account = new ToyAccount();
 const onlineKills = new OnlineKills(account);
+const reportGate = new MatchReportGate();
 const query = new URLSearchParams(location.search);
 const multiplayerEnabled = document.documentElement.dataset.apiOrigin !== "";
 let lastRosterAt = 0;
+let joinGeneration = 0;
 let room = null,
   busy = false,
   returnPage = null;
@@ -26,6 +30,7 @@ const { ctx } = engine;
 engine.debug.network = net.metrics;
 const menus = ctx.hud.menus;
 installTouchSettings({ menus, controls: globalThis.GHTouch });
+installInputSettings({ menus, devices: globalThis.GHInput, controls: globalThis.GHTouch });
 const $ = (id) => document.getElementById(id);
 const visible = (id, value) => {
   $(id).hidden = !value;
@@ -131,6 +136,7 @@ menus.back = function () {
     return;
   }
   if (this.page === "online") {
+    if (busy) { void leave(); return; }
     this.go(inMatch() ? "pause" : "main");
     return;
   }
@@ -152,9 +158,17 @@ menus._act = function (action, direction) {
   return originalAct.call(this, action, direction);
 };
 const originalResume = menus.cb.onResume,
-  originalQuit = menus.cb.onQuit;
+  originalQuit = menus.cb.onQuit,
+  originalAgain = menus.cb.onAgain;
 menus.cb.onResume = () => (engine.active ? resume() : originalResume());
 menus.cb.onQuit = () => (engine.active ? leave() : originalQuit());
+menus.cb.onAgain = () => {
+  if (engine.active) {
+    if (room && !inMatch()) void command({ type: "ready", ready: true });
+    return;
+  }
+  originalAgain();
+};
 const roomButton = document.createElement("button");
 roomButton.className = "nv";
 roomButton.dataset.nav = "";
@@ -199,6 +213,7 @@ function updateLoadout() {
 }
 function openRoom() {
   if (engine.active) {
+    engine.stopInput();
     engine.dragActive = false;
     engine.input.unlock();
     engine.input.keys.clear();
@@ -210,6 +225,7 @@ function openRoom() {
 }
 function resume(drag = false) {
   if (!inMatch()) return openRoom();
+  engine.lastUpdateAt = null;
   engine.gh.G.state = "playing";
   ctx.hud.show(null);
   if (drag) engine.enableDrag();
@@ -278,6 +294,7 @@ function renderDirectory({ state, rooms, message, trustURL }) {
 async function join(mode, roomID) {
   if (!multiplayerEnabled || busy || room) return;
   busy = true;
+  const generation = ++joinGeneration;
   setJoinBusy();
   syncDirectory();
   visible("online-error", false);
@@ -286,17 +303,23 @@ async function join(mode, roomID) {
   try {
     net.checkSupport();
     await toyMenus.authorize();
+    if (generation !== joinGeneration) return;
     const config = await loadApiConfig(document.documentElement.dataset.apiOrigin, location.href);
+    if (generation !== joinGeneration) return;
     if (query.get("transport") === "webrtc") config.preferredTransport = "webrtc";
     await engine.enter(ctx.settings.primary);
+    if (generation !== joinGeneration) return;
     const name = account.playerName;
     const hello = joinHello(mode, name, roomID);
     if (mode !== "listed") hello.difficulty = ctx.settings.difficulty;
     await net.connect(hello, config);
+    if (generation !== joinGeneration) return;
     await command({ type: "equip", weapon: ctx.settings.primary });
+    if (generation !== joinGeneration) return;
     roomButton.hidden = false;
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";
   } catch (e) {
+    if (generation !== joinGeneration) return;
     error(e.message);
     if (e.trustURL) {
       $("online-trust-link").href = e.trustURL;
@@ -304,24 +327,35 @@ async function join(mode, roomID) {
     }
     status("连接未完成");
     await net.leave();
+    if (generation !== joinGeneration) return;
     engine.exit();
     room = null;
     renderRoom();
     openRoom();
   } finally {
-    busy = false;
-    setJoinBusy();
-    syncDirectory();
+    if (generation === joinGeneration) {
+      busy = false;
+      setJoinBusy();
+      syncDirectory();
+    }
   }
 }
 async function leave() {
+  const generation = ++joinGeneration;
+  busy = true;
+  setJoinBusy();
+  syncDirectory();
   await net.leave();
+  if (generation !== joinGeneration) return;
   onlineKills.reset();
   void account.flush();
   engine.exit();
   toyMenus.render();
   room = null;
+  busy = false;
+  setJoinBusy();
   returnPage = null;
+  reportGate.reset();
   roomButton.hidden = dragButton.hidden = true;
   menus.pages.pause.querySelector("h1").textContent = "已暂停";
   visible("online-error", false);
@@ -445,20 +479,35 @@ net.addEventListener("status", ({ detail }) => {
 net.addEventListener("error", ({ detail }) => error(detail));
 net.addEventListener("event", ({ detail: e }) => {
   engine.event(e);
-  onlineKills.event(e, net.id);
+  const settlement = onlineKills.event(e, net.id);
   if (e.type === "error") return error(e.message);
   if (e.type === "welcome") visible("online-error", false);
   if (e.type === "room") {
     room = e;
-    if (room.phase === "over" && !busy) {
-      engine.gh.G.state = "menu";
-      ctx.hud.show("menu");
-      menus.go("online");
-    }
     engine.setRoom(e);
     renderRoom();
+    const me = room.players.find((player) => player.id === net.id);
+    if (engine.active && me && reportGate.claim(room)) {
+      const match = ctx.match;
+      match.scores = room.scores;
+      match.scoreLimit = room.scoreLimit || 40;
+      match.state = "over";
+      for (const player of room.players) {
+        const actor = engine.actor(player.id);
+        if (!actor) continue;
+        Object.assign(actor, {
+          name: player.name,
+          team: player.team,
+          kills: player.kills,
+          deaths: player.deaths,
+          score: player.score,
+        });
+      }
+      engine.gh.G.state = "over";
+      const outcome = room.winner < 0 ? -1 : room.winner === me.team ? 0 : 1;
+      ctx.hud.matchEnd(outcome, match, settlement?.award);
+    }
   }
-  if (e.type === "round-end") openRoom();
 });
 net.addEventListener("snapshot", ({ detail: s }) => {
   engine.snapshot(s);

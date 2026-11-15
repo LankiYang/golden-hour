@@ -60,31 +60,31 @@ var Weapons = []Weapon{
 }
 
 type History struct {
-	Tick          uint32
-	Pos           Vec
-	Crouch, Alive bool
+	Tick                   uint32
+	Pos                    Vec
+	Crouch, Sliding, Alive bool
 }
 type Player struct {
-	ID                                                  uint32
-	Name                                                string
-	Team                                                int
-	Token                                               string
-	Peer                                                Peer
-	Generation                                          uint64
-	Ready, Alive, Bot                                   bool
-	AI                                                  *BotState
-	Motion                                              Motion
-	Input                                               Input
-	Ack                                                 uint32
-	Yaw, Pitch                                          float64
-	HP                                                  float64
-	Kills, Deaths, Score                                int
-	Weapon                                              int
-	Ammo, Reserve                                       [4]int
-	ReloadAt, FireAt, RespawnAt, ProtectedUntil, HurtAt float64
-	SpawnAt, LastShotAt                                 float64
-	LastInput, Disconnected                             time.Time
-	History                                             []History
+	ID                                                           uint32
+	Name                                                         string
+	Team                                                         int
+	Token                                                        string
+	Peer                                                         Peer
+	Generation                                                   uint64
+	Ready, Alive, Bot                                            bool
+	AI                                                           *BotState
+	Motion                                                       Motion
+	Input                                                        Input
+	Ack                                                          uint32
+	Yaw, Pitch                                                   float64
+	HP                                                           float64
+	Kills, Deaths, Score                                         int
+	Weapon                                                       int
+	Ammo, Reserve                                                [4]int
+	ReloadAt, FireAt, MeleeAt, RespawnAt, ProtectedUntil, HurtAt float64
+	SpawnAt, LastShotAt                                          float64
+	LastInput, Disconnected                                      time.Time
+	History                                                      []History
 }
 type Room struct {
 	ID         string
@@ -241,7 +241,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		room.Host = p.ID
 	}
 	if room.Phase == "live" || room.Phase == "countdown" {
-		h.spawn(room, p)
+		// The first datagram snapshot is the joiner's authoritative initial
+		// state. Do not broadcast spawn before welcome assigns the client ID.
+		h.spawnState(room, p)
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
@@ -344,7 +346,7 @@ func (h *Hub) ApplyInput(b Binding, in Input) {
 	in.Right = clamp(in.Right, -1, 1)
 	in.Pitch = clamp(in.Pitch, -1.5, 1.5)
 	in.Yaw = math.Remainder(in.Yaw, 2*math.Pi)
-	in.Buttons &= 15
+	in.Buttons &= 31
 	p.Input = in
 	p.Ack = in.Seq
 	p.Yaw = in.Yaw
@@ -418,6 +420,8 @@ func (h *Hub) Handle(b Binding, c Command) {
 		}
 	case "shot":
 		h.shoot(r, p, c)
+	case "melee":
+		h.melee(r, p, c)
 	case "ping":
 		if finite(c.Nonce) {
 			p.Peer.Send(Event{"type": "pong", "nonce": c.Nonce, "tick": h.TickID})
@@ -444,6 +448,10 @@ func (h *Hub) startRound(r *Room) {
 	h.broadcast(r, Event{"type": "round-start", "round": r.Round, "countdown": 3})
 }
 func (h *Hub) spawn(r *Room, p *Player) {
+	h.spawnState(r, p)
+	h.broadcastSpawn(r, p)
+}
+func (h *Hub) spawnState(r *Room, p *Player) {
 	best := Spawns[0]
 	value := -math.MaxFloat64
 	for i, s := range Spawns {
@@ -472,6 +480,7 @@ func (h *Hub) spawn(r *Room, p *Player) {
 	p.RespawnAt = 0
 	p.ProtectedUntil = h.Now + 1
 	p.FireAt = h.Now + .5
+	p.MeleeAt = 0
 	p.HurtAt = h.Now
 	p.SpawnAt, p.LastShotAt = h.Now, -99
 	p.AI = nil
@@ -482,6 +491,8 @@ func (h *Hub) spawn(r *Room, p *Player) {
 		}
 		p.Reserve[i] = w.Reserve
 	}
+}
+func (h *Hub) broadcastSpawn(r *Room, p *Player) {
 	h.broadcast(r, Event{"type": "spawn", "id": p.ID, "x": p.Motion.Pos.X, "y": p.Motion.Pos.Y, "z": p.Motion.Pos.Z, "yaw": p.Yaw})
 }
 func (h *Hub) Tick(now time.Time) {
@@ -557,7 +568,7 @@ func (h *Hub) Tick(now time.Time) {
 			}
 		}
 		for _, p := range r.Players {
-			p.History = append(p.History, History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Alive})
+			p.History = append(p.History, History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
 			if len(p.History) > 16 {
 				p.History = p.History[len(p.History)-16:]
 			}
@@ -604,13 +615,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 	dir := Vec{-math.Sin(yaw) * math.Cos(pitch), math.Sin(pitch), -math.Cos(yaw) * math.Cos(pitch)}
 	h.broadcast(r, Event{"type": "shot", "id": p.ID, "weapon": w.ID, "x": origin.X, "y": origin.Y, "z": origin.Z, "dx": dir.X, "dy": dir.Y, "dz": dir.Z})
 	// Rewind target hitboxes at most 200 ms; shooter origin always comes from the server.
-	tick := c.Tick
-	if tick > h.TickID {
-		tick = h.TickID
-	}
-	if h.TickID-tick > 12 {
-		tick = h.TickID - min(h.TickID, uint32(12))
-	}
+	tick := h.rewindTick(c.Tick)
 	for pellet := 0; pellet < w.Pellets; pellet++ {
 		if r.Phase != "live" {
 			break
@@ -641,20 +646,15 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			if q.ID == p.ID || q.Team == p.Team || !q.Alive || h.Now < q.ProtectedUntil {
 				continue
 			}
-			pos, crouch, alive := q.Motion.Pos, q.Motion.Crouch, q.Alive
-			for i := len(q.History) - 1; i >= 0; i-- {
-				if q.History[i].Tick <= tick {
-					pos = q.History[i].Pos
-					crouch = q.History[i].Crouch
-					alive = q.History[i].Alive
-					break
-				}
-			}
-			if !alive {
+			state := q.atTick(tick)
+			pos, crouch, sliding := state.Pos, state.Crouch, state.Sliding
+			if !state.Alive {
 				continue
 			}
 			height := 1.8
-			if crouch {
+			if sliding {
+				height = .95
+			} else if crouch {
 				height = 1.2
 			}
 			if n := rayBox(origin, d, [3]float64{pos.X - .3, pos.Y + .15, pos.Z - .3}, [3]float64{pos.X + .3, pos.Y + height - .3, pos.Z + .3}, limit); n >= 0 && n < limit {
@@ -680,22 +680,18 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			if native == nil && limit > 25 {
 				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
-			victim.HP = math.Max(0, victim.HP-damage)
-			victim.HurtAt = h.Now
-			if a := victim.AI; a != nil && p.Alive && a.Target != p.ID {
-				a.HeardAt, a.LastSeen = h.Now, p.Motion.Pos
-				if a.Target == 0 {
-					a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
-				}
-			}
-			h.broadcast(r, Event{"type": "damage", "id": victim.ID, "attacker": p.ID, "hp": victim.HP, "amount": damage, "head": head})
-			if victim.HP <= 0 {
-				h.kill(r, victim, p, head)
-			}
+			h.damage(r, victim, p, damage, head, w.ID)
 		}
 	}
 }
 func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {
+	weapon := "fell"
+	if killer != nil {
+		weapon = Weapons[killer.Weapon].ID
+	}
+	h.killWithWeapon(r, victim, killer, head, weapon)
+}
+func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon string) {
 	victim.Alive = false
 	victim.HP = 0
 	victim.Deaths++
@@ -704,10 +700,8 @@ func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {
 	victim.Motion.Vel = Vec{}
 	killerID := uint32(0)
 	kills := 0
-	weapon := "fell"
 	if killer != nil {
 		killerID = killer.ID
-		weapon = Weapons[killer.Weapon].ID
 		killer.Kills++
 		kills = killer.Kills
 		killer.Score += 100

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Connection, decodeSnapshot } from "./net.js";
-import { World, motion } from "./simulation.js";
+import { World, motion, SPRINT, CROUCH, SLIDE } from "./simulation.js";
 
 test("reject malformed, truncated, future-version and nonfinite snapshots", () => {
   assert.equal(decodeSnapshot(new Uint8Array(12)), null);
@@ -31,8 +31,10 @@ test("decode authoritative flags, sequence, weapons and countdown", () => {
   v.setUint32(24, 42, true);
   v.setUint32(28, 99, true);
   v.setFloat32(32, -12.5, true);
-  v.setUint8(81, 1 | 2 | 8 | 64);
+  v.setUint8(81, 1 | 2 | 8 | 64 | 128);
   v.setUint8(82, 2);
+  v.setUint8(83, 40);
+  v.setUint16(86, 250, true);
   const s = decodeSnapshot(b);
   assert.equal(s.phase, "countdown");
   assert.equal(s.remaining, 3000);
@@ -43,6 +45,9 @@ test("decode authoritative flags, sequence, weapons and countdown", () => {
   assert.ok(s.players[0].crouch);
   assert.ok(s.players[0].connected);
   assert.ok(s.players[0].bot);
+  assert.equal(s.players[0].sliding, true);
+  assert.equal(s.players[0].slideCooldown, 0.4);
+  assert.equal(s.players[0].slideTime, 0.25);
 });
 const floor = { min: [-100, -1, -100], max: [100, 0, 100] };
 test("client prediction matches Go fixed-step conformance trace", () => {
@@ -52,6 +57,46 @@ test("client prediction matches Go fixed-step conformance trace", () => {
     w.move(m, { forward: 1, right: 0, yaw: 0, buttons: 0 });
   assert.ok(Math.abs(m.z - -8.943333333333333) < 1e-9);
   assert.equal(m.y, 0);
+});
+test("sprint plus a crouch press enters slide, then respects its hold cutoff and cooldown", () => {
+  const w = new World([floor]),
+    m = motion({ x: 0, y: 0.01, z: 0 }),
+    sprint = { forward: 1, right: 0, yaw: 0, buttons: SPRINT };
+  for (let i = 0; i < 20; i++) w.move(m, sprint);
+  assert.ok(Math.hypot(m.vx, m.vz) > 5.2);
+
+  w.move(m, { ...sprint, buttons: SPRINT | CROUCH | SLIDE });
+  assert.equal(m.sliding, true);
+  assert.ok(Math.hypot(m.vx, m.vz) > 8.5);
+  for (let i = 0; i < 20; i++) w.move(m, { ...sprint, buttons: SPRINT | CROUCH | SLIDE });
+  assert.equal(m.sliding, false);
+  assert.equal(m.crouch, true);
+  assert.ok(m.slideCooldown > 0);
+
+  w.move(m, { ...sprint, buttons: SPRINT | SLIDE });
+  assert.equal(m.sliding, false, "a repeated slide request cannot bypass cooldown");
+});
+test("another crouch edge cannot restart a slide already in progress", () => {
+  const w = new World([floor]),
+    m = motion({ x: 0, y: 0.01, z: 0 }),
+    sprint = { forward: 1, right: 0, yaw: 0, buttons: SPRINT };
+  for (let i = 0; i < 20; i++) w.move(m, sprint);
+  w.move(m, { ...sprint, buttons: SPRINT | SLIDE });
+  const initialSlideTime = m.slideTime;
+  w.move(m, sprint);
+  w.move(m, { ...sprint, buttons: SPRINT | SLIDE });
+  assert.equal(m.sliding, true);
+  assert.ok(m.slideTime > initialSlideTime, "the second press must not reset slide momentum");
+});
+test("a sprint slide request waits for speed without converting into crouch", () => {
+  const w = new World([floor]),
+    m = motion({ x: 0, y: 0.01, z: 0, vz: -3 }),
+    request = { forward: 1, right: 0, yaw: 0, buttons: SPRINT | CROUCH | SLIDE };
+  w.move(m, request);
+  assert.equal(m.sliding, false);
+  assert.equal(m.crouch, false, "keep the request eligible while sprint speed builds");
+  for (let i = 0; i < 10 && !m.sliding; i++) w.move(m, request);
+  assert.equal(m.sliding, true, "the held request should trigger when speed crosses the threshold");
 });
 test("prediction stops at walls and normalizes diagonal movement", () => {
   const w = new World([floor, { min: [-2, 0, -4], max: [2, 3, -3] }]),
@@ -70,7 +115,7 @@ test("prediction stops at walls and normalizes diagonal movement", () => {
 });
 
 const transportGlobals = new WeakMap();
-function mockTransport(t, { ready, open, write, close, modernDatagrams = false } = {}) {
+function mockTransport(t, { ready, open, write, inputWrite, close, modernDatagrams = false } = {}) {
   const transports = [];
   class Transport {
     constructor() {
@@ -91,7 +136,10 @@ function mockTransport(t, { ready, open, write, close, modernDatagrams = false }
       this.datagrams = {
         readable: new ReadableStream({ start: (c) => { this.snapshots = c; } }),
       };
-      const outgoing = new WritableStream({ write: (bytes) => { this.inputPacket = Uint8Array.from(bytes); } });
+      const outgoing = new WritableStream({ write: (bytes) => {
+        this.inputPacket = Uint8Array.from(bytes);
+        return inputWrite?.(this, bytes);
+      } });
       if (modernDatagrams) this.datagrams.createWritable = () => outgoing;
       else this.datagrams.writable = outgoing;
     }
@@ -229,5 +277,122 @@ test("Safari datagram streams send inputs and decode ArrayBuffer snapshots", asy
   assert.equal(connection.metrics.snapshots, 1);
   assert.equal(connection.metrics.snapshotBytes, 88);
   assert.equal(connection.metrics.ack, 1);
+  await connection.leave();
+});
+
+test("stalled reliable writes bound queued commands and release them on timeout", async (t) => {
+  const transports = mockTransport(t, { write(transport, event) {
+    if (event.type === "hello") transport.event({ type: "welcome", id: 7, room: "ABCD1234", resume: "test-session" });
+    else return new Promise(() => {});
+  } });
+  const connection = new Connection({ writeTimeoutMs: 20, leaveTimeoutMs: 20 });
+  connection.reconnect = () => {};
+  await connection.connect(hello, config);
+  const queue = connection.sendQueue;
+  const commands = Array.from({ length: 200 }, () => connection.send({ type: "shot" }));
+  assert.ok(queue.count <= 128);
+  assert.ok(queue.bytes <= 65536);
+  const results = await Promise.allSettled(commands);
+  assert.ok(results.some(result => result.status === "rejected"));
+  assert.equal(queue.count, 0);
+  assert.equal(queue.bytes, 0);
+  assert.ok(transports[0].didClose);
+  await connection.leave();
+});
+
+test("a single stalled reliable write times out and closes its transport", async (t) => {
+  const transports = mockTransport(t, { write(transport, event) {
+    if (event.type === "hello") transport.event({ type: "welcome", id: 7, room: "ABCD1234", resume: "test-session" });
+    else return new Promise(() => {});
+  } });
+  const connection = new Connection({ writeTimeoutMs: 20 });
+  connection.reconnect = () => {};
+  await connection.connect(hello, config);
+  await assert.rejects(connection.send({ type: "shot" }), /发送超时/);
+  assert.ok(transports[0].didClose);
+  assert.equal(connection.sendQueue.count, 0);
+  await connection.leave();
+});
+
+test("a hung datagram write cannot freeze inputs or mutate packets after reconnect", async (t) => {
+  const writes = [];
+  mockTransport(t, { inputWrite(_transport, bytes) {
+    return new Promise(resolve => writes.push({ bytes, resolve }));
+  } });
+  const connection = new Connection();
+  await connection.connect(hello, config);
+  const oldInput = connection.input({ seq: 1, forward: 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  await connection.leave();
+  await connection.connect(hello, config);
+  const newInput = connection.input({ seq: 2, forward: -1 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes.length, 2, "the new transport must send while the old write is stalled");
+  assert.equal(new DataView(writes[0].bytes.buffer).getUint32(4, true), 1);
+  writes[0].resolve();
+  await oldInput;
+  await connection.input({ seq: 3 });
+  assert.equal(writes.length, 2, "the old completion cannot unlock the new transport's in-flight buffer");
+  writes[1].resolve();
+  await newInput;
+  assert.equal(connection.metrics.inputPackets, 1);
+  await connection.leave();
+});
+
+test("malformed reliable events close the failed transport instead of leaving snapshots connected", async (t) => {
+  const transports = mockTransport(t);
+  const connection = new Connection();
+  connection.reconnect = () => {};
+  await connection.connect(hello, config);
+  transports[0].events.enqueue(new TextEncoder().encode("{broken}\n"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(transports[0].didClose);
+  assert.equal(connection.writer, null);
+  await connection.leave();
+});
+
+test("EOF on either receive lane closes the session for recovery", async (t) => {
+  for (const lane of ["events", "snapshots"]) {
+    const transports = mockTransport(t);
+    const connection = new Connection();
+    let recoveries = 0;
+    connection.reconnect = () => { recoveries++; };
+    await connection.connect(hello, config);
+    // Keep close idempotent when one underlying lane has already reached EOF.
+    transports[0].close = () => { transports[0].didClose = true; transports[0].finish(); };
+    transports[0][lane].close();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(transports[0].didClose);
+    assert.equal(recoveries, 1);
+    assert.equal(connection.writer, null);
+    await connection.leave();
+    const other = lane === "events" ? "snapshots" : "events";
+    transports[0][other].close();
+  }
+});
+
+test("snapshot silence recovers once even if the transport remains open", async t => {
+  const transports = mockTransport(t);
+  const connection = new Connection({ snapshotTimeoutMs: 20 });
+  let recoveries = 0;
+  connection.reconnect = () => { recoveries++; };
+  await connection.connect(hello, config);
+  await new Promise(resolve => setTimeout(resolve, 65));
+  assert.equal(recoveries, 1);
+  assert.ok(transports[0].didClose);
+  assert.equal(connection.writer, null);
+  assert.ok(connection.metrics.snapshotAgeMs >= 20);
+  await connection.leave();
+});
+
+test("a stalled datagram lane times out even while the reliable session stays open", async t => {
+  mockTransport(t, { inputWrite: () => new Promise(() => {}) });
+  const connection = new Connection({ writeTimeoutMs: 20 });
+  let recoveries = 0;
+  connection.reconnect = () => { recoveries++; };
+  await connection.connect(hello, config);
+  await connection.input({ seq: 1 });
+  assert.equal(connection.datagrams, null);
+  assert.equal(recoveries, 1);
   await connection.leave();
 });

@@ -45,6 +45,42 @@ func pair(t *testing.T) (*Hub, Binding, Binding, *Room) {
 	}
 	return h, a, b, h.Rooms[a.Room]
 }
+
+func TestMidroundJoinSendsWelcomeBeforeStateEvents(t *testing.T) {
+	h := NewHub(floorWorld())
+	host, err := h.Join(Hello{Create: true, Name: "Alice"}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.Rooms[host.Room]
+	r.Phase = "live"
+	r.EndAt = 500
+	h.Now = 10
+
+	peer := &testPeer{}
+	joined, err := h.Join(Hello{Room: r.ID, Name: "Bob"}, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.mu.Lock()
+	events := append([]Event(nil), peer.events...)
+	peer.mu.Unlock()
+	if len(events) < 2 || events[0]["type"] != "welcome" || events[1]["type"] != "room" {
+		t.Fatalf("late join must receive identity and roster first, got %+v", events)
+	}
+	if events[0]["id"] != joined.ID || events[0]["room"] != r.ID {
+		t.Fatalf("welcome does not identify the joined player: %+v", events[0])
+	}
+	for _, event := range events {
+		if event["type"] == "spawn" {
+			t.Fatalf("late join received a premature spawn event: %+v", events)
+		}
+	}
+	if len(r.Players) != 10 || !r.Players[joined.ID].Alive {
+		t.Fatalf("late join did not receive a live match state: players=%d player=%+v", len(r.Players), r.Players[joined.ID])
+	}
+}
+
 func live(h *Hub, r *Room) {
 	for id, p := range r.Players {
 		if p.Bot {
@@ -109,8 +145,8 @@ func TestInputNeverTrustsPositionOrClientRate(t *testing.T) {
 	live(h, r)
 	p := r.Players[a.ID]
 	p.Motion = Motion{Pos: Vec{0, .01, 0}, Ground: true}
-	h.ApplyInput(a, Input{Type: "input", Seq: 1, Forward: 100, Right: 100, Yaw: 0})
-	if p.Input.Forward != 1 || p.Input.Right != 1 {
+	h.ApplyInput(a, Input{Type: "input", Seq: 1, Forward: 100, Right: 100, Yaw: 0, Buttons: ButtonSlide})
+	if p.Input.Forward != 1 || p.Input.Right != 1 || p.Input.Buttons&ButtonSlide == 0 {
 		t.Fatal("intent not clamped")
 	}
 	h.ApplyInput(a, Input{Type: "input", Seq: 2, Yaw: math.NaN()})
@@ -256,9 +292,16 @@ func TestCapacityAndSnapshotBudget(t *testing.T) {
 	if _, err := h.Join(Hello{Room: a.Room}, &testPeer{}); err == nil {
 		t.Fatal("capacity exceeded")
 	}
+	p := r.Players[a.ID]
+	p.Motion.Sliding = true
+	p.Motion.SlideTime = .25
+	p.Motion.SlideCooldown = .4
 	b := h.snapshot(r)
 	if len(b) != 664 || len(b) > 1200 || binary.LittleEndian.Uint16(b) != 0x4748 || b[13] != 10 {
 		t.Fatal("invalid snapshot envelope", len(b))
+	}
+	if b[24+57]&128 == 0 || b[24+59] != 40 || binary.LittleEndian.Uint16(b[24+62:]) != 250 {
+		t.Fatal("slide state missing from authoritative snapshot")
 	}
 }
 func TestHotelSpawnsAndCollision(t *testing.T) {
@@ -289,5 +332,51 @@ func TestPredictionConformance(t *testing.T) {
 	}
 	if m.Pos.Z < -2.681 {
 		t.Fatal("walked through wall", m.Pos)
+	}
+}
+
+func TestSprintCrouchStartsAuthoritativeSlideAndHonorsCooldown(t *testing.T) {
+	w := floorWorld()
+	m := Motion{Pos: Vec{0, .01, 0}, Ground: true}
+	sprint := Input{Forward: 1, Buttons: ButtonSprint}
+	for i := 0; i < 20; i++ {
+		w.Move(&m, sprint)
+	}
+	if speed := math.Hypot(m.Vel.X, m.Vel.Z); speed <= 5.2 {
+		t.Fatalf("sprint speed did not reach slide threshold: %.2f", speed)
+	}
+
+	slide := Input{Forward: 1, Buttons: ButtonSprint | ButtonCrouch | ButtonSlide}
+	w.Move(&m, slide)
+	if !m.Sliding || math.Hypot(m.Vel.X, m.Vel.Z) <= 8.5 {
+		t.Fatalf("crouch press failed to enter slide: %+v", m)
+	}
+	for i := 0; i < 20; i++ {
+		w.Move(&m, slide)
+	}
+	if m.Sliding || !m.Crouch || m.SlideCooldown <= 0 {
+		t.Fatalf("held crouch should finish into crouch and start cooldown: %+v", m)
+	}
+
+	w.Move(&m, sprint)
+	w.Move(&m, Input{Forward: 1, Buttons: ButtonSprint | ButtonSlide})
+	if m.Sliding {
+		t.Fatal("slide request bypassed cooldown")
+	}
+}
+
+func TestSprintSlideRequestWaitsForSpeedWithoutCrouching(t *testing.T) {
+	w := floorWorld()
+	m := Motion{Pos: Vec{0, .01, 0}, Vel: Vec{Z: -3}, Ground: true}
+	request := Input{Forward: 1, Buttons: ButtonSprint | ButtonCrouch | ButtonSlide}
+	w.Move(&m, request)
+	if m.Sliding || m.Crouch {
+		t.Fatalf("request should remain eligible while speed builds: %+v", m)
+	}
+	for i := 0; i < 10 && !m.Sliding; i++ {
+		w.Move(&m, request)
+	}
+	if !m.Sliding {
+		t.Fatalf("held request did not slide after crossing the speed threshold: %+v", m)
 	}
 }

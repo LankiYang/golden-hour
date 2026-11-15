@@ -56,6 +56,7 @@ Client → server examples:
 {"type":"equip","weapon":"ar"}
 {"type":"reload"}
 {"type":"shot","tick":120,"yaw":0.5,"pitch":0.1}
+{"type":"melee","tick":120,"yaw":0.5,"pitch":0.1}
 {"type":"ping","nonce":1234.5}
 {"type":"leave"}
 ```
@@ -63,6 +64,8 @@ Client → server examples:
 Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
 
 On creation, optional `hello.difficulty` selects the native single-player bot profile: `recruit`, `regular`, `hardened`, or `veteran`; omitted/invalid values use the native default `regular`. The native menu sends its existing difficulty setting. Quick join uses it only when creating a new room; joining or resuming an existing room cannot change that room's difficulty. `room.difficulty` and directory summaries expose the effective value. This is a room-wide AI rule, not a client-supplied damage multiplier. Native bot profiles and unchanged JavaScript aim fixtures are exported with `npm run export-bots`; Go tests bind both to the actual renderer hash. Bot combat restores vision/LOS, reacquisition reaction, smooth aim, short bursts, native spread, and difficulty-scaled distance falloff. Human ballistics and the authoritative physics/hitboxes remain the existing PvP rules; native grenades, dogs and penetration are not implemented by this port.
+
+`melee` carries only aim and the last observed server tick, sent at the native animation's contact frame (185 ms). The server uses the same 200 ms target rewind cap, a 2.2 m reach and 0.55 aim dot threshold, checks solid cover, friendly fire and spawn protection, and deals the native 150 damage to the nearest eligible enemy. Swings are at least 450 ms apart and retain 265 ms recovery after contact. Melee interrupts reload, does not require or consume ammunition, and uses ordinary damage/kill/score/round settlement. Its confirmations contain `weapon:"melee"`. Native melee controls are available on desktop and touch in PvP.
 
 Server event types: `welcome`, `room`, `round-start`, `live`, `spawn`, `shot`, `reload`, `equipped`, `damage`, `kill`, `round-end`, `pong`, `left`, `error`. Events are ordered. `room` is the full ten-seat membership, readiness, host and rules view, including boolean `public`. Each member includes `bot`; filler bots have `bot:true, connected:true`. A disconnected human retains `bot:false, connected:false` while AI temporarily controls their actor. `left` confirms removal before session closure. Slow readers are disconnected without blocking the simulation.
 
