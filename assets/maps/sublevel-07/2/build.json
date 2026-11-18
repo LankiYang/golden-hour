@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "mapId": "sublevel-07",
+  "version": "2",
+  "source": "fable52-fps-repro/demos/04-fps",
+  "sourceHash": "2e87cf6488d2b4fad568dc591d4314ab21800d4cc68a047b77389a74351cc20a",
+  "threeRevision": "180",
+  "colliders": 40,
+  "navigationNodes": 358,
+  "reusableProps": [
+    {
+      "name": "crate-1",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-2",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-3",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-4",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-5",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-6",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-7",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-8",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-9",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-10",
+      "kind": "crate"
+    },
+    {
+      "name": "barrier-1",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-2",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-3",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-4",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrel-1",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-2",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-3",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-4",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-5",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-6",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-7",
+      "kind": "barrel"
+    },
+    {
+      "name": "tcone-1",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-2",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-3",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-4",
+      "kind": "tcone"
+    }
+  ],
+  "assets": {
+    "scene.glb": {
+      "bytes": 31137428,
+      "sha256": "a8ed2c0bae4d5b7c7884c42901eb7a5ef0aacbf40f8813e6a86d6f70e598c390"
+    },
+    "props.glb": {
+      "bytes": 16068668,
+      "sha256": "bbc4daeab9a90d40c49bc8ecbf360659b82566ad38e5732e0f614d12c614b8bd"
+    },
+    "world.json": {
+      "bytes": 21529,
+      "sha256": "2ea31bce7af22acd26b73c1df5fc81910ee6fe2c8858d0e30447b9c7e09b2fd1"
+    },
+    "gameplay.json": {
+      "bytes": 722,
+      "sha256": "accedf0514d6489ead146e3a45a1883260daac6e60c914312374b1e09cfc7752"
+    }
+  }
+}

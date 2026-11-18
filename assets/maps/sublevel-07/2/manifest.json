@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "sublevel-07",
+  "name": "SUBLEVEL 07 · 地下变电站",
+  "version": "2",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/sublevel-07/2/scene.glb",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "05080b",
+    "fogColor": "0a1016",
+    "fogDensity": 0.017
+  },
+  "sceneBytes": 31137428,
+  "sceneSHA256": "a8ed2c0bae4d5b7c7884c42901eb7a5ef0aacbf40f8813e6a86d6f70e598c390"
+}

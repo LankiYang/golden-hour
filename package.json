@@ -4,11 +4,21 @@
   "type": "module",
   "scripts": {
     "dev": "go run ./cmd/server",
-    "test": "node --test client/*.test.js tools/package-toy.test.mjs",
+    "test": "node --test client/*.test.js tools/*.test.mjs",
     "export-map": "node tools/export-map.mjs",
     "export-bots": "node tools/export-bot-profiles.mjs",
     "bake-startup": "node tools/bake-startup.mjs",
+    "bake-map": "node tools/bake-map.mjs",
+    "import-port-map": "node tools/import-port-map.mjs",
+    "vendor-map-loader": "node tools/vendor-map-loader.mjs",
+    "check-maps": "node tools/map-bundles.mjs",
+    "adapt-map-assets": "node tools/adapt-map-assets.mjs",
     "package-toy": "node tools/package-toy.mjs",
     "optimize": "node tools/optimize-renderer.mjs && node tools/optimize-startup.mjs && node tools/adapt-touch.mjs && node tools/fix-minimap.mjs && node tools/adapt-desktop-input.mjs && node tools/adapt-webgl.mjs && node tools/adapt-mobile-memory.mjs && node tools/adapt-effects.mjs && node tools/optimize-loading.mjs && node tools/adapt-progression.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "meshoptimizer": "1.2.0",
+    "three": "0.180.0"
   }
 }

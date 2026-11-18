@@ -82,7 +82,7 @@ func (p *Player) atTick(tick uint32) History {
 	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive}
 }
 
-func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string) {
+func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string, contact ...Vec) {
 	victim.HP = math.Max(0, victim.HP-amount)
 	victim.HurtAt = h.Now
 	if a := victim.AI; a != nil && attacker.Alive && a.Target != attacker.ID {
@@ -91,7 +91,14 @@ func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head boo
 			a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
 		}
 	}
-	h.broadcast(r, Event{"type": "damage", "id": victim.ID, "attacker": attacker.ID, "hp": victim.HP, "amount": amount, "head": head, "weapon": weapon})
+	event := Event{"type": "damage", "id": victim.ID, "attacker": attacker.ID, "hp": victim.HP, "amount": amount, "head": head, "weapon": weapon}
+	// Carry the actual (possibly rewound) contact in the existing confirmation;
+	// visual feedback must not require a second reliable packet per pellet.
+	if len(contact) == 2 {
+		event["point"] = [3]float64{contact[0].X, contact[0].Y, contact[0].Z}
+		event["dir"] = [3]float64{contact[1].X, contact[1].Y, contact[1].Z}
+	}
+	h.broadcast(r, event)
 	if victim.HP <= 0 {
 		h.killWithWeapon(r, victim, attacker, head, weapon)
 	}

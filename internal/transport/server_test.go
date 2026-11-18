@@ -216,6 +216,12 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	code := welcome["room"].(string)
 	id := uint32(welcome["id"].(float64))
 	resume := welcome["resume"].(string)
+	createdRoom := a.event(t, "room")
+	if createdRoom["phase"] != "lobby" {
+		t.Fatal("created room started before host action")
+	}
+	a.send(t, game.Command{Type: "start"})
+	a.event(t, "round-start")
 	var b reliableClient
 	if mixed {
 		b = dialRTC(t, httpClient, origin, toyTestOrigin, game.Hello{Type: "hello", Room: code, Name: "Bob"})
@@ -225,9 +231,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	defer b.close()
 	wb := b.event(t, "welcome")
 	bid := uint32(wb["id"].(float64))
-	// Creating a room starts it immediately; a later join receives the current
-	// room state instead of a second round-start event or a ready handshake.
-	a.event(t, "round-start")
+	// A later join receives the round the host started, without resetting it.
 	joinedRoom := b.event(t, "room")
 	if joinedRoom["phase"] != "countdown" && joinedRoom["phase"] != "live" {
 		t.Fatalf("late join did not enter the active round: %+v", joinedRoom)
@@ -375,8 +379,7 @@ func TestAPICORS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := &game.World{}
-	world.Build()
+	world := game.Hotel()
 	origin := "https://hotel.example:8008"
 	server := New(game.NewHub(world), Config{
 		PublicURL: origin,
@@ -438,16 +441,16 @@ func TestAPICORS(t *testing.T) {
 					if !ok || rtc["url"] != "/api/rtc/offer" || payload["url"] != origin+"/connect" {
 						t.Fatalf("invalid transport configuration: %v", payload)
 					}
-					} else if path == "/api/health" {
-						if transports, ok := payload["transports"].([]any); !ok || len(transports) != 2 {
-							t.Fatalf("missing health transport information: %v", payload)
-						}
-					} else if path == "/api/catalog" {
-						if payload["defaultMap"] != "hotel" || payload["defaultMode"] != "tdm" {
-							t.Fatalf("invalid game catalog: %v", payload)
-						}
-					} else if payload["mapId"] != "hotel" || payload["version"] != "1" {
-						t.Fatalf("invalid public map asset: %v", payload)
+				} else if path == "/api/health" {
+					if transports, ok := payload["transports"].([]any); !ok || len(transports) != 2 {
+						t.Fatalf("missing health transport information: %v", payload)
+					}
+				} else if path == "/api/catalog" {
+					if payload["defaultMap"] != "hotel" || payload["defaultMode"] != "tdm" {
+						t.Fatalf("invalid game catalog: %v", payload)
+					}
+				} else if payload["mapId"] != "hotel" || payload["version"] != "1" {
+					t.Fatalf("invalid public map asset: %v", payload)
 				}
 			})
 		}

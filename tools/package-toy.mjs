@@ -4,12 +4,16 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { apiOrigin } from "../client/api-config.js";
+import { mapPublicFiles } from './map-bundles.mjs';
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "https://cod.apikeygame.top:8008";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
   "client/api-config.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
+  "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
+  "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
+  "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js",
   "client/touch-layout.js", "client/touch-settings.js",
@@ -63,7 +67,8 @@ export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigi
   }
 
   // Validate every input before touching an existing output.
-  for (const name of publicFiles) {
+  const files = [...publicFiles, ...await mapPublicFiles(root)];
+  for (const name of files) {
     const source = path.join(root, name);
     if (!(await fs.lstat(source)).isFile() || path.relative(source, await fs.realpath(source)) !== "")
       throw Error(`Public input must be a regular, non-symlink file: ${name}`);
@@ -81,7 +86,7 @@ export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigi
   await fs.mkdir(path.dirname(destination), { recursive: true });
   const staging = await fs.mkdtemp(path.join(path.dirname(destination), ".toy-package-"));
   try {
-    for (const name of publicFiles) {
+    for (const name of files) {
       const target = path.join(staging, name);
       await fs.mkdir(path.dirname(target), { recursive: true });
       if (name === "index.html") await fs.writeFile(target, html);
@@ -93,7 +98,7 @@ export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigi
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
   }
-  return { out: destination, bundleHash, apiOrigin: origin, files: publicFiles.length };
+  return { out: destination, bundleHash, apiOrigin: origin, files: files.length };
 }
 
 const help = `Build the public-only Golden Hour Toy package (no upload or review submission).

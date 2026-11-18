@@ -94,6 +94,7 @@ type Room struct {
 	Mode         ModeRuntime
 	Capacity     int
 	Host         uint32
+	StartPolicy  RoomStartPolicy
 	Players      map[uint32]*Player
 	Phase        string
 	Round        uint64
@@ -277,7 +278,11 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 			return Binding{}, fmt.Errorf("地图不支持所选模式：%w", err)
 		}
 		rules := mode.Rules()
-		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: botDifficultyName(hello.Difficulty)}
+		policy := StartByHost
+		if hello.Quick {
+			policy = StartAutomatic
+		}
+		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, StartPolicy: policy, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: botDifficultyName(hello.Difficulty)}
 		h.Rooms[id] = room
 	}
 	if room == nil {
@@ -316,7 +321,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
-	if room.Phase == "lobby" || room.Phase == "over" {
+	if room.StartPolicy == StartAutomatic && (room.Phase == "lobby" || room.Phase == "over") {
 		h.startRound(room)
 	}
 	h.broadcastRoom(room)
@@ -339,7 +344,7 @@ func (h *Hub) roomEvent(r *Room) Event {
 	}
 	mode := h.mode(r)
 	state := mode.Snapshot(r)
-	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": botDifficultyName(r.Difficulty)}
+	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": botDifficultyName(r.Difficulty)}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
 	for _, p := range r.Players {
@@ -434,10 +439,10 @@ func (h *Hub) Handle(b Binding, c Command) {
 	fail := func(s string) { p.Peer.Send(Event{"type": "error", "message": s}) }
 	switch c.Type {
 	case "ready":
-		// Compatibility command for starting another public round. There is no
-		// private-room ready barrier; any member can request the next round.
-		if c.Ready && (r.Phase == "lobby" || r.Phase == "over") {
-			h.startRound(r)
+		// Readiness never grants start authority. Older clients sending this
+		// command cannot bypass the host's explicit start action.
+		if r.Phase == "lobby" || r.Phase == "over" {
+			p.Ready = c.Ready
 			h.broadcastRoom(r)
 		}
 	case "team":
@@ -512,6 +517,10 @@ func (h *Hub) startRound(r *Room) {
 	r.Winner = -1
 	r.Phase = "countdown"
 	r.EndAt = h.Now + 3
+	// Old-round positions must not reserve the new round's spawn points.
+	for _, q := range r.Players {
+		q.Alive = false
+	}
 	for _, q := range r.Players {
 		q.Kills = 0
 		q.Deaths = 0
@@ -747,7 +756,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			if native == nil && limit > 25 {
 				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
-			h.damage(r, victim, p, damage, head, w.ID)
+			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
 		}
 	}
 }

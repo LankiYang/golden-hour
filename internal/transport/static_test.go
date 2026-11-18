@@ -2,6 +2,7 @@ package transport
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,32 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 		asset := get("/assets/"+assets.version+"/assets/"+name, "gzip", "")
 		if asset.Code != 200 || asset.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
 			t.Fatalf("startup asset not cached/compressed: %s: %v", name, asset.Header())
+		}
+	}
+	var registry struct {
+		Maps []struct{ ID, Version string }
+	}
+	if err := json.Unmarshal(get("/assets/maps/catalog.json", "", "").Body.Bytes(), &registry); err != nil {
+		t.Fatal(err)
+	}
+	mapResources := []string{"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt"}
+	for _, ref := range registry.Maps {
+		if ref.ID == "hotel" {
+			continue
+		}
+		for _, file := range []string{"manifest.json", "scene.glb", "LICENSE.txt"} {
+			mapResources = append(mapResources, "assets/maps/"+ref.ID+"/"+ref.Version+"/"+file)
+		}
+	}
+	for _, name := range mapResources {
+		asset := get("/assets/"+assets.version+"/"+name, "gzip", "")
+		if asset.Code != 200 || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("missing versioned map resource %s: %d", name, asset.Code)
+		}
+	}
+	for _, name := range []string{"/tools/map-source/sublevel-07.js", "/assets/maps/sublevel-07/3/props.glb", "/assets/maps/sublevel-07/2/scene.glb"} {
+		if get(name, "", "").Code != 404 {
+			t.Fatalf("exposed authoring asset %s", name)
 		}
 	}
 }

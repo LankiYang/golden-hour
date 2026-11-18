@@ -1,0 +1,84 @@
+// The native HUD remains shared; only map data and labels change per room.
+export function mapRaycast(colliders) {
+  return (x, y, z, dx, dy, dz, distance) => {
+    let nearest = distance, hit = false;
+    for (const box of colliders) {
+      if (box.noRay) continue;
+      let near = 0, far = nearest;
+      for (let axis = 0; axis < 3; axis++) {
+        const origin = axis === 0 ? x : axis === 1 ? y : z;
+        const direction = axis === 0 ? dx : axis === 1 ? dy : dz;
+        if (Math.abs(direction) < 1e-9) {
+          if (origin < box.min[axis] || origin > box.max[axis]) { far = -1; break; }
+        } else {
+          const a = (box.min[axis] - origin) / direction, b = (box.max[axis] - origin) / direction;
+          near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
+          if (near > far) break;
+        }
+      }
+      if (near <= far && far >= 0) { nearest = near; hit = true; }
+    }
+    return hit ? { dist: nearest } : false;
+  };
+}
+
+export function prepareMapHud({ engine, mapData, room }) {
+  const ctx = engine.ctx, hud = ctx.hud, map = hud?.map;
+  if (!map?.cv || !map._plan || !hud.update || !hud.matchStart || !hud.board)
+    throw Error('当前 HUD 不支持地图切换。');
+  const saved = Object.fromEntries(['minx', 'minz', 'wm', 'hm', 'cv'].map(key => [key, map[key]]));
+  const { minX, maxX, minZ, maxZ } = mapData.bounds;
+  const cols = mapData.colliders.map(box => ({
+    x0: box.min[0], y0: box.min[1], z0: box.min[2],
+    x1: box.max[0], y1: box.max[1], z1: box.max[2], noRay: box.noRay,
+  }));
+  const pixelsPerMeter = Math.round(saved.cv[0].width / saved.wm);
+  Object.assign(map, { minx: minX - 1, minz: minZ - 1, wm: maxX - minX + 2, hm: maxZ - minZ + 2 });
+  const canvases = saved.cv.map((old, level) => {
+    const canvas = old.ownerDocument.createElement('canvas');
+    canvas.width = Math.round(map.wm * pixelsPerMeter); canvas.height = Math.round(map.hm * pixelsPerMeter);
+    canvas.style.width = `calc(var(--mpm) * ${map.wm})`;
+    canvas.style.height = `calc(var(--mpm) * ${map.hm})`;
+    canvas.style.opacity = level ? 0 : 1;
+    map._plan(canvas, { cols }, {}, 0, null);
+    return canvas;
+  });
+  saved.cv.forEach((old, i) => old.replaceWith(canvases[i]));
+  map.cv = canvases;
+  map.reset(); map._lay = true;
+  const update = hud.update, matchStart = hud.matchStart;
+  const mapUpdate = map.update;
+  const world = Object.create(ctx.world);
+  world.raycast = mapRaycast(mapData.colliders);
+  const title = room.mapName || mapData.mapId;
+  const zoneTitle = map.zone.title;
+  map.update = function(...args) {
+    const value = mapUpdate.apply(this, args);
+    this.zone.textContent = title.split(' · ').at(-1);
+    this.zone.title = title;
+    return value;
+  };
+  hud.update = function(...args) {
+    const originalWorld = ctx.world;
+    ctx.world = world;
+    try { return update.apply(this, args); }
+    finally { ctx.world = originalWorld; }
+  };
+  hud.matchStart = function(...args) {
+    const value = matchStart.apply(this, args);
+    const heading = this.e.intro.querySelector('.i-map');
+    heading.textContent = title;
+    Object.assign(heading.style, { fontSize: 'clamp(20px, 4vw, 58px)', maxWidth: '88vw', textAlign: 'center' });
+    return value;
+  };
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    hud.update = update; hud.matchStart = matchStart; map.update = mapUpdate;
+    canvases.forEach((canvas, i) => canvas.replaceWith(saved.cv[i]));
+    Object.assign(map, saved);
+    map.zone.title = zoneTitle;
+    map.reset(); map._lay = true;
+  };
+}

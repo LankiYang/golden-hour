@@ -1,25 +1,75 @@
-# Maps and Modes
+# 地图资产与模式
 
-Rooms now bind a `MapDefinition` and a fresh `ModeRuntime`. The catalog validates the requested pair before creating a room, and the reliable room event carries the selected IDs, display names, client adapter IDs, version, and world bounds. `/api/catalog` exposes selectable definitions and per-map mode compatibility to the native lobby.
+房间固定绑定一个版本的 `MapDefinition` 和独立的 `ModeRuntime`。地图负责场景、碰撞、导航、出生点和玩法锚点；模式负责人数、阵营、目标、计时、得分、复活与结算。`/api/catalog` 只公布通过模式校验的组合，客户端再按已注册适配器筛选，创建房间后不再隐式换图。
 
-## Adding a map
+开局流程由独立的 `RoomStartPolicy` 管理：快速匹配使用 `automatic`，无可加入对局时自动建房并开始倒计时；主动创建使用 `host`，保持准备状态，只有房主可发送 `start`。快速匹配跳过尚在准备或已结算的房主房间，可以加入其正在运行的对局。大厅直接选房不会触发开局，`ready` 仅改变准备状态；房主离开时开战权限随房主身份迁移。这些策略不写入地图或玩法代码。
 
-1. Export the map's static collision boxes and navigation graph as JSON accepted by `LoadMapDefinition`.
-2. Declare the map ID, display name, immutable content version, client scene adapter ID, spawn points, and gameplay anchors.
-3. Register the resulting definition in `DefaultCatalog` (or in the catalog passed to `NewHubWithCatalog`).
-4. Ensure every advertised mode accepts the map. `ModeRuntime.ValidateMap` can require named anchors such as `site-a`, `hill`, or `zombie-spawn`.
+## 地图包
 
-`WorldBounds` constrain authoritative movement, while spawn selection uses the room's map. All bot vision, routing, and weapon/melee obstruction queries also use that world. A room's map and mode cannot be changed after creation.
+```text
+assets/maps/catalog.json                 默认地图、默认模式及选用的地图版本
+assets/maps/<id>/<version>/
+  manifest.json                         schema、名称、版本、适配器、环境、GLB 路径/字节数/SHA256
+  scene.glb                             glTF 2.0：场景、网格、PBR 材质、内嵌纹理、灯光、动画
+  world.json                            权威碰撞盒、边界与导航图
+  gameplay.json                         阵营出生点及模式命名锚点
+  build.json                            来源、构建版本、可复用资产目录及产物校验值
+  LICENSE.txt                           资产许可
+  props.glb                             可复用道具库，仅供编辑/创作，不随游戏发布
+```
 
-## Adding a mode
+发布后地图版本不可覆盖；修改场景或碰撞时复制为新版本，并更新目录引用。开发中的版本可重新烘焙。服务器嵌入 JSON 权威数据，启动时核对磁盘上的地图包和场景哈希，拒绝前后端混用版本。客户端也检查场景长度和 SHA256，避免玩家看到的模型与碰撞不一致。
 
-1. Implement `ModeRuntime` and register a factory. The factory runs once per room so objective timers and state never leak between rooms.
-2. Put objective state in the runtime, expose a compact public form through `Snapshot`, and implement lifecycle hooks for round start, each simulation tick, commands, elimination, respawn, end conditions, and outcome.
-3. Declare mode rules and map requirements; the catalog only advertises valid map/mode pairs.
-4. Add the matching client adapter and UI for the mode-specific state. Movement, weapon authority, hit detection, transport, and generic player state remain shared.
+目前 `hotel/1` 的碰撞、导航和出生点已进入地图包，视觉仍由原生酒店适配器生成，尚未导出酒店 GLB。`sublevel-07/3` 使用通用 `gltf` 适配器，玩家浏览器不再运行地图的程序化建模或纹理生成代码。它保留原开源项目的大厅结构和材质，向两端增加出生前室、南北各加一条侧路，形成约 42×26 米的三路团队竞技空间。候选出生点每队 8 个，地面导航 751 点，GLB 约 31.9 MiB；原 `/2` 小大厅资产保留。详见 [扩建方案与本地验证](plans/sublevel-07-tdm.md)。
 
-The shipped `tdm` runtime is the compatibility implementation for hotel team deathmatch. It preserves the existing 10-player, two-team rules while moving them behind the mode contract.
+`port/1`（港区货场）接入用户提供的 `port_map.glb`，支持相同的 5 对 5 TDM、房主开战、快速加入与人机补位。模型约 14.25 MB、934,952 三角面，保留输入的 meshopt 压缩几何、量化属性、WebP 材质及原坐标；不在浏览器重新生成地图。导入时补入静态太阳光、阴影及环境光参数，并移除吊机、船只和设备上七种含“几猫”的文字贴片，共 84 个三角面。`tools/map-source/port-labels.json` 记录与源文件指纹绑定的标签图集区域；工具仅重建文字面的绘制索引，保留其余编号与警示标识，原始压缩几何和贴图块不改写。通用加载器本地加载 MeshoptDecoder，无外部 CDN。
 
-## Current protocol limits
+原场景 `game_v1.html`（默认 seed 4207）的 557 个物理盒已提取到 `tools/map-source/port-world.json`，保留源文件与 GLB 的 SHA256。`bulletOnly` 映射为 `noMove`，`playerOnly` 映射为 `noRay`；原引擎隐式地面另转为显式物理盒。游戏范围沿用陆地区域，海面与远景只作背景。导航采用 1 米地面采样与碰撞安全连边，保留最大连通区；双方出生点在该区域的相反两侧。人机导航当前覆盖地面通道，不包含登上吊机／屋顶的多层导航；玩家的碰撞与台阶移动仍使用原场景物理盒。
 
-The current compact datagram snapshot supports at most 10 players and two teams. The catalog enforces those limits so a registered mode cannot create a room the client cannot decode. Cooperative objectives and round-based modes fit this foundation, but battle royale scale needs a protocol revision, larger-room interest management, and capacity/load tests before registration. New map visuals also require a client scene adapter; server collision data alone does not replace the built-in hotel renderer.
+重新导入同一资产：`npm run import-port-map -- /path/to/port_map.glb`。工具核对源 GLB 指纹后生成 `scene.glb`、`world.json`、`gameplay.json`、manifest 与构建记录；不会自动发布。若替换模型，须同步更新碰撞来源与地图版本。原 GLB 和纹理仍有较高三角面成本，压缩主要减少下载与解码数据量，不等同于 LOD 减面。
+
+## 离线烘焙与复用
+
+```sh
+npm ci
+npm run bake-map
+# 需要重新生成原小大厅时使用 npm run bake-map -- --original
+npm run check-maps
+npm test
+CGO_ENABLED=0 GOFLAGS=-buildvcs=false go test ./...
+```
+
+`tools/map-source/sublevel-07.js` 保留原地图的创作代码，`tools/map-source/sublevel-07-tdm.mjs` 维护扩建布局与玩法数据，`tools/bake-map.mjs` 在 Node 中离线导出 GLB、碰撞、导航和出生点。这是现有程序化地图迁入资产流程的导入器，新地图可以直接由 Blender 等工具制作 GLB，不要求继续写建模代码。箱子、油桶、路障和锥桶在场景中保留独立命名，同时导出为原点居中的道具库，供后续地图复用。扩建按分区和材质批处理，沿用原纹理；新增区域只加环境补光，不新增阴影灯。
+
+GLB 内采用标准 PBR 材质。原自定义地面的标线和湿润颜色/粗糙度离线合成；风扇使用 glTF 动画。少量体积光和粒子参数存入 `extras.ghShader` / `ghPoints`，渲染与阴影参数存入 `ghRender` / `ghLight`，由通用加载器恢复。原演示的实时地面反射、屏幕刷新、警示灯闪烁和动态粉尘模拟尚未全部迁入，不能宣称逐帧等同原演示。
+
+碰撞直接来自原地图 `solid()` 数据，导航在这些碰撞上离线生成；客户端预测和 Go 权威模拟使用同一份 `world.json`。新增地图时应人工检查碰撞是否覆盖所有可触及道具、出生点安全性、路线连通性和队伍平衡。渲染模型不直接充当服务器物理数据。
+
+## 运行时与打包
+
+`client/maps/gltf-scene.js` 负责下载、校验、解析、挂载及释放场景。`client/maps/map-hud.js` 根据地图碰撞更新原生小地图、地图标题和 HUD 遮挡查询。`client/modes/teams.js` 负责团队玩法的开场规则、计分板和房间队伍布局；新模式可以注册独立 UI 适配器。切图期间隐藏酒店场景，暂停酒店专用平面反射；退出时恢复环境、回调、HUD 与可见性。
+
+`client/scene-layers.js` 在启动时登记原生资源归属，区分地图与共享的第一人称模型、角色、武器和战斗特效。地图切换只改变地图根节点的可见性，不逐个改写人物或武器网格；后续加入的角色登记为共享资源，移除时注销。画质变化也不能把地图层和角色层混为一体。
+
+重复房间广播共用一次加载；退出或取消会中止该代加载，迟到的模型不能覆盖主菜单。卸载会停止动画，释放几何体、材质、纹理、ImageBitmap 与灯光阴影。原生酒店资源仍保留，方便恢复单人训练，因此尚未实现只加载当前地图的完整内存隔离。
+
+GLTFLoader、BufferGeometryUtils 和 MeshoptDecoder 本地随包提供，各自保留许可文件；`client/vendor/three-core.js` 复用原生 Three.js r180 的构造器与资源计数器，避免重复 Three 实例污染渲染缓存。替换原生构建后，先更新并烘焙启动资源，再执行 `npm run adapt-map-assets`、`npm run vendor-map-loader` 和 `npm run export-bots`；工具遇到不兼容构建会失败，不能跳过核验。场景相对模块根目录解析，兼容服务器内容指纹路径和 Toy 版本子路径。
+
+`tools/map-bundles.mjs` 为 Toy 打包校验公开资源；Go 静态服务器独立校验同一组嵌入元数据和 GLB 哈希。发布仅包含目录选中的版本、场景和许可；不包含 `props.glb`、地图创作源码或 npm 开发依赖。手机在 GPU 上传前按启动策略将共享纹理缩到最长边 512（需要 createImageBitmap），阴影上限同为 512。港口保留源模型的 Meshopt 几何压缩与 WebP 贴图；模型仍有较大下载和解码成本，当前尚无 KTX2、流式分块或移动端专用 LOD，不能以桌面测试替代低端真机验收。
+
+## 新增地图
+
+1. 建立新版本目录和 manifest；用标准 GLB 提供内嵌材质、纹理与动画。
+2. 提供同坐标、同单位的 world 与 gameplay 数据，保证出生点和导航不穿墙。
+3. 在 `catalog.json` 中选择版本；通用 GLB 地图使用 `clientScene: "gltf"`。
+4. 运行校验和测试，检查正常加入、中途加入、取消加载、重复进出、酒店恢复与移动端布局。
+
+## 新增模式
+
+实现 `ModeRuntime` 并在模式目录注册工厂。每个房间创建新的实例，生命周期包含开局、模拟 tick、命令、击杀、复活、结束判断和结算；用 `Snapshot` 暴露紧凑的目标状态。`ValidateMap` 可要求 `site-a`、`site-b`、`zombie-spawn` 等命名锚点，从而过滤不兼容地图。客户端另注册目标 UI 和交互适配器，共享移动、武器、命中与传输层。
+
+现有 TDM 支持酒店、变电站和港口，空位仍由人机补齐。僵尸合作、爆破等模式可以在这些接口上实现，但尚未实现这些玩法。当前二进制快照上限仍为 10 名玩家、两队；大逃杀需要扩展协议、兴趣管理及容量测试，不能只加一个模式枚举。
+
+TDM 选择出生点时优先避开存活角色占用的位置，再比较敌方距离。新一轮先清除上一轮的存活占位，逐个重新出生，避免同队人机在倒计时堆叠到玩家镜头中。这项规则属于模式，不改变地图模型或人机交火参数。
+
+SUBLEVEL 07 来源于 [fable52-fps-repro 的 04 FPS 演示](https://github.com/wquguru/fable52-fps-repro/tree/main/demos/04-fps)，保留 MIT 许可和作者声明，详见 `docs/third-party/fable52-fps-repro-MIT.txt`。

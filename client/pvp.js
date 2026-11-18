@@ -4,6 +4,8 @@ import { loadApiConfig } from "./api-config.js";
 import { RoomDirectory, joinHello } from "./lobby.js";
 import { loadCatalog, loadMapData } from "./catalog.js";
 import { filterClientCatalog, mapSceneAdapter, modeAdapter } from "./content-adapters.js";
+import { RoomContent } from './room-content.js';
+import { MatchLoading } from './match-loading.js';
 import { ToyAccount } from "./toy-account.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
@@ -34,11 +36,16 @@ let roomGeometryReady = false,
 const mapDataCache = new Map();
 let clientCatalog = null;
 let activeRoomAdapters = null;
+const roomContent = new RoomContent();
 await engine.ready();
 const { ctx } = engine;
+// Shared by training and online physics: keep ejected cases, silence their
+// floor impacts/bounces before they allocate any Web Audio voices.
+ctx.audio.casing = () => {};
 // Read-only diagnostics consumed by the local graphics settings report.
 engine.debug.network = net.metrics;
 const menus = ctx.hud.menus;
+const matchLoading = new MatchLoading({ cancel: () => void leave() });
 installTouchSettings({ menus, controls: globalThis.GHTouch });
 installInputSettings({ menus, devices: globalThis.GHInput, controls: globalThis.GHTouch });
 const $ = (id) => document.getElementById(id);
@@ -98,7 +105,7 @@ const page = menus._page(
         <label class="row online-field"><span>模式</span><select id="online-mode-select" aria-label="选择模式"><option value="tdm">团队死斗</option></select></label>
         <button class="nv primary" id="online-quick" data-nav data-act="online-quick"><b>快速加入</b><em>立即进入战场 ›</em></button>
         <p class="online-connect-hint">优先加入正在进行的公开对局；没有空位时自动创建，补齐人机后立即开战。</p>
-        <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>公开大厅 · 自动开战 ›</em></button>
+        <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>编队准备 · 房主开战 ›</em></button>
       </div>
       <div id="online-room" hidden>
         <button class="nv primary" id="online-next" data-nav data-act="online-next" hidden><b>再来一局</b><em>当前房间立即开战 ›</em></button>
@@ -117,7 +124,7 @@ const page = menus._page(
         <p id="online-directory-status" role="status">正在获取公开房间…</p>
         <p id="online-directory-trust" hidden>列表不可用不代表已确认是证书错误。<a id="online-directory-trust-link" target="_blank" rel="noopener noreferrer" data-nav>打开服务器页面 / 检查证书 ↗</a>。如浏览器提示证书问题，请核对地址并手动确认，再刷新连接。你可以刷新连接或尝试快速加入。</p>
         <div id="online-list" class="online-room-list" aria-label="公开房间"></div>
-        <p class="online-fill">5 对 5 · 先到 40 分 · 真人加入接替人机。大厅选房，加入即可开战。可前往枪匠配置武器。</p>
+        <p class="online-fill">真人加入接替人机。快速加入立即作战；自建房间由房主开战。可前往枪匠配置武器。</p>
       </div>
       <div id="online-roster" hidden><div class="sech"><span id="online-phase">编队准备</span><span>真人优先 · 自动补位</span></div><h3 id="online-result" hidden></h3><div class="tbl" id="online-teams"></div><div class="online-team-actions"><button class="btn" id="online-team-a" data-nav data-act="online-team-a">加入先锋</button><button class="btn" id="online-team-b" data-nav data-act="online-team-b">加入余烬</button></div><p class="online-fill">人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打</p></div>
     </div>
@@ -240,7 +247,7 @@ menus.cb.onResume = () => (engine.active ? resume() : originalResume());
 menus.cb.onQuit = () => (engine.active ? leave() : originalQuit());
 menus.cb.onAgain = () => {
   if (engine.active) {
-    if (room && !inMatch()) void command({ type: "ready", ready: true });
+    openRoom();
     return;
   }
   originalAgain();
@@ -324,6 +331,8 @@ async function command(value) {
   try {
     await net.send(value);
   } catch (e) {
+    matchLoading.hide();
+    if (!engine.roundStarted) engine.cancelDeployment();
     error(e.message);
   }
 }
@@ -338,11 +347,12 @@ function disposeAdapter(cleanup) {
   try { cleanup(); } catch {}
 }
 function disposeRoomAdapters() {
+  roomContent.reset();
   disposeAdapter(activeRoomAdapters?.modeCleanup);
   disposeAdapter(activeRoomAdapters?.sceneCleanup);
   activeRoomAdapters = null;
 }
-async function prepareRoomAdapters(value, mapData, generation) {
+async function prepareRoomAdapters(value, mapData, generation, signal) {
   const catalog = clientCatalog || await ensureCatalog();
   const map = catalog.maps.find((entry) => entry.id === value.mapId && entry.version === value.mapVersion && entry.clientScene === value.clientScene);
   const mode = catalog.modes.find((entry) => entry.id === value.modeId && entry.clientAdapter === value.modeAdapter);
@@ -354,60 +364,83 @@ async function prepareRoomAdapters(value, mapData, generation) {
   const sceneKey = `${map.id}@${map.version}:${map.clientScene}`;
   const modeKey = `${mode.id}:${mode.clientAdapter}`;
   if (activeRoomAdapters?.sceneKey === sceneKey && activeRoomAdapters?.modeKey === modeKey) return true;
-  const context = { engine, room: value, mapData };
-  let sceneCleanup = activeRoomAdapters?.sceneCleanup;
-  let modeCleanup = activeRoomAdapters?.modeCleanup;
-  let replaceScene = activeRoomAdapters?.sceneKey !== sceneKey;
-  let replaceMode = activeRoomAdapters?.modeKey !== modeKey;
-  let nextSceneCleanup;
+  if (signal.aborted || generation !== joinGeneration) return false;
+  if (mapData.clientScene !== map.clientScene || mapData.sceneAsset !== map.sceneAsset || mapData.sceneSHA256 !== map.sceneSHA256)
+    throw Error('客户端地图目录与碰撞数据版本不一致，请刷新大厅。');
+  const context = { engine, room: value, map, mapData, signal, onProgress(progress) {
+    if (signal.aborted || generation !== joinGeneration) return;
+    if (progress.stage === 'download') matchLoading.download(progress.loaded, progress.total);
+    else if (progress.stage === 'verify') matchLoading.update(72, '正在校验地图资源');
+    else if (progress.stage === 'parse') matchLoading.update(76, '正在解析地图场景');
+    else if (progress.stage === 'textures') matchLoading.update(84, '正在准备材质与画面');
+  } };
+  let sceneCleanup, modeCleanup;
   try {
-    if (replaceScene) nextSceneCleanup = await sceneAdapter.prepare(context);
-    if (replaceMode) {
-      const nextModeCleanup = await gameModeAdapter.prepare(context);
-      if (replaceScene) sceneCleanup = nextSceneCleanup;
-      modeCleanup = nextModeCleanup;
-    } else if (replaceScene) {
-      sceneCleanup = nextSceneCleanup;
-    }
+    // Retire the old visual scene first; its restore must never run after the
+    // replacement has hidden the native hotel and installed its environment.
+    disposeAdapter(activeRoomAdapters?.modeCleanup);
+    disposeAdapter(activeRoomAdapters?.sceneCleanup);
+    activeRoomAdapters = null;
+    sceneCleanup = await sceneAdapter.prepare(context);
+    signal.throwIfAborted();
+    modeCleanup = await gameModeAdapter.prepare(context);
+    matchLoading.update(90, '正在准备对局');
   } catch (failure) {
-    if (replaceScene) disposeAdapter(nextSceneCleanup);
+    disposeAdapter(modeCleanup);
+    disposeAdapter(sceneCleanup);
     throw failure;
   }
-  if (generation !== joinGeneration) {
-    if (replaceMode) disposeAdapter(modeCleanup);
-    if (replaceScene) disposeAdapter(sceneCleanup);
+  if (signal.aborted || generation !== joinGeneration) {
+    disposeAdapter(modeCleanup);
+    disposeAdapter(sceneCleanup);
     return false;
   }
-  if (replaceScene) disposeAdapter(activeRoomAdapters?.sceneCleanup);
-  if (replaceMode) disposeAdapter(activeRoomAdapters?.modeCleanup);
   activeRoomAdapters = { sceneKey, modeKey, sceneCleanup, modeCleanup };
   return true;
 }
-async function setupRoomWorld(value, generation) {
+function setupRoomWorld(value, generation) {
   room = value;
   roomGeometryReady = false;
-  const request = getMapData(value.mapId, value.mapVersion).then(async (mapData) => {
+  const key = `${generation}:${value.room}:${value.mapId}@${value.mapVersion}:${value.modeId}`;
+  const request = roomContent.prepare(key, async (signal) => {
+    matchLoading.update(10, '正在读取地图配置');
+    const mapData = await getMapData(value.mapId, value.mapVersion);
+    signal.throwIfAborted();
     if (!room || room.room !== value.room || room.mapId !== value.mapId || room.mapVersion !== value.mapVersion) return;
-    const ready = await prepareRoomAdapters(value, mapData, generation);
+    return prepareRoomAdapters(value, mapData, generation, signal).then(ready => ready ? mapData : null);
+  }).then((mapData) => {
+    if (!mapData) return;
+    const ready = generation === joinGeneration;
     if (!ready || generation !== joinGeneration || !room || room.room !== value.room || room.mapId !== value.mapId || room.mapVersion !== value.mapVersion) return;
-    if (engine.mapId === value.mapId && engine.mapVersion === value.mapVersion) engine.setRoom(value);
-    else engine.setRoom(value, mapData);
+    if (engine.mapId === value.mapId && engine.mapVersion === value.mapVersion) engine.setRoom(room);
+    else engine.setRoom(room, mapData);
     roomGeometryReady = true;
+    matchLoading.update(96, '正在同步出生位置');
+    renderRoom();
     if (latestSnapshot) {
       const snapshot = latestSnapshot;
       latestSnapshot = null;
       engine.snapshot(snapshot);
     }
+    finishMatchLoading();
     resolveRoomSetup?.();
   }).catch((failure) => {
-    if (room?.room === value.room && room.mapVersion === value.mapVersion) {
+    if (generation === joinGeneration && room?.room === value.room && room.mapVersion === value.mapVersion && failure.name !== 'AbortError') {
       rejectRoomSetup?.(failure);
+      matchLoading.hide();
+      engine.cancelDeployment();
       error(`地图资源加载失败：${failure.message}`);
     }
     throw failure;
   });
   request.catch(() => {});
   return request;
+}
+function finishMatchLoading() {
+  if (!roomGeometryReady || !room) return;
+  // A waiting room is ready after its map is mounted. Active matches also need
+  // the authoritative local spawn; never reveal the old menu/camera in between.
+  if (!inMatch() || engine.roundStarted) matchLoading.finish();
 }
 function renderDirectory({ state, rooms, message, trustURL }) {
   label("online-directory-status", state === "loading"
@@ -419,7 +452,7 @@ function renderDirectory({ state, rooms, message, trustURL }) {
   const list = $("online-list");
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   list.replaceChildren();
-  const phases = { lobby: "即将开战", countdown: "开战倒计时", live: "对局进行中", over: "等待再战" };
+  const phases = { lobby: "房间准备", countdown: "开战倒计时", live: "对局进行中", over: "等待再战" };
   for (const summary of rooms) {
     const entry = document.createElement("section");
     entry.className = "online-room-entry";
@@ -455,8 +488,13 @@ async function join(mode, roomID) {
   status("正在连接战场…");
   try {
     net.checkSupport();
+    // Do not capture the pointer over a Toy authorization dialog.
+    if (mode === "quick" && (!account.isToy || account.state.authenticated)) engine.prepareDeployment();
     await toyMenus.authorize();
     if (generation !== joinGeneration) return;
+    matchLoading.begin(mode === 'listed' ? '正在获取房间地图' : $('online-map').selectedOptions[0]?.textContent,
+      mode === 'listed' ? '' : $('online-mode-select').selectedOptions[0]?.textContent);
+    if (mode === "quick" && !engine.deploymentRequested) engine.prepareDeployment();
     const config = await loadApiConfig(document.documentElement.dataset.apiOrigin, location.href);
     if (generation !== joinGeneration) return;
     if (query.get("transport") === "webrtc") config.preferredTransport = "webrtc";
@@ -487,7 +525,7 @@ async function join(mode, roomID) {
       await Promise.race([
         roomSetupPromise,
         new Promise((_, reject) => {
-          setupTimer = setTimeout(() => reject(Error("等待地图与房间状态超时，请重试。")), 10000);
+          setupTimer = setTimeout(() => reject(Error("等待地图与房间状态超时，请重试。")), 45000);
         }),
       ]);
     } finally {
@@ -499,6 +537,8 @@ async function join(mode, roomID) {
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";
   } catch (e) {
     if (generation !== joinGeneration) return;
+    matchLoading.hide();
+    roomContent.reset();
     rejectRoomSetup?.(e);
     resolveRoomSetup = rejectRoomSetup = null;
     error(e.message);
@@ -509,8 +549,8 @@ async function join(mode, roomID) {
     status("连接未完成");
     await net.leave();
     if (generation !== joinGeneration) return;
-    engine.exit();
     disposeRoomAdapters();
+    engine.exit();
     room = null;
     renderRoom();
     openRoom();
@@ -518,12 +558,17 @@ async function join(mode, roomID) {
     if (generation === joinGeneration) {
       busy = false;
       setJoinBusy();
+      renderRoom();
       syncDirectory();
     }
   }
 }
 async function leave() {
   const generation = ++joinGeneration;
+  matchLoading.hide();
+  rejectRoomSetup?.(new DOMException('已取消进入战场', 'AbortError'));
+  engine.cancelDeployment();
+  roomContent.reset();
   busy = true;
   setJoinBusy();
   syncDirectory();
@@ -531,8 +576,8 @@ async function leave() {
   if (generation !== joinGeneration) return;
   onlineKills.reset();
   void account.flush();
-  engine.exit();
   disposeRoomAdapters();
+  engine.exit();
   toyMenus.render();
   room = null;
   roomGeometryReady = false;
@@ -565,7 +610,13 @@ const actions = {
   "online-quick": () => join("quick"),
   "online-create": () => join("create"),
   "online-refresh": () => directory.retry(),
-  "online-next": () => command({ type: "ready", ready: true }),
+  "online-next": () => {
+    if (!room || inMatch() || current()?.id !== room.host || !net.writer || !roomGeometryReady) return;
+    engine.prepareDeployment();
+    matchLoading.begin(room.mapName || room.mapId, room.modeName || room.modeId);
+    matchLoading.update(94, '正在等待服务器开战');
+    void command({ type: "start" });
+  },
   "online-team-a": () => command({ type: "team", team: 0 }),
   "online-team-b": () => command({ type: "team", team: 1 }),
   "online-leave": leave,
@@ -595,24 +646,26 @@ function renderRoom() {
     active = inMatch();
   if (menus.page === "online") menus.root.dataset.bg = "dim";
   const humans = room.players.filter((p) => !p.bot).length;
-  label("online-section", "公开战场");
-  label("online-members", `${humans} 真人 / ${10 - humans} 人机`);
+  label("online-section", active ? "公开战场" : "房间编队");
+  label("online-members", `${humans} 真人 / ${room.players.filter(p => p.bot).length} 人机`);
   label(
     "online-phase",
     active ? "对局进行中" : room.phase === "over" ? "对局战绩" : "编队准备",
   );
   const table = $("online-teams");
   table.replaceChildren();
-  for (let team = 0; team < 2; team++) {
+  const teams = modeAdapter(room.modeAdapter)?.lobby?.(room) ||
+    Array.from({ length: room.teamCount }, (_, id) => ({ id, name: `队伍 ${id + 1}`, capacity: room.teamSize }));
+  for (const { id: team, name: teamName, capacity } of teams) {
     const section = document.createElement("section");
     section.className = "t" + team;
     const heading = document.createElement("div");
     heading.className = "th";
     const title = document.createElement("b");
-    title.textContent = team ? "余烬" : "先锋";
+    title.textContent = teamName;
     const score = document.createElement("em");
     score.textContent =
-      active || room.phase === "over" ? room.scores[team] : "5 / 5";
+      active || room.phase === "over" ? room.scores[team] : `${room.players.filter(p => p.team === team).length} / ${capacity}`;
     heading.append(title, score);
     section.append(heading);
     for (const [index, p] of room.players
@@ -642,9 +695,18 @@ function renderRoom() {
     }
     table.append(section);
   }
-  visible("online-next", !active);
+  const isHost = me?.id === room.host;
+  visible("online-next", !active && isHost);
+  $("online-next").querySelector("b").textContent = room.phase === "over" ? "再来一局" : "开始对局";
+  $("online-next").querySelector("em").textContent = "房主开战 · 空位人机补齐 ›";
+  $("online-next").disabled = busy || !roomGeometryReady;
   visible("online-resume", active);
-  for (const id of ["online-team-a", "online-team-b"]) $(id).disabled = active;
+  for (const [index, id] of ["online-team-a", "online-team-b"].entries()) {
+    const team = teams[index];
+    visible(id, !!team);
+    $(id).disabled = active;
+    if (team) $(id).textContent = `加入${team.name}`;
+  }
   visible("online-result", room.phase === "over");
   if (room.phase === "over")
     label(
@@ -658,21 +720,28 @@ function renderRoom() {
   status(
     active
       ? "战场持续运行，空位由人机补齐。"
-      : "点击再来一局，留在当前房间立即开战。",
+      : isHost ? "等待编队完成后，点击开始对局；空位由人机补齐。" : "等待房主开始对局；空位由人机补齐。",
   );
 }
 net.addEventListener("status", ({ detail }) => {
   status(detail);
+  if (detail.includes("中断")) matchLoading.hide();
   if (detail.includes("中断") && inMatch()) engine.pause();
 });
 net.addEventListener("error", ({ detail }) => error(detail));
 net.addEventListener("event", ({ detail: e }) => {
   engine.event(e);
   const settlement = onlineKills.event(e, net.id);
-  if (e.type === "error") return error(e.message);
+  if (e.type === "error") {
+    matchLoading.hide();
+    if (!engine.roundStarted) engine.cancelDeployment();
+    return error(e.message);
+  }
   if (e.type === "welcome") visible("online-error", false);
   if (e.type === "room") {
     room = e;
+    if (matchLoading.active || (inMatch() && !engine.roundStarted))
+      matchLoading.begin(room.mapName || room.mapId, room.modeName || room.modeId);
     void setupRoomWorld(e, joinGeneration);
     renderRoom();
     const me = room.players.find((player) => player.id === net.id);
@@ -704,6 +773,7 @@ net.addEventListener("snapshot", ({ detail: s }) => {
     return;
   }
   engine.snapshot(s);
+  finishMatchLoading();
   if (room) {
     room.scores = s.scores;
     for (const p of s.players) {
@@ -726,6 +796,11 @@ engine.addEventListener("lockerror", () => {
   if (!inMatch()) return;
   menus.pages.pause.querySelector('[data-act="resume"] em').textContent = "点击后锁定鼠标 ›";
   ctx.hud.hint("点击「继续」锁定鼠标并返回战场；受限窗口可选择「拖动瞄准」。", 7);
+});
+engine.addEventListener("lockneeded", () => {
+  dragButton.hidden = false;
+  if (!engine.active || engine.gh.G.state !== "playing") return;
+  ctx.hud.hint("点击画面开始瞄准 · Esc 打开战术菜单", 10);
 });
 engine.addEventListener("lock", ({ detail: locked }) => {
   if (locked) menus.pages.pause.querySelector('[data-act="resume"] em').textContent = "›";

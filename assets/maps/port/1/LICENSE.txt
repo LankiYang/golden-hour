@@ -1,0 +1,3 @@
+User-supplied port_map.glb, imported for this project.
+No additional redistribution license was supplied. Original asset rights remain with their owners.
+Meshoptimizer decoder is separately distributed under its MIT license.

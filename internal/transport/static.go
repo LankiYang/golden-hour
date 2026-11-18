@@ -14,6 +14,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/LankiYang/golden-hour/assets"
+	"github.com/LankiYang/golden-hour/internal/game"
 )
 
 type staticAsset struct {
@@ -63,6 +66,59 @@ func loadStatic(root string) (*staticFiles, error) {
 	for _, name := range []string{"armoury.json", "operators.bin", "grips.json"} {
 		if data, err := os.ReadFile(filepath.Join(root, "assets", name)); err == nil {
 			files["assets/"+name] = data
+		}
+	}
+	for _, name := range []string{"LICENSE.txt", "meshopt-LICENSE.txt"} {
+		if data, err := os.ReadFile(filepath.Join(root, "client/vendor", name)); err == nil {
+			files["client/vendor/"+name] = data
+		}
+	}
+	// Compare disk metadata with the authoritative data embedded in this binary.
+	// Refuse a mixed client/server deployment instead of advertising a wrong map.
+	err = fs.WalkDir(assets.Maps, "maps", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		expected, err := assets.Maps.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name)))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(data, expected) {
+			return fmt.Errorf("map metadata does not match server binary: %s", name)
+		}
+		files["assets/"+name] = data
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	maps, _, _, err := game.LoadBundledMaps()
+	if err != nil {
+		return nil, err
+	}
+	for _, definition := range maps {
+		if definition.ClientScene != "gltf" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(definition.SceneAsset)))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) != definition.SceneBytes || fmt.Sprintf("%x", sha256.Sum256(data)) != definition.SceneSHA256 {
+			return nil, fmt.Errorf("map scene does not match server binary: %s", definition.SceneAsset)
+		}
+		files[definition.SceneAsset] = data
+		for _, name := range []string{"LICENSE.txt", "build.json"} {
+			file := path.Join(path.Dir(definition.SceneAsset), name)
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+			if err != nil {
+				return nil, err
+			}
+			files[file] = data
 		}
 	}
 	names := make([]string, 0, len(files))

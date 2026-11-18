@@ -77,9 +77,17 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json)|client\/[a-z-]+\.(?:js|css))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
+  const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
+  const prefix = `./assets/maps/sublevel-07/${registry.maps.find(ref => ref.id === 'sublevel-07').version}`;
+  const manifest = await (await fetch(new URL(prefix + '/manifest.json', pageURL))).json();
+  const model = Buffer.from(await (await fetch(new URL('./' + manifest.sceneAsset, pageURL))).arrayBuffer());
+  assert.equal(model.length, manifest.sceneBytes);
+  assert.equal(createHash('sha256').update(model).digest('hex'), manifest.sceneSHA256);
+  assert.equal((await fetch(new URL('./tools/map-source/sublevel-07.js', pageURL))).status, 404);
+  assert.equal((await fetch(new URL(prefix + '/props.glb', pageURL))).status, 404);
   for (const secret of [".local/dev-key.pem", ".git/config", "ops/golden-hour.service", "client/net.test.js", "cmd/server/main.go", "package.json"]) {
     const denied = await fetch(new URL(secret, pageURL));
     assert.equal(denied.status, 404, secret);

@@ -11,15 +11,27 @@ import (
 
 var catalogID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 var catalogVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var environmentColor = regexp.MustCompile(`^[0-9a-fA-F]{6}$`)
+var contentSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type MapDefinition struct {
 	ID          string
 	Name        string
 	Version     string
 	ClientScene string
+	SceneAsset  string
+	SceneSHA256 string
+	SceneBytes  int
+	Environment MapEnvironment
 	World       *World
 	Spawns      []Spawn
 	Anchors     map[string][]Vec
+}
+
+type MapEnvironment struct {
+	Background string  `json:"background,omitempty"`
+	FogColor   string  `json:"fogColor,omitempty"`
+	FogDensity float64 `json:"fogDensity,omitempty"`
 }
 
 func LoadMapDefinition(id, name, version, clientScene string, worldJSON []byte, spawns []Spawn, anchors map[string][]Vec) (MapDefinition, error) {
@@ -33,7 +45,7 @@ func LoadMapDefinition(id, name, version, clientScene string, worldJSON []byte, 
 	if len(world.Colliders) == 0 || len(spawns) == 0 {
 		return MapDefinition{}, fmt.Errorf("map %q needs colliders and spawn points", id)
 	}
-	world.Build()
+	world.defaultBounds()
 	anchorCopy := make(map[string][]Vec, len(anchors))
 	for kind, points := range anchors {
 		anchorCopy[kind] = append([]Vec(nil), points...)
@@ -43,6 +55,7 @@ func LoadMapDefinition(id, name, version, clientScene string, worldJSON []byte, 
 	if err := validateMapDefinition(definition); err != nil {
 		return MapDefinition{}, err
 	}
+	world.Build()
 	return definition, nil
 }
 
@@ -104,17 +117,21 @@ type Catalog struct {
 func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defaultMode string) (*Catalog, error) {
 	c := &Catalog{maps: make(map[string]MapDefinition, len(maps)), modes: make(map[string]ModeRegistration, len(modes)), compatible: make(map[string]map[string]bool, len(maps)), DefaultMap: defaultMap, DefaultMode: defaultMode}
 	for _, definition := range maps {
-		if !catalogID.MatchString(definition.ID) || definition.Name == "" || !catalogVersion.MatchString(definition.Version) || definition.ClientScene == "" || definition.World == nil {
+		if !catalogID.MatchString(definition.ID) || definition.Name == "" || !catalogVersion.MatchString(definition.Version) || !catalogID.MatchString(definition.ClientScene) || definition.World == nil {
 			return nil, fmt.Errorf("invalid map definition %q", definition.ID)
+		}
+		if definition.ClientScene == "gltf" && definition.SceneAsset != fmt.Sprintf("assets/maps/%s/%s/scene.glb", definition.ID, definition.Version) {
+			return nil, fmt.Errorf("map %q has an invalid scene asset path", definition.ID)
 		}
 		if len(definition.Spawns) == 0 {
 			return nil, fmt.Errorf("map %q has no spawn points", definition.ID)
 		}
-		if definition.World.grid == nil {
-			definition.World.Build()
-		}
+		definition.World.defaultBounds()
 		if err := validateMapDefinition(definition); err != nil {
 			return nil, err
+		}
+		if definition.World.grid == nil {
+			definition.World.Build()
 		}
 		if _, exists := c.maps[definition.ID]; exists {
 			return nil, fmt.Errorf("duplicate map %q", definition.ID)
@@ -164,11 +181,24 @@ func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defa
 
 func validateMapDefinition(definition MapDefinition) error {
 	world := definition.World
+	if world == nil || len(world.Colliders) == 0 || len(world.Colliders) > 20000 || len(world.Nodes) > 10000 ||
+		!finite(world.Bounds.MinX) || !finite(world.Bounds.MaxX) || !finite(world.Bounds.MinZ) || !finite(world.Bounds.MaxZ) ||
+		world.Bounds.MinX >= world.Bounds.MaxX || world.Bounds.MinZ >= world.Bounds.MaxZ {
+		return fmt.Errorf("map %q has invalid world bounds or geometry", definition.ID)
+	}
+	if definition.ClientScene == "gltf" && definition.SceneAsset != "" && (!contentSHA256.MatchString(definition.SceneSHA256) || definition.SceneBytes < 20 || definition.SceneBytes > 64*1024*1024 || !environmentColor.MatchString(definition.Environment.Background) || !environmentColor.MatchString(definition.Environment.FogColor)) {
+		return fmt.Errorf("map %q has missing or invalid baked scene metadata", definition.ID)
+	}
+	gridCells := 0.0
 	for i, collider := range world.Colliders {
 		for axis := range 3 {
-			if !finite(collider.Min[axis]) || !finite(collider.Max[axis]) || collider.Min[axis] > collider.Max[axis] {
+			if !finite(collider.Min[axis]) || !finite(collider.Max[axis]) || collider.Min[axis] > collider.Max[axis] || math.Abs(collider.Min[axis]) > 10000 || math.Abs(collider.Max[axis]) > 10000 {
 				return fmt.Errorf("map %q has invalid collider %d", definition.ID, i)
 			}
+		}
+		gridCells += (math.Floor(collider.Max[0]/4) - math.Floor(collider.Min[0]/4) + 1) * (math.Floor(collider.Max[2]/4) - math.Floor(collider.Min[2]/4) + 1)
+		if gridCells > 1000000 {
+			return fmt.Errorf("map %q exceeds the collision grid budget", definition.ID)
 		}
 	}
 	for i, node := range world.Nodes {
@@ -200,6 +230,14 @@ func validateMapDefinition(definition MapDefinition) error {
 				return fmt.Errorf("map %q has an invalid gameplay anchor %q", definition.ID, kind)
 			}
 		}
+	}
+	for _, color := range []string{definition.Environment.Background, definition.Environment.FogColor} {
+		if color != "" && !environmentColor.MatchString(color) {
+			return fmt.Errorf("map %q has an invalid environment color", definition.ID)
+		}
+	}
+	if !finite(definition.Environment.FogDensity) || definition.Environment.FogDensity < 0 || definition.Environment.FogDensity > 1 {
+		return fmt.Errorf("map %q has an invalid fog density", definition.ID)
 	}
 	return nil
 }
@@ -233,7 +271,7 @@ func (c *Catalog) PublicMap(id string) (Event, bool) {
 		return nil, false
 	}
 	return Event{"mapId": definition.ID, "name": definition.Name, "version": definition.Version,
-		"clientScene": definition.ClientScene, "bounds": definition.World.Bounds,
+		"clientScene": definition.ClientScene, "sceneAsset": definition.SceneAsset, "sceneSHA256": definition.SceneSHA256, "sceneBytes": definition.SceneBytes, "environment": definition.Environment, "bounds": definition.World.Bounds,
 		"colliders": definition.World.Colliders, "nodes": definition.World.Nodes,
 		"spawns": definition.Spawns, "anchors": definition.Anchors}, true
 }
@@ -249,7 +287,7 @@ func (c *Catalog) Public() Event {
 			compatible = append(compatible, modeID)
 		}
 		sort.Strings(compatible)
-		maps = append(maps, MapInfo{ID: definition.ID, Name: definition.Name, Version: definition.Version, ClientScene: definition.ClientScene, Modes: compatible})
+		maps = append(maps, MapInfo{ID: definition.ID, Name: definition.Name, Version: definition.Version, ClientScene: definition.ClientScene, SceneAsset: definition.SceneAsset, SceneSHA256: definition.SceneSHA256, SceneBytes: definition.SceneBytes, Environment: definition.Environment, Modes: compatible})
 	}
 	modeInfos := make([]ModeInfo, 0, len(c.modes))
 	for _, registration := range c.modes {
@@ -261,21 +299,33 @@ func (c *Catalog) Public() Event {
 }
 
 type MapInfo struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	ClientScene string   `json:"clientScene"`
-	Modes       []string `json:"modes"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Version     string         `json:"version"`
+	ClientScene string         `json:"clientScene"`
+	SceneAsset  string         `json:"sceneAsset"`
+	SceneSHA256 string         `json:"sceneSHA256"`
+	SceneBytes  int            `json:"sceneBytes"`
+	Environment MapEnvironment `json:"environment"`
+	Modes       []string       `json:"modes"`
 }
 
 func DefaultCatalog(world *World) *Catalog {
 	if world == nil {
 		return nil
 	}
-	catalog, err := NewCatalog(
-		[]MapDefinition{{ID: "hotel", Name: "暮色酒店", Version: "1", ClientScene: "hotel", World: world, Spawns: Spawns}},
+	definitions, defaultMap, defaultMode, err := LoadBundledMaps()
+	if err != nil {
+		panic(err)
+	}
+	for i := range definitions {
+		if definitions[i].ID == "hotel" {
+			definitions[i].World = world
+		}
+	}
+	catalog, err := NewCatalog(definitions,
 		[]ModeRegistration{{Info: ModeInfo{ID: "tdm", Name: "团队死斗", ClientAdapter: "teams"}, New: func() ModeRuntime { return TeamDeathmatch{} }}},
-		"hotel", "tdm",
+		defaultMap, defaultMode,
 	)
 	if err != nil {
 		panic(err)
@@ -316,20 +366,29 @@ func (TeamDeathmatch) ChooseSpawn(h *Hub, r *Room, p *Player) (Spawn, bool) {
 	if len(spawns) == 0 || world == nil {
 		return Spawn{}, false
 	}
-	best, value := spawns[0], -1.0
+	best, value, bestOccupied := spawns[0], -1.0, true
 	for i, spawn := range spawns {
 		if spawn.Team != p.Team || world.blocked(spawn.Pos.Add(Vec{0, .015, 0}), 1.8) {
 			continue
 		}
-		distance := 100.0
+		distance, occupied := 100.0, false
 		for _, other := range r.Players {
-			if other.ID != p.ID && other.Alive && !h.mode(r).Friendly(p, other) {
-				distance = math.Min(distance, math.Hypot(other.Motion.Pos.X-spawn.Pos.X, other.Motion.Pos.Z-spawn.Pos.Z))
+			if other.ID == p.ID || !other.Alive {
+				continue
+			}
+			separation := math.Hypot(other.Motion.Pos.X-spawn.Pos.X, other.Motion.Pos.Z-spawn.Pos.Z)
+			if separation < 1.2 && math.Abs(other.Motion.Pos.Y-spawn.Pos.Y) < 2 {
+				occupied = true
+			}
+			if !h.mode(r).Friendly(p, other) {
+				distance = math.Min(distance, separation)
 			}
 		}
 		score := distance + float64((int(h.TickID)+int(p.ID)+i)%7)*.1
-		if score > value {
-			best, value = spawn, score
+		// Enemy distance alone sends the whole team to the same safest point.
+		// Prefer a free seat, retaining the safest fallback if all are occupied.
+		if value < 0 || (bestOccupied && !occupied) || occupied == bestOccupied && score > value {
+			best, value, bestOccupied = spawn, score, occupied
 		}
 	}
 	return best, value >= 0

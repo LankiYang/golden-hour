@@ -1,9 +1,10 @@
 package game
 
 import (
-	_ "embed"
 	"encoding/json"
 	"math"
+
+	"github.com/LankiYang/golden-hour/assets"
 )
 
 const TickRate = 60
@@ -50,21 +51,25 @@ type World struct {
 // Queries reuse scratch stamps. World access is serialized by the Hub mutex;
 // callbacks passed to each must not issue a nested World query.
 
-//go:embed maps/hotel.json
-var hotelJSON []byte
-
 func Hotel() *World {
+	data, err := assets.Maps.ReadFile("maps/hotel/1/world.json")
+	if err != nil {
+		panic(err)
+	}
 	w := new(World)
-	if err := json.Unmarshal(hotelJSON, w); err != nil {
+	if err := json.Unmarshal(data, w); err != nil {
 		panic(err)
 	}
 	w.Build()
 	return w
 }
-func (w *World) Build() {
+func (w *World) defaultBounds() {
 	if w.Bounds.MinX == 0 && w.Bounds.MaxX == 0 && w.Bounds.MinZ == 0 && w.Bounds.MaxZ == 0 {
 		w.Bounds = WorldBounds{MinX: -31, MaxX: 31, MinZ: -24, MaxZ: 25}
 	}
+}
+func (w *World) Build() {
+	w.defaultBounds()
 	w.grid = make(map[[2]int][]int)
 	for i, c := range w.Colliders {
 		for x := int(math.Floor(c.Min[0] / 4)); x <= int(math.Floor(c.Max[0]/4)); x++ {
@@ -324,9 +329,20 @@ type Spawn struct {
 	Role string  `json:"role,omitempty"`
 }
 
-var Spawns = []Spawn{
-	{Pos: Vec{-24.5, 0, 4.25}, Yaw: -1.57, Team: 0}, {Pos: Vec{-22.5, 0, -2.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-24.5, 0, -16.5}, Yaw: -1.2, Team: 0},
-	{Pos: Vec{-16.5, 0, -17.5}, Team: 0}, {Pos: Vec{-10.5, 0, -11.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-20, 0, 15.5}, Yaw: -1.57, Team: 0}, {Pos: Vec{-16, 0, 3}, Yaw: -1.57, Team: 0},
-	{Pos: Vec{25, 0, -16.5}, Yaw: 1.57, Team: 1}, {Pos: Vec{20, 0, -11}, Yaw: 1.57, Team: 1}, {Pos: Vec{25.6, 0, -6.3}, Yaw: 1.57, Team: 1},
-	{Pos: Vec{24.3, 0, 6.2}, Yaw: 1.57, Team: 1}, {Pos: Vec{14, 0, -2.5}, Yaw: 3.14, Team: 1}, {Pos: Vec{20, 0, 15.5}, Yaw: 1.57, Team: 1}, {Pos: Vec{10.5, 0, -18}, Yaw: 1.57, Team: 1},
+var Spawns = hotelSpawns()
+
+func hotelSpawns() []Spawn {
+	data, err := assets.Maps.ReadFile("maps/hotel/1/gameplay.json")
+	if err != nil {
+		panic(err)
+	}
+	var gameplay mapGameplay
+	if err := json.Unmarshal(data, &gameplay); err != nil {
+		panic(err)
+	}
+	spawns := make([]Spawn, 0, len(gameplay.Spawns))
+	for _, spawn := range gameplay.Spawns {
+		spawns = append(spawns, Spawn{Pos: Vec{spawn.Pos[0], spawn.Pos[1], spawn.Pos[2]}, Yaw: spawn.Yaw, Team: spawn.Team, Role: spawn.Role})
+	}
+	return spawns
 }

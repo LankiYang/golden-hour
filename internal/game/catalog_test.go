@@ -2,6 +2,7 @@ package game
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 )
 
@@ -84,6 +85,8 @@ func TestCatalogBindsRoomWorldAndModeRuntimeAndFiltersCompatibility(t *testing.T
 	}
 	firstMode, ok := first.Mode.(*objectiveTestMode)
 	secondMode, ok2 := second.Mode.(*objectiveTestMode)
+	h.Handle(one, Command{Type: "start"})
+	h.Handle(two, Command{Type: "start"})
 	if !ok || !ok2 || firstMode == secondMode || firstMode.roundStarts != 1 || secondMode.roundStarts != 1 {
 		t.Fatal("each room must own a fresh mode runtime and lifecycle state")
 	}
@@ -104,6 +107,88 @@ func TestCatalogRejectsInvalidMapAndModeRegistrations(t *testing.T) {
 		[]MapDefinition{{ID: "../hotel", Name: "Hotel", Version: "1", ClientScene: "hotel", World: floorWorld(), Spawns: Spawns}},
 		[]ModeRegistration{{Info: TeamDeathmatch{}.Info(), New: func() ModeRuntime { return TeamDeathmatch{} }}}, "hotel", "tdm"); err == nil {
 		t.Fatal("unsafe map ID accepted")
+	}
+}
+
+func TestDefaultCatalogRunsTeamDeathmatchOnSublevel07(t *testing.T) {
+	catalog := DefaultCatalog(Hotel())
+	definition, ok := catalog.Map("sublevel-07")
+	if !ok || !catalog.Supports("sublevel-07", "tdm") {
+		t.Fatal("SUBLEVEL 07 is not registered for team deathmatch")
+	}
+	if definition.ClientScene != "gltf" || len(definition.Spawns) < 10 || len(definition.World.Nodes) < 10 {
+		t.Fatalf("SUBLEVEL 07 metadata is incomplete: scene=%q spawns=%d nodes=%d", definition.ClientScene, len(definition.Spawns), len(definition.World.Nodes))
+	}
+	teamSpawns := [2]int{}
+	for _, spawn := range definition.Spawns {
+		teamSpawns[spawn.Team]++
+		if definition.World.blocked(spawn.Pos.Add(Vec{Y: .015}), 1.8) {
+			t.Fatalf("team %d spawn is blocked: %+v", spawn.Team, spawn.Pos)
+		}
+	}
+	if teamSpawns[0] < 5 || teamSpawns[1] < 5 {
+		t.Fatalf("TDM needs at least five safe spawn points per team, got %v", teamSpawns)
+	}
+	if route := definition.World.route(definition.Spawns[0].Pos, definition.Spawns[5].Pos); len(route) < 2 {
+		t.Fatalf("bots cannot route between teams: %v", route)
+	}
+
+	peer := &testPeer{}
+	hub := NewHub(Hotel())
+	binding, err := hub.Join(Hello{Create: true, MapID: "sublevel-07", ModeID: "tdm"}, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := hub.Rooms[binding.Room]
+	if room.Map.ID != "sublevel-07" || room.Mode.Info().ID != "tdm" {
+		t.Fatalf("room did not bind the requested map and mode: %+v", room)
+	}
+	var roomEvent Event
+	for _, event := range peer.events {
+		if event["type"] == "room" {
+			roomEvent = event
+			break
+		}
+	}
+	if roomEvent["clientScene"] != "gltf" || roomEvent["modeId"] != "tdm" || roomEvent["mapVersion"] != definition.Version {
+		t.Fatalf("room event omitted the selected map contract: %+v", roomEvent)
+	}
+}
+
+func TestTeamSpawnsDoNotStackAtCountdownOrLateJoin(t *testing.T) {
+	for _, mapID := range []string{"hotel", "sublevel-07", "port"} {
+		t.Run(mapID, func(t *testing.T) {
+			h := NewHub(Hotel())
+			host, err := h.Join(Hello{Create: true, MapID: mapID}, &testPeer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := h.Rooms[host.Room]
+			check := func() {
+				t.Helper()
+				for _, a := range r.Players {
+					for _, b := range r.Players {
+						if a.ID < b.ID && a.Alive && b.Alive &&
+							math.Abs(a.Motion.Pos.Y-b.Motion.Pos.Y) < 2 &&
+							math.Hypot(a.Motion.Pos.X-b.Motion.Pos.X, a.Motion.Pos.Z-b.Motion.Pos.Z) < 1.2 {
+							t.Fatalf("players %d and %d overlap at %v / %v", a.ID, b.ID, a.Motion.Pos, b.Motion.Pos)
+						}
+					}
+				}
+			}
+			for round := 0; round < 3; round++ {
+				r.Phase = "over"
+				h.Handle(host, Command{Type: "start"})
+				if r.Phase != "countdown" || len(r.Players) != 10 {
+					t.Fatal("host did not start a filled countdown")
+				}
+				check()
+			}
+			if _, err := h.Join(Hello{Room: host.Room}, &testPeer{}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+		})
 	}
 }
 

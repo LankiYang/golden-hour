@@ -223,3 +223,55 @@ test("online Safari event-only lock failure pauses instead of enabling sticky dr
   assert.equal(gh.G.state, "playing");
   assert.equal(failures, 1);
 });
+
+test("automatic match entry stays in first person when user activation has expired", async () => {
+  const { gh, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input });
+  canvas.requestPointerLock = () => {};
+  let needed = 0;
+  engine.addEventListener("lockneeded", () => needed++);
+
+  const request = engine.lock({ automatic: true });
+  doc.dispatchEvent(new Event("pointerlockerror"));
+  await request;
+
+  assert.equal(gh.G.state, "playing");
+  assert.deepEqual(pages, []);
+  assert.equal(needed, 1);
+  assert.ok(!engine.dragActive && !engine.dragMode);
+  assertClean(input);
+  canvas.requestPointerLock = () => {
+    doc.pointerLockElement = canvas;
+    input.locked = true;
+    doc.dispatchEvent(new Event("pointerlockchange"));
+  };
+  await engine.lock({ automatic: true });
+  assert.equal(doc.pointerLockElement, canvas, "clicking the battlefield can capture the pointer");
+  assert.equal(gh.G.state, "playing");
+  assert.deepEqual(pages, []);
+});
+
+test("deployment captures a click synchronously before connection and cancellation releases it", async () => {
+  const { gh, input, canvas, doc } = fixture();
+  const engine = new Engine(null);
+  Object.assign(engine, { gh, ctx: gh.debug.ctx, input });
+  gh.G.state = "menu";
+  let called = 0;
+  canvas.requestPointerLock = () => {
+    called++;
+    doc.pointerLockElement = canvas;
+    input.locked = true;
+    doc.dispatchEvent(new Event("pointerlockchange"));
+  };
+
+  engine.prepareDeployment();
+  assert.equal(called, 1, "capture runs before returning to the async join flow");
+  assert.equal(doc.pointerLockElement, canvas);
+  assert.equal(engine.active, false);
+  await engine.lockRequest?.promise;
+  engine.exit();
+  assert.equal(doc.pointerLockElement, null, "even a cancelled pre-connection join releases the pointer");
+  assert.equal(engine.deploymentRequested, false);
+  assert.equal(input.allowLock, false);
+});

@@ -59,8 +59,8 @@ func TestCreatedRoomsAppearInHallAndQuickJoinKeepsLiveRound(t *testing.T) {
 	}
 	r := h.Rooms[pub.Room]
 	listed := h.PublicRooms()
-	if len(listed.Rooms) != 2 || h.Rooms[second.Room].Phase != "countdown" {
-		t.Fatalf("every created room must appear and auto-start: %+v", listed.Rooms)
+	if len(listed.Rooms) != 2 || h.Rooms[second.Room].Phase != "lobby" {
+		t.Fatalf("created rooms must appear while waiting for host start: %+v", listed.Rooms)
 	}
 	r.Phase = "live"
 	r.Scores = [2]int{7, 4}
@@ -74,6 +74,52 @@ func TestCreatedRoomsAppearInHallAndQuickJoinKeepsLiveRound(t *testing.T) {
 	}
 	if humanCount(r) != 2 || len(r.Players) != 10 {
 		t.Fatalf("quick join did not replace one bot: humans=%d seats=%d", humanCount(r), len(r.Players))
+	}
+}
+
+func TestQuickJoinStartsOwnMatchAndCannotStartHostPreparationRoom(t *testing.T) {
+	h := NewHub(floorWorld())
+	host, err := h.Join(Hello{Create: true}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.Rooms[host.Room]
+	guest, err := h.Join(Hello{Room: host.Room}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Phase != "lobby" || r.Round != 0 || len(r.Players) != 10 {
+		t.Fatal("listed join started a host room or lost bot fill")
+	}
+	quick, err := h.Join(Hello{Quick: true}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quick.Room == r.ID || h.Rooms[quick.Room].Phase != "countdown" || h.Rooms[quick.Room].StartPolicy != StartAutomatic {
+		t.Fatal("quick matchmaking stole the waiting host room")
+	}
+	for _, phase := range []string{"lobby", "over"} {
+		r.Phase = phase
+		before := r.Round
+		h.Handle(guest, Command{Type: "start"})
+		h.Handle(guest, Command{Type: "ready", Ready: true})
+		if r.Round != before || r.Phase != phase {
+			t.Fatal("guest started a round")
+		}
+		h.Handle(host, Command{Type: "start"})
+		if r.Round != before+1 || r.Phase != "countdown" {
+			t.Fatal("host start failed")
+		}
+	}
+	// A new host inherits start permission after the old host leaves.
+	r.Phase = "lobby"
+	h.Disconnect(host)
+	if r.Host != guest.ID {
+		t.Fatal("host migration failed")
+	}
+	h.Handle(guest, Command{Type: "start"})
+	if r.Phase != "countdown" {
+		t.Fatal("migrated host could not start")
 	}
 }
 

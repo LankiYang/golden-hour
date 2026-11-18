@@ -46,5 +46,7 @@ test("map geometry is versioned, validated and requested from the approved backe
   assert.equal(request.init.cache, "force-cache");
   assert.equal(request.init.credentials, "omit");
   assert.throws(() => validateMapData({ ...map, colliders: [] }, "warehouse", "v2"), /碰撞数据/);
+  assert.throws(() => validateMapData({ ...map, colliders: [{ min: [-1e9, -1, -1e9], max: [1e9, 0, 1e9], noMove: false, noRay: false }] }, 'warehouse', 'v2'), /碰撞数据/);
+  assert.throws(() => validateMapData({ ...map, colliders: [{ min: [-10000, -1, -10000], max: [10000, 0, 10000], noMove: false, noRay: false }] }, 'warehouse', 'v2'), /网格/);
   await assert.rejects(loadMapData("https://api.test/path", "https://toy.test/play", "warehouse", "v2", async () => ({ ok: true })), /完整的 Origin/);
 });
