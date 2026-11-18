@@ -19,12 +19,13 @@ export class SceneLayers {
   hideMap() {
     const saved = [...this.owners].filter(([, owner]) => owner === 'map').map(([object]) => [object, object.visible]);
     const enforce = () => { for (const [object] of saved) object.visible = false; };
+    const show = () => { for (const [object, visible] of saved) object.visible = visible; };
     enforce();
     let restored = false;
-    return { enforce, restore() {
+    return { enforce, show, restore() {
       if (restored) return;
       restored = true;
-      for (const [object, visible] of saved) object.visible = visible;
+      show();
     } };
   }
 }

@@ -1,0 +1,2 @@
+Local prototype composed from user-supplied port assets. Original asset rights remain with their owners.
+MW2019 official tactical map used only as a layout reference; no Activision textures or geometry are included.

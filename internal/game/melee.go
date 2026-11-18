@@ -82,6 +82,17 @@ func (p *Player) atTick(tick uint32) History {
 	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive}
 }
 
+// Preserve chronological rewind samples without repeatedly discarding slice
+// capacity and allocating a new backing array during every room's 60 Hz loop.
+func (p *Player) recordHistory(sample History) {
+	if len(p.History) < 16 {
+		p.History = append(p.History, sample)
+		return
+	}
+	copy(p.History, p.History[1:])
+	p.History[len(p.History)-1] = sample
+}
+
 func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string, contact ...Vec) {
 	victim.HP = math.Max(0, victim.HP-amount)
 	victim.HurtAt = h.Now

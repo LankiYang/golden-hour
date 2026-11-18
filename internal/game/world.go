@@ -46,6 +46,7 @@ type World struct {
 	grid      map[[2]int][]int
 	seen      []uint32
 	queryID   uint32
+	routes    routeSearch
 }
 
 // Queries reuse scratch stamps. World access is serialized by the Hub mutex;
@@ -81,6 +82,7 @@ func (w *World) Build() {
 	}
 	w.seen = make([]uint32, len(w.Colliders))
 	w.queryID = 0
+	w.routes = routeSearch{}
 }
 func (w *World) each(x, z, r float64, fn func(Collider)) {
 	w.queryID++
@@ -279,30 +281,60 @@ func rayBox(o, d Vec, min, max [3]float64, limit float64) float64 {
 	return near
 }
 func (w *World) Ray(o, d Vec, limit float64) float64 {
-	// The hotel contains hundreds of colliders, but a ray only crosses a small
-	// set of 4m broadphase cells. Query those cells instead of scanning the full
-	// map for every bot sight check and every pellet.
-	end := o.Add(d.Mul(limit))
-	minX, maxX := math.Min(o.X, end.X), math.Max(o.X, end.X)
-	minZ, maxZ := math.Min(o.Z, end.Z), math.Max(o.Z, end.Z)
+	// Walk the cells crossed by the ray, rather than its entire XZ rectangle.
+	// Stop at the closest hit, but include cells touched at an exact corner.
+	// The narrow phase and all hit/visibility thresholds remain unchanged.
 	w.queryID++
 	if w.queryID == 0 {
 		clear(w.seen)
 		w.queryID = 1
 	}
-	for x := int(math.Floor(minX / 4)); x <= int(math.Floor(maxX/4)); x++ {
-		for z := int(math.Floor(minZ / 4)); z <= int(math.Floor(maxZ/4)); z++ {
-			for _, i := range w.grid[[2]int{x, z}] {
-				if w.seen[i] == w.queryID {
-					continue
-				}
-				w.seen[i] = w.queryID
-				c := w.Colliders[i]
-				if !c.NoRay {
-					if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
-						limit = n
-					}
-				}
+	x, z := int(math.Floor(o.X/4)), int(math.Floor(o.Z/4))
+	sx, sz := 0, 0
+	tx, tz, dx, dz := math.Inf(1), math.Inf(1), math.Inf(1), math.Inf(1)
+	if math.Abs(d.X) >= 1e-9 {
+		sx = 1
+		boundary := x + 1
+		if d.X < 0 {
+			sx, boundary = -1, x
+		}
+		tx, dx = (float64(boundary)*4-o.X)/d.X, math.Abs(4/d.X)
+	}
+	if math.Abs(d.Z) >= 1e-9 {
+		sz = 1
+		boundary := z + 1
+		if d.Z < 0 {
+			sz, boundary = -1, z
+		}
+		tz, dz = (float64(boundary)*4-o.Z)/d.Z, math.Abs(4/d.Z)
+	}
+	for {
+		limit = w.rayCell(x, z, o, d, limit)
+		if math.Min(tx, tz) > limit || sx == 0 && sz == 0 {
+			break
+		}
+		if math.Abs(tx-tz) <= 1e-10 {
+			limit = w.rayCell(x+sx, z, o, d, limit)
+			limit = w.rayCell(x, z+sz, o, d, limit)
+			x, z, tx, tz = x+sx, z+sz, tx+dx, tz+dz
+		} else if tx < tz {
+			x, tx = x+sx, tx+dx
+		} else {
+			z, tz = z+sz, tz+dz
+		}
+	}
+	return limit
+}
+func (w *World) rayCell(x, z int, o, d Vec, limit float64) float64 {
+	for _, i := range w.grid[[2]int{x, z}] {
+		if w.seen[i] == w.queryID {
+			continue
+		}
+		w.seen[i] = w.queryID
+		c := w.Colliders[i]
+		if !c.NoRay {
+			if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
+				limit = n
 			}
 		}
 	}

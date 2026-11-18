@@ -219,8 +219,11 @@ export class Engine extends EventTarget {
       (e) => {
         if (!this.dragActive) return;
         e.preventDefault();
-        input.keys.add("Mouse" + e.button);
-        input.down.add("Mouse" + e.button);
+        if (input.handleMouse) input.handleMouse(e, true);
+        else {
+          input.keys.add("Mouse" + e.button);
+          input.down.add("Mouse" + e.button);
+        }
       },
       opts,
     );
@@ -240,9 +243,13 @@ export class Engine extends EventTarget {
     }, opts);
     canvas.addEventListener("mouseup", (e) => {
       if (!this.dragActive) return;
+      if (input.handleMouse) { input.handleMouse(e, false); return; }
       const key = "Mouse" + e.button;
       if (input.keys.delete(key)) input.up.add(key);
     }, opts);
+    canvas.addEventListener("wheel", (e) => {
+      if (this.dragActive) { e.preventDefault(); input.handleWheel?.(e); }
+    }, { ...opts, passive: false });
     for (const type of ["pointercancel", "lostpointercapture"])
       canvas.addEventListener(type, (e) => {
         if (e.pointerId === this.dragPointer) input.onLockChange(false);
@@ -367,7 +374,8 @@ export class Engine extends EventTarget {
     if (pointer !== null && pointer !== undefined &&
         this.input.el.hasPointerCapture(pointer))
       this.input.el.releasePointerCapture(pointer);
-    for (let button = 0; button <= 4; button++) {
+    this.input.boundInput?.releaseMouse();
+    for (let button = 0; !this.input.boundInput && button <= 4; button++) {
       const key = "Mouse" + button;
       if (this.input.keys.delete(key)) this.input.up.add(key);
     }

@@ -1,0 +1,382 @@
+{
+  "schema": 1,
+  "mapId": "shipment",
+  "version": "1",
+  "stage": "local-blockout-with-reused-port-assets",
+  "source": "user supplied port prefabs; MW2019 tactical image layout reference only",
+  "referenceScale": 0.04122448979591836,
+  "layout": [
+    {
+      "id": "N0",
+      "pos": [
+        0,
+        0,
+        -14.243061224489795
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "grey",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        325,
+        4,
+        147,
+        53
+      ]
+    },
+    {
+      "id": "N1",
+      "pos": [
+        0,
+        0,
+        -11.934489795918365
+      ],
+      "yaw": 3.141592653589793,
+      "state": "single",
+      "color": "red",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "official article: northern perimeter container entrance faces Container Wall",
+      "confirmedOpening": true,
+      "sourceRect": [
+        325,
+        57,
+        147,
+        59
+      ]
+    },
+    {
+      "id": "W0",
+      "pos": [
+        -15.253061224489795,
+        0,
+        -0.5771428571428571
+      ],
+      "yaw": -1.5707963267948966,
+      "state": "closed",
+      "color": "blue",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        0,
+        288,
+        57,
+        148
+      ]
+    },
+    {
+      "id": "W1",
+      "pos": [
+        -12.944489795918365,
+        0,
+        -0.5771428571428571
+      ],
+      "yaw": -1.5707963267948966,
+      "state": "through",
+      "color": "red",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "official article confirms a through container in Container Wall; tactical map shows end-door orientation",
+      "confirmedOpening": true,
+      "sourceRect": [
+        57,
+        288,
+        55,
+        148
+      ]
+    },
+    {
+      "id": "E1",
+      "pos": [
+        12.923877551020407,
+        0,
+        -0.5771428571428571
+      ],
+      "yaw": -1.5707963267948966,
+      "state": "through",
+      "color": "blue",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "official article confirms a through container in Van; tactical map shows end-door orientation",
+      "confirmedOpening": true,
+      "sourceRect": [
+        683,
+        288,
+        58,
+        148
+      ]
+    },
+    {
+      "id": "E0",
+      "pos": [
+        15.273673469387752,
+        0,
+        -0.5771428571428571
+      ],
+      "yaw": -1.5707963267948966,
+      "state": "closed",
+      "color": "red",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        741,
+        288,
+        56,
+        148
+      ]
+    },
+    {
+      "id": "S1",
+      "pos": [
+        0,
+        0,
+        10.738979591836733
+      ],
+      "yaw": 0,
+      "state": "single",
+      "color": "blue",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "official article: southern perimeter container entrance faces Van",
+      "confirmedOpening": true,
+      "sourceRect": [
+        325,
+        608,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "S0",
+      "pos": [
+        0,
+        0,
+        13.06816326530612
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "grey",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        325,
+        665,
+        147,
+        56
+      ]
+    },
+    {
+      "id": "C-NW-1",
+      "pos": [
+        -4.411020408163265,
+        0,
+        -5.173673469387754
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "blue",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        218,
+        222,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "C-NW-2",
+      "pos": [
+        -4.411020408163265,
+        0,
+        -2.823877551020408
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "red",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        218,
+        279,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "C-NE-1",
+      "pos": [
+        4.411020408163265,
+        0,
+        -5.379795918367346
+      ],
+      "yaw": 3.141592653589793,
+      "state": "single",
+      "color": "blue",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Central entry position inferred for local prototype; requires reference confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        432,
+        217,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "C-NE-2",
+      "pos": [
+        4.411020408163265,
+        0,
+        -3.03
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "green",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        432,
+        274,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "C-SW-1",
+      "pos": [
+        -4.699591836734693,
+        0,
+        1.9581632653061223
+      ],
+      "yaw": 0,
+      "state": "through",
+      "color": "red",
+      "layers": 1,
+      "damaged": true,
+      "evidence": "Damaged central passage inferred for local prototype; requires reference confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        211,
+        396,
+        147,
+        55
+      ]
+    },
+    {
+      "id": "C-SW-2",
+      "pos": [
+        -4.699591836734693,
+        0,
+        4.328571428571428
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "blue",
+      "layers": 1,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        211,
+        451,
+        147,
+        60
+      ]
+    },
+    {
+      "id": "C-SE-1",
+      "pos": [
+        4.411020408163265,
+        0,
+        2.3291836734693874
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "green",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        432,
+        404,
+        147,
+        57
+      ]
+    },
+    {
+      "id": "C-SE-2",
+      "pos": [
+        4.411020408163265,
+        0,
+        4.678979591836734
+      ],
+      "yaw": 0,
+      "state": "closed",
+      "color": "red",
+      "layers": 2,
+      "damaged": false,
+      "evidence": "Whitebox assumption; lower aperture still awaiting ground-view confirmation",
+      "confirmedOpening": false,
+      "sourceRect": [
+        432,
+        461,
+        147,
+        57
+      ]
+    }
+  ],
+  "colliders": 152,
+  "navigationNodes": 2814,
+  "discardedNodes": 7,
+  "drawMeshes": 31,
+  "triangleCount": 235528,
+  "limitations": [
+    "Central entry and layer counts are prototype assumptions, not fully verified against ground views.",
+    "Ground navigation only; container-top combat routes are not authored yet."
+  ],
+  "sourceHashes": {
+    "tools/bake-shipment.mjs": "7779c17407b045ce56356e2c32c37de8bf6a26c1ecd627439fc2cdd8b766eddf",
+    "tools/map-source/shipment.mjs": "b51262c9deeacfcc5f846d09cdc2a5e4c2e12376cbc55cf7ba9508ec5f5e64bf",
+    "tools/map-source/shipment-sky.mjs": "1fc7641d83dba609beba60d89cf9e3bc996fbfc0409c8840b8b74a5305722d55",
+    "tools/map-source/compress-glb.mjs": "eb4d753c866a93f4933b2d47a4eceaa3470ff7dc1fc47b85da27fc0440c31d54",
+    "tools/map-source/port-prefabs/library.glb": "5f9733b877590d1eb2958fd42b050365342f87e1c7ebabf06f5bc3dc13f4280e",
+    "docs/plans/shipment-layout-reference.json": "60f651001fb6919235464b5604b99874981d0b6a8f58f0263a5b3b6b927d1d96"
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 10968768,
+      "sha256": "b2bbad416be65f2c7b7f02b1bac2e29fa720b7026ac0d7a090a8f97423a8424e"
+    },
+    "world.json": {
+      "bytes": 197115,
+      "sha256": "a8d08e168ed5256e3b87704d84d6b6af02567f58e96ac0fa250a2f00bcb4d0f3"
+    },
+    "gameplay.json": {
+      "bytes": 2314,
+      "sha256": "1501761dab660e92f63a415b77d93d525b1a923d563ebf7b6ca54805868a1e1a"
+    }
+  },
+  "compression": {
+    "extension": "EXT_meshopt_compression",
+    "lossless": true,
+    "uncompressedBytes": 19825476
+  }
+}

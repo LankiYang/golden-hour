@@ -100,6 +100,9 @@ func TestCatalogBindsRoomWorldAndModeRuntimeAndFiltersCompatibility(t *testing.T
 }
 
 func TestCatalogRejectsInvalidMapAndModeRegistrations(t *testing.T) {
+	if _, err := NewHub(Hotel()).Join(Hello{Create: true, MapID: "port", ModeID: "tdm"}, &testPeer{}); err == nil {
+		t.Fatal("retired port map accepted by the public catalog")
+	}
 	if _, err := NewCatalog(nil, nil, "hotel", "tdm"); err == nil {
 		t.Fatal("missing default registrations accepted")
 	}
@@ -156,7 +159,7 @@ func TestDefaultCatalogRunsTeamDeathmatchOnSublevel07(t *testing.T) {
 }
 
 func TestTeamSpawnsDoNotStackAtCountdownOrLateJoin(t *testing.T) {
-	for _, mapID := range []string{"hotel", "sublevel-07", "port"} {
+	for _, mapID := range []string{"hotel", "sublevel-07", "shipment"} {
 		t.Run(mapID, func(t *testing.T) {
 			h := NewHub(Hotel())
 			host, err := h.Join(Hello{Create: true, MapID: mapID}, &testPeer{})

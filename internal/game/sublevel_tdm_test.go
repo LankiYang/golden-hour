@@ -8,7 +8,7 @@ import (
 
 func TestExpandedSublevelRoutesPortalsAndSpawnSightlines(t *testing.T) {
 	definition, ok := DefaultCatalog(Hotel()).Map("sublevel-07")
-	if !ok || definition.Version != "3" {
+	if !ok || definition.Version != "4" {
 		t.Fatal("expanded sublevel is not selected")
 	}
 	w := definition.World

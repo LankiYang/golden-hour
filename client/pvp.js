@@ -159,7 +159,7 @@ function ensureCatalog() {
         const mapSelect = $("online-map"), modeSelect = $("online-mode-select");
         const selectedMap = catalog.maps.find((map) => map.id === mapSelect.value) ||
           catalog.maps.find((map) => map.id === catalog.defaultMap);
-        fill("online-map", catalog.maps, selectedMap.id, (map) => map.version ? ` · ${map.version}` : "");
+        fill("online-map", catalog.maps, selectedMap.id, () => "");
         const supportedModes = catalog.modes.filter((mode) => selectedMap.modes.includes(mode.id));
         const selectedMode = supportedModes.some((mode) => mode.id === modeSelect.value)
           ? modeSelect.value

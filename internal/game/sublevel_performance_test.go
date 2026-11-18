@@ -11,7 +11,7 @@ import (
 // Compare the preserved small hall and the expanded map with identical
 // authoritative TDM rules, nine bots, snapshot frequency and a discard peer.
 func BenchmarkSublevelRoomTick(b *testing.B) {
-	for _, version := range []string{"2", "3"} {
+	for _, version := range []string{"2", "3", "4"} {
 		b.Run("v"+version, func(b *testing.B) {
 			prefix := "maps/sublevel-07/" + version + "/"
 			world, err := assets.Maps.ReadFile(prefix + "world.json")

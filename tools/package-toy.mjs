@@ -17,7 +17,7 @@ const publicFiles = [
   "client/engine.js", "client/lobby.js", "client/net.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js",
   "client/touch-layout.js", "client/touch-settings.js",
-  "client/input-devices.js", "client/input-settings.js", "client/gamepad-controls.js",
+  "client/input-devices.js", "client/input-settings.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
   "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js",
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js",
   "client/toy-account.js", "client/toy-menu.js", "client/training-kills.js",

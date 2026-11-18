@@ -835,3 +835,37 @@ body.touch-device #ui :is(.st-panel, .gs-left, .gs-right, .online-squad) {
   body.touch-device #ui .online-layout { grid-template-columns: minmax(210px, .8fr) minmax(0, 1.2fr); gap: 12px; }
   body.touch-device #ui .online-squad .tbl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Editable bindings stay in the native Controls panel and share its palette. */
+#pg-settings .st-panel[data-tab="controls"] { overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; }
+.keybinding-settings { grid-column: 1 / -1; min-width: 0; padding-bottom: 16px; text-transform: none; }
+.keybinding-settings[hidden], .keybinding-settings [hidden] { display: none !important; }
+.keybinding-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.keybinding-heading h4 { color: var(--or2); font-size: max(16px, var(--f3)); margin: 0 0 8px; }
+.keybinding-settings p { color: rgba(255,255,255,.65); font-size: max(12px, var(--f2)); line-height: 1.6; margin: 0; letter-spacing: .02em; }
+.keybinding-heading .btn { flex-shrink: 0; min-height: 36px; white-space: nowrap; font-size: max(12px, var(--f1)); padding: 8px 12px; }
+.keybinding-feedback { margin: 12px 0; padding: 10px 12px; background: rgba(255,255,255,.035); border-left: 2px solid var(--or2); }
+.keybinding-feedback > div { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.keybinding-feedback .btn { min-height: 36px; font-size: max(12px, var(--f1)); padding: 8px 12px; }
+.keybinding-groups { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 24px; }
+.keybinding-group { min-width: 0; }
+.keybinding-group h5 { color: var(--or2); font-size: max(14px, var(--f2)); margin: 8px 0; letter-spacing: .12em; }
+.keybinding-row { display: grid; grid-template-columns: minmax(85px, .8fr) minmax(0, 1.6fr); align-items: center; gap: 8px; padding: 8px 0; min-height: 36px; border-top: 1px solid var(--line); min-width: 0; }
+.keybinding-row > span { color: rgba(255,255,255,.85); font-size: max(13px, var(--f2)); letter-spacing: .03em; }
+.keybinding-row small { color: rgba(255,255,255,.45); margin-left: 6px; font-size: 11px; }
+.keybinding-keys { display: flex; flex-wrap: wrap; gap: 5px; max-width: 100%; }
+.keybinding-key { color: #fff; background: rgba(255,255,255,.055); border: 1px solid var(--line); padding: 5px 9px; min-width: 42px; min-height: 32px; font: inherit; font-size: max(12px, var(--f1)); cursor: pointer; letter-spacing: .02em; }
+.keybinding-key:hover, .keybinding-key:focus-visible { background: rgba(255,255,255,.12); outline: 1px solid var(--or2); outline-offset: 2px; }
+.keybinding-key[aria-pressed="true"] { color: #160b02; border-color: var(--or2); background: var(--or2); }
+.keybinding-row.unbound > span { color: var(--or2); }
+.keybinding-settings .keybinding-note { margin-top: 12px; }
+body.touch-device #ui .keybinding-key { min-height: 44px; }
+body.touch-device #ui .keybinding-groups { grid-template-columns: repeat(2, minmax(0,1fr)); }
+body.input-keyboard .input-device-settings { display: grid; grid-template-columns: minmax(240px, 420px) minmax(0,1fr); column-gap: 20px; align-items: center; }
+body.input-keyboard .input-device-settings h4, body.input-keyboard .input-device-settings [data-input-saved] { grid-column: 1 / -1; }
+body.input-keyboard .input-device-settings .touch-setting { margin: 0; }
+@media(max-width:700px) {
+  .keybinding-groups, body.touch-device #ui .keybinding-groups { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .keybinding-heading { flex-wrap: wrap; }
+  body.input-keyboard .input-device-settings { grid-template-columns: minmax(0,1fr); }
+}

@@ -63,8 +63,22 @@ func TestMapValidationPrecedesCollisionGridAllocation(t *testing.T) {
 	}
 }
 
-func TestPortTeamDeathmatchHasConnectedSpawnsAndAuthoritativeOcclusion(t *testing.T) {
-	h := NewHub(Hotel())
+func TestArchivedPortTeamDeathmatchHasConnectedSpawnsAndAuthoritativeOcclusion(t *testing.T) {
+	// Retain authoring coverage without putting this retired map in the live catalog.
+	fixture := bundleFixture(t)
+	fixture["maps/catalog.json"].Data = []byte("{\"schema\":1,\"defaultMap\":\"port\",\"defaultMode\":\"tdm\",\"maps\":[{\"id\":\"port\",\"version\":\"2\"}]}")
+	maps, defaultMap, defaultMode, err := loadMapBundles(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := NewCatalog(maps, []ModeRegistration{{Info: TeamDeathmatch{}.Info(), New: func() ModeRuntime { return TeamDeathmatch{} }}}, defaultMap, defaultMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHubWithCatalog(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
 	binding, err := h.Join(Hello{Create: true, MapID: "port", ModeID: "tdm"}, &testPeer{})
 	if err != nil {
 		t.Fatal(err)

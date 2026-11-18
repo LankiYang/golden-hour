@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapRaycast } from './maps/map-hud.js';
+import { prepareMapHud, mapRaycast } from './maps/map-hud.js';
 
 test('map HUD occlusion follows selected-map boxes, including parallel rays and ray exclusions', () => {
   const raycast = mapRaycast([
@@ -13,4 +13,27 @@ test('map HUD occlusion follows selected-map boxes, including parallel rays and 
   assert.equal(raycast(0, 4, 0, 1, 0, 0, 10), false);
   assert.equal(raycast(0, 1, 0, -1, 0, 0, 10), false);
   assert.deepEqual(raycast(10, 1, 0, -1, 0, 0, 10), { dist: 1 });
+});
+
+test('map preparation before the first native intro restores lazily created headings on leave', () => {
+  let heading = null;
+  const makeCanvas = () => ({width:100,ownerDocument:{createElement:makeCanvas},style:{},replaceWith(){}});
+  const originalCanvas = makeCanvas();
+  const map = {cv:[originalCanvas],wm:10,hm:10,minx:-5,minz:-5,zone:{title:'hotel',textContent:'原区域'},_plan(){},reset(){},update(){}};
+  const start = function() {
+    heading = {style:{},getAttribute:()=>null,removeAttribute(){this.style={};},setAttribute(){}};
+    return 42;
+  };
+  const hud = {map,update(){},matchStart:start,board(){},e:{intro:{querySelector:()=>heading}}};
+  const dispose = prepareMapHud({engine:{ctx:{hud,world:{}}},mapData:{mapId:'shipment',bounds:{minX:-16,maxX:16,minZ:-15,maxZ:15},colliders:[]},room:{mapName:'装卸货场'}});
+  assert.equal(heading,null);
+  assert.equal(hud.matchStart(),42);
+  assert.equal(heading.textContent,'装卸货场');
+  assert.equal(heading.style.textAlign,'center');
+  map.update(); assert.equal(map.zone.textContent,'装卸货场');
+  dispose(); dispose();
+  assert.equal(hud.matchStart,start);
+  assert.equal(map.cv[0],originalCanvas);
+  assert.equal(map.zone.textContent,'原区域');
+  assert.deepEqual(heading.style,{});
 });

@@ -138,6 +138,7 @@ for (const name of ['scene.glb', 'props.glb', 'world.json', 'gameplay.json']) {
 }
 await fs.writeFile(path.join(out, 'build.json'), JSON.stringify(report, null, 2) + '\n');
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'assets/maps/sublevel-07/2/manifest.json'), 'utf8'));
+manifest.name = '地下变电站';
 manifest.version = version;
 manifest.sceneAsset = `assets/maps/sublevel-07/${version}/scene.glb`;
 manifest.sceneSHA256 = report.assets['scene.glb'].sha256;

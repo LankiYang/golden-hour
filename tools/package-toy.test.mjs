@@ -81,6 +81,11 @@ test("Toy package serves complete public resources below a versioned path with a
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
+  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment']);
+  assert.ok(!names.some(name => name.startsWith('assets/maps/port/')), 'retired port assets must not ship');
+  const displayNames = await Promise.all(registry.maps.map(async map =>
+    (await (await fetch(new URL('./assets/maps/' + map.id + '/' + map.version + '/manifest.json', pageURL))).json()).name));
+  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场']);
   const prefix = `./assets/maps/sublevel-07/${registry.maps.find(ref => ref.id === 'sublevel-07').version}`;
   const manifest = await (await fetch(new URL(prefix + '/manifest.json', pageURL))).json();
   const model = Buffer.from(await (await fetch(new URL('./' + manifest.sceneAsset, pageURL))).arrayBuffer());

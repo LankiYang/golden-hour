@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "shipment",
+  "name": "装卸货场",
+  "version": "1",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/shipment/1/scene.glb",
+  "sceneBytes": 10968768,
+  "sceneSHA256": "b2bbad416be65f2c7b7f02b1bac2e29fa720b7026ac0d7a090a8f97423a8424e",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "87959f",
+    "fogColor": "87959f",
+    "fogDensity": 0.003
+  }
+}

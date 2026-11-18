@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "status": "planning-reference-only",
+  "reference": "Modern Warfare 2019 Shipment",
+  "source": "https://blog.activision.com/content/dam/atvi/activision/atvi-touchui/blog/callofduty/body/Shipment_Map.jpg",
+  "orientation": "north-up, as in the official tactical map; do not mix with the rotated aerial image",
+  "units": "estimated reference-image pixels, NOT world metres",
+  "sourceCrop": {"x":553,"y":170,"width":797,"height":752},
+  "boxes": [
+    {"id":"N0","rect":[325,4,147,53],"type":"unverified"},
+    {"id":"N1","rect":[325,57,147,59],"type":"single","open":["west"],"evidence":"official article: northern perimeter container entrance faces Container Wall"},
+    {"id":"W0","rect":[0,288,57,148],"type":"unverified"},
+    {"id":"W1","rect":[57,288,55,148],"type":"through","open":["north","south"],"evidence":"official article confirms a through container in Container Wall; tactical map shows end-door orientation"},
+    {"id":"E1","rect":[683,288,58,148],"type":"through","open":["north","south"],"evidence":"official article confirms a through container in Van; tactical map shows end-door orientation"},
+    {"id":"E0","rect":[741,288,56,148],"type":"unverified"},
+    {"id":"S1","rect":[325,608,147,57],"type":"single","open":["east"],"evidence":"official article: southern perimeter container entrance faces Van"},
+    {"id":"S0","rect":[325,665,147,56],"type":"unverified"},
+    {"id":"C-NW-1","rect":[218,222,147,57],"type":"unverified","group":"NW"},
+    {"id":"C-NW-2","rect":[218,279,147,57],"type":"unverified","group":"NW"},
+    {"id":"C-NE-1","rect":[432,217,147,57],"type":"unverified","group":"NE"},
+    {"id":"C-NE-2","rect":[432,274,147,57],"type":"unverified","group":"NE"},
+    {"id":"C-SW-1","rect":[211,396,147,55],"type":"unverified","group":"SW"},
+    {"id":"C-SW-2","rect":[211,451,147,60],"type":"unverified","group":"SW"},
+    {"id":"C-SE-1","rect":[432,404,147,57],"type":"unverified","group":"SE"},
+    {"id":"C-SE-2","rect":[432,461,147,57],"type":"unverified","group":"SE"}
+  ],
+  "stackReview": [
+    {"group":"NW","status":"official tactical map shows hatched/overhead geometry; layer heights and lower openings require further verification"},
+    {"group":"SW","status":"official tactical map shows dotted/overhead geometry; layer heights and lower openings require further verification"},
+    {"group":"SE","status":"official tactical map shows hatched/overhead geometry; layer heights and lower openings require further verification"}
+  ],
+  "limitations": ["Roof outlines do not establish ground-level accessibility.","Container dimensions and map metres have not been surveyed.","Unverified does not mean closed.","Small prop positions and exact stack counts are not yet fully inventoried."]
+}

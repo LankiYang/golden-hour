@@ -3,8 +3,17 @@
   "defaultMap": "hotel",
   "defaultMode": "tdm",
   "maps": [
-    { "id": "hotel", "version": "1" },
-    { "id": "sublevel-07", "version": "3" },
-    { "id": "port", "version": "1" }
+    {
+      "id": "hotel",
+      "version": "1"
+    },
+    {
+      "id": "sublevel-07",
+      "version": "4"
+    },
+    {
+      "id": "shipment",
+      "version": "1"
+    }
   ]
 }

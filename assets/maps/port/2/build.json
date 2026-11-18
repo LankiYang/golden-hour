@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "mapId": "port",
+  "version": "2",
+  "source": "user-supplied port_map.glb",
+  "sourceSHA256": "84f21300bed81cc7c4b2efcb58380695d642feefc59e8ba0c5436cec06298078",
+  "physicsSourceSHA256": "9e55b5200b088adaf8e1152da04efc0d3b25e236e6baf2dee96f81e23e084966",
+  "colliders": 558,
+  "navigationNodes": 2067,
+  "triangleCount": 934952,
+  "binaryGeometryAndTexturesPreserved": true,
+  "branding": {
+    "removedLabelTriangles": {
+      "几猫04号": 6,
+      "几猫撤离艇": 40,
+      "几猫船用制冷": 8,
+      "几猫040": 4,
+      "几猫": 8,
+      "几猫041": 8,
+      "几猫港区": 10
+    },
+    "removedTriangles": 84
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 14231764,
+      "sha256": "5d6dfc7359d1fe84d248f53463a49b75b1e894c3de847b94bfbc3498f2aa6e6d"
+    },
+    "world.json": {
+      "bytes": 164020,
+      "sha256": "e99379e273b507a30ea5f5454a8d51e789bc26da06ff6464169121db5a7a5d03"
+    },
+    "gameplay.json": {
+      "bytes": 420,
+      "sha256": "8bef5ae256df1b89031faf49050ebc6e8f0059aa3e89003208a9d25dd96ee6a5"
+    }
+  },
+  "compression": {
+    "profile": "lossless",
+    "originalSHA256": "dc5c00540343606df3963a0f7bf0b9f3b9006155a179c2e2e3c0fda00c887624",
+    "originalBytes": 14246644,
+    "geometryByteExact": true,
+    "pixelsByteExact": true,
+    "reducedTextureResolution": false,
+    "sourceMapVersion": "1"
+  }
+}

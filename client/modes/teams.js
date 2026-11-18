@@ -5,6 +5,23 @@ export function prepareTeamHud({ engine, room }) {
   const start = hud.matchStart, board = hud.board;
   const modeName = room.modeName || room.modeId;
   const mapName = room.mapName || room.mapId;
+  const menus = hud.menus;
+  const buildEnd = menus?.buildEnd;
+  const pauseHeading = menus?.pages.pause?.querySelector('.kicker');
+  const pauseRule = menus?.pages.pause?.querySelector('#p-board .sech span:last-child');
+  const savedLabels = [pauseHeading, pauseRule].map(node => node?.textContent);
+  const title = `${modeName} · ${mapName}`;
+  if (pauseHeading) pauseHeading.textContent = title;
+  if (pauseRule) pauseRule.textContent = room.scoreLimit > 0 ? `先到 ${room.scoreLimit} 分` : '限时团队作战';
+  if (buildEnd) menus.buildEnd = function(...args) {
+    const result = buildEnd.apply(this, args);
+    const heading = this.pages.end.querySelector('.e-k');
+    if (heading) heading.textContent = title;
+    const performanceTeam = this.pages.end.querySelector('.e-cols > .e-col:nth-child(2) > .sech span:last-child');
+    const team = teamLobby(room).find(entry => entry.id === args[1]?.player?.team);
+    if (performanceTeam && team) performanceTeam.textContent = team.name;
+    return result;
+  };
   hud.matchStart = function(...args) {
     const result = start.apply(this, args);
     const intro = this.e.intro;
@@ -19,7 +36,11 @@ export function prepareTeamHud({ engine, room }) {
     if (label) label.textContent = `${modeName} · ${mapName}`;
     return result;
   };
-  return () => { hud.matchStart = start; hud.board = board; };
+  return () => {
+    hud.matchStart = start; hud.board = board;
+    if (buildEnd) menus.buildEnd = buildEnd;
+    [pauseHeading, pauseRule].forEach((node, i) => { if (node) node.textContent = savedLabels[i]; });
+  };
 }
 
 export function teamLobby(room) {

@@ -644,10 +644,7 @@ func (h *Hub) Tick(now time.Time) {
 			}
 		}
 		for _, p := range r.Players {
-			p.History = append(p.History, History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
-			if len(p.History) > 16 {
-				p.History = p.History[len(p.History)-16:]
-			}
+			p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
 		}
 		if h.TickID%2 == 0 {
 			snapshot := h.snapshot(r)

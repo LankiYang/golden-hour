@@ -52,6 +52,14 @@ export function prepareMapHud({ engine, mapData, room }) {
   world.raycast = mapRaycast(mapData.colliders);
   const title = room.mapName || mapData.mapId;
   const zoneTitle = map.zone.title;
+  const zoneText = map.zone.textContent;
+  // The native intro is built lazily by matchStart, so there may be no
+  // heading at room preparation time. Save styles when the node exists.
+  const introStyles = new Map();
+  const saveIntroStyle = heading => {
+    if (heading && !introStyles.has(heading)) introStyles.set(heading, heading.getAttribute('style'));
+  };
+  saveIntroStyle(hud.e.intro.querySelector('.i-map'));
   map.update = function(...args) {
     const value = mapUpdate.apply(this, args);
     this.zone.textContent = title.split(' · ').at(-1);
@@ -67,8 +75,11 @@ export function prepareMapHud({ engine, mapData, room }) {
   hud.matchStart = function(...args) {
     const value = matchStart.apply(this, args);
     const heading = this.e.intro.querySelector('.i-map');
-    heading.textContent = title;
-    Object.assign(heading.style, { fontSize: 'clamp(20px, 4vw, 58px)', maxWidth: '88vw', textAlign: 'center' });
+    saveIntroStyle(heading);
+    if (heading) {
+      heading.textContent = title;
+      Object.assign(heading.style, { fontSize: 'clamp(20px, 4vw, 58px)', maxWidth: '88vw', textAlign: 'center' });
+    }
     return value;
   };
   let disposed = false;
@@ -79,6 +90,11 @@ export function prepareMapHud({ engine, mapData, room }) {
     canvases.forEach((canvas, i) => canvas.replaceWith(saved.cv[i]));
     Object.assign(map, saved);
     map.zone.title = zoneTitle;
+    map.zone.textContent = zoneText;
+    for (const [heading, style] of introStyles) {
+      if (style === null) heading.removeAttribute('style');
+      else heading.setAttribute('style', style);
+    }
     map.reset(); map._lay = true;
   };
 }
