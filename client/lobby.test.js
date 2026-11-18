@@ -4,7 +4,29 @@ import { RoomDirectory, joinHello } from "./lobby.js";
 
 const summary = { room: "ABCD1234", hostName: "干员", phase: "live", humans: 2, bots: 8, capacity: 10, joinable: true };
 function harness(options = {}) {
-  const sources = [], changes = [];
+  const sources = [], changes = [], timers = [];
+  let now = 0, nextTimer = 0;
+  const schedule = (callback, delay) => {
+    const id = ++nextTimer;
+    timers.push({ id, callback, at: now + delay, cancelled: false });
+    return id;
+  };
+  const cancelSchedule = (id) => {
+    const timer = timers.find((entry) => entry.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const advance = (duration) => {
+    const until = now + duration;
+    while (true) {
+      timers.sort((a, b) => a.at - b.at || a.id - b.id);
+      const index = timers.findIndex((timer) => !timer.cancelled && timer.at <= until);
+      if (index < 0) break;
+      const [timer] = timers.splice(index, 1);
+      now = timer.at;
+      timer.callback();
+    }
+    now = until;
+  };
   class Source {
     constructor(url, init) {
       this.url = url;
@@ -21,10 +43,14 @@ function harness(options = {}) {
     origin: "https://approved.test",
     pageURL: "https://toy.test/game/index.html?api-origin=https://evil.test",
     EventSource: Source,
+    retryDelays: [10, 20],
+    firstSnapshotTimeoutMs: 50,
+    schedule,
+    cancelSchedule,
     onChange: (change) => changes.push(change),
     ...options,
   });
-  return { directory, sources, changes };
+  return { directory, sources, changes, advance };
 }
 
 test("directory opens only when active, uses the HTML-approved origin and no credentials", () => {
@@ -69,39 +95,62 @@ test("leaving the hall or backgrounding cancels old callbacks; return requests a
   assert.equal(changes.at(-1).state, "ready");
 });
 
-test("directory failure clears stale rooms, exposes approved manual trust entry, and recovers on SSE updates", () => {
-  const { directory, sources, changes } = harness();
+test("directory retries connection failures twice and recovers when a retry receives the room snapshot", () => {
+  const { directory, sources, changes, advance } = harness();
   directory.setActive(true);
   sources[0].emit("rooms", { type: "rooms", rooms: [summary] });
   sources[0].emit("error");
-  assert.equal(changes.at(-1).state, "offline");
+  assert.equal(changes.at(-1).state, "loading");
+  assert.match(changes.at(-1).message, /1\/2/);
   assert.deepEqual(changes.at(-1).rooms, []);
-  assert.equal(changes.at(-1).trustURL, "https://approved.test/api/health");
-  assert.equal(sources[0].closed, 0, "native EventSource owns reconnection while visible");
-  sources[0].emit("rooms", { type: "rooms", rooms: [summary] });
+  assert.equal(sources[0].closed, 1);
+  advance(10);
+  assert.equal(sources.length, 2);
+  sources[1].emit("rooms", { type: "rooms", rooms: [summary] });
   assert.equal(changes.at(-1).state, "ready");
   assert.equal(changes.at(-1).trustURL, undefined);
+  sources[1].emit("error");
+  assert.match(changes.at(-1).message, /1\/2/, "success resets the retry budget for later disconnects");
+  advance(10);
+  assert.equal(sources.length, 3);
+  sources[2].emit("rooms", { type: "rooms", rooms: [summary] });
+  assert.deepEqual(changes.at(-1), { state: "ready", rooms: [summary] });
 });
 
-test("manual retry replaces the source without allowing stale updates, and never opens while inactive", () => {
-  const { directory, sources, changes } = harness();
+test("two failed automatic retries report offline and manual retry starts a fresh budget", () => {
+  const { directory, sources, changes, advance } = harness();
   directory.retry();
   assert.equal(sources.length, 0);
   directory.setActive(true);
-  directory.retry();
-  assert.equal(sources[0].closed, 1);
+  sources[0].emit("error");
+  advance(10);
   assert.equal(sources.length, 2);
+  sources[1].emit("error");
+  advance(20);
+  assert.equal(sources.length, 3);
+  sources[2].emit("error");
+  assert.equal(changes.at(-1).state, "offline");
+  assert.match(changes.at(-1).message, /重试 2 次/);
+  assert.equal(changes.at(-1).trustURL, "https://approved.test/api/health");
+  advance(1000);
+  assert.equal(sources.length, 3, "the browser must not keep reconnecting after the two retries");
+
+  directory.retry();
+  assert.equal(sources[2].closed, 1);
+  assert.equal(sources.length, 4);
+  sources[3].emit("error");
+  assert.match(changes.at(-1).message, /1\/2/);
+  assert.equal(sources[0].closed, 1);
   sources[0].emit("error");
   sources[0].emit("rooms", { type: "rooms", rooms: [summary] });
-  assert.deepEqual(changes.at(-1), { state: "loading", rooms: [] });
-  sources[1].emit("rooms", { type: "rooms", rooms: [summary] });
-  assert.equal(changes.at(-1).state, "ready");
+  assert.match(changes.at(-1).message, /1\/2/);
   directory.setActive(false);
   directory.retry();
-  assert.equal(sources.length, 2);
+  advance(100);
+  assert.equal(sources.length, 4, "leaving the hall cancels queued retries");
 });
 
-test("bad origin, unsupported EventSource and malformed summaries fail without inventing an empty hall", () => {
+test("bad origin and unsupported EventSource fail immediately without inventing an empty hall", () => {
   const invalid = harness({ origin: "https://user:secret@evil.test" });
   invalid.directory.setActive(true);
   assert.equal(invalid.sources.length, 0);
@@ -110,14 +159,52 @@ test("bad origin, unsupported EventSource and malformed summaries fail without i
   const unsupported = harness({ EventSource: null });
   unsupported.directory.setActive(true);
   assert.equal(unsupported.changes.at(-1).state, "offline");
-  const { directory, sources, changes } = harness();
+});
+
+test("a room snapshot timeout retries twice before reporting offline", () => {
+  const { directory, sources, changes, advance } = harness();
   directory.setActive(true);
-  for (const rooms of [null, [{ ...summary, capacity: 256 }], [{ ...summary, humans: 0 }], [{ ...summary, room: "<script>" }]]) {
-    sources[0].emit("rooms", { type: "rooms", rooms });
-    assert.equal(changes.at(-1).state, "offline");
-  }
-  sources[0].emit("rooms", { type: "rooms", rooms: [] });
+  advance(50);
+  assert.match(changes.at(-1).message, /1\/2/);
+  advance(10);
+  advance(50);
+  assert.match(changes.at(-1).message, /2\/2/);
+  advance(20);
+  assert.equal(sources.length, 3);
+  advance(50);
+  assert.equal(changes.at(-1).state, "offline");
+  assert.match(changes.at(-1).message, /等待房间列表超时/);
+});
+
+test("a valid snapshot cancels its timeout and manual refresh cancels the pending retry", () => {
+  const { directory, sources, changes, advance } = harness();
+  directory.setActive(true);
+  advance(49);
+  sources[0].emit("rooms", { type: "rooms", rooms: [summary] });
+  advance(1000);
+  assert.equal(sources.length, 1);
   assert.equal(changes.at(-1).state, "ready");
+  sources[0].emit("error");
+  directory.retry();
+  assert.equal(sources.length, 2);
+  sources[1].emit("rooms", { type: "rooms", rooms: [] });
+  advance(1000);
+  assert.equal(sources.length, 2, "manual refresh must not race an abandoned retry");
+  assert.deepEqual(changes.at(-1), { state: "ready", rooms: [] });
+});
+
+test("malformed room summaries are rejected and retried instead of being shown as an empty hall", () => {
+  const { directory, sources, changes, advance } = harness();
+  directory.setActive(true);
+  sources[0].emit("rooms", { type: "rooms", rooms: [{ ...summary, capacity: 256 }] });
+  assert.equal(changes.at(-1).state, "loading");
+  advance(10);
+  sources[1].emit("rooms", { type: "rooms", rooms: [{ ...summary, humans: 0 }] });
+  advance(20);
+  sources[2].emit("rooms", { type: "rooms", rooms: [{ ...summary, room: "<script>" }] });
+  assert.equal(changes.at(-1).state, "offline");
+  sources[2].emit("rooms", { type: "rooms", rooms: [] });
+  assert.equal(changes.at(-1).state, "offline", "events from a failed source are ignored");
 });
 
 test("entry creates public rooms and joins only the room selected in the hall", () => {

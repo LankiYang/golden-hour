@@ -444,7 +444,7 @@ function finishMatchLoading() {
 }
 function renderDirectory({ state, rooms, message, trustURL }) {
   label("online-directory-status", state === "loading"
-    ? "正在获取公开房间…"
+    ? message || "正在获取公开房间…"
     : state === "offline" ? message
       : rooms.length ? `${rooms.length} 个公开房间 · 实时更新` : "暂无公开房间。点击快速加入，自动创建并立即开战。");
   visible("online-directory-trust", !!trustURL);
