@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Engine } from "./engine.js";
 import { STEP, SPRINT, CROUCH, SLIDE, JUMP } from "./simulation.js";
+import { World } from './simulation.js';
+import { Vector3 } from 'three';
 
 function fixture() {
   const vector = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } });
@@ -40,6 +42,48 @@ function fixture() {
   return { engine, p, ars, snapshot };
 }
 
+test('online traces stop at cover and never predict damage or hit markers', () => {
+  const engine = new Engine({ id: 1 });
+  const calls = [];
+  const player = engine.player = { pos: new Vector3(), team: 0, alive: true };
+  const enemy = { pos: new Vector3(0, 0, -10), team: 1, alive: true, e: { h: 1.8 } };
+  engine.world = new World([{ min: [-2, 0, -6], max: [2, 3, -5], surf: 'metal' }]);
+  engine.ctx = { match: { actors: [player, enemy] },
+    fx: { tracer: (_, end) => calls.push(['trace', end.clone()]), impact: (surf, point, normal, floor) => calls.push(['wall', surf, point.clone(), normal.clone(), floor]) },
+    audio: { impact: surf => calls.push(['sound', surf]) },
+    hud: { hit() { throw Error('a cosmetic trace cannot confirm damage'); } } };
+  const origin = new Vector3(0, 1.62, 0), dir = new Vector3(0, 0, -1);
+  engine.shotFeedback(player, origin, dir, origin, 140);
+  assert.equal(calls[0][1].z, -5);
+  assert.deepEqual(calls[1].slice(0, 2), ['wall', 'metal']);
+  assert.equal(calls[1][3].z, 1);
+  assert.ok(Number.isFinite(calls[1][4]));
+  enemy.pos.z = -3; calls.length = 0;
+  engine.shotFeedback(player, origin, dir, origin, 140);
+  assert.equal(calls.length, 1, 'do not put wall effects behind a visible actor');
+  assert.equal(calls[0][1].z, -2.7);
+});
+
+test('authoritative damage restores native flesh/body feedback and keeps confirmations local to the shooter', () => {
+  const engine = new Engine({ id: 1 });
+  const calls = [];
+  engine.player = { pos: new Vector3() };
+  engine.ctx = {
+    fx: { impact: (surface, point) => calls.push(['impact', surface, point.toArray()]), bodyHit: (point, dir, dead, head) => calls.push(['body', point.toArray(), dir.toArray(), dead, head]) },
+    audio: { impact: surface => calls.push(['sound', surface]) }, hud: { hit: (...args) => calls.push(['marker', ...args]) },
+  };
+  const event = { type: 'damage', id: 2, attacker: 1, weapon: 'ar', hp: 0, head: true, point: [0, 1.63, -5], dir: [0, 0, -1] };
+  engine.applyEvent(event);
+  assert.deepEqual(calls, [['impact', 'flesh', event.point], ['body', event.point, event.dir, true, true], ['sound', 'flesh'], ['marker', true, false, false]]);
+  calls.length = 0;
+  engine.applyEvent({ ...event, attacker: 3 });
+  assert.equal(calls.some(call => call[0] === 'marker'), false);
+  assert.equal(calls.some(call => call[0] === 'body'), true);
+  calls.length = 0;
+  engine.applyEvent({ ...event, point: [NaN, 0, 0], dir: [Infinity, 0, 0], attacker: 3 });
+  assert.equal(calls.length, 0, 'invalid/unknown contacts cannot send NaNs into particles');
+});
+
 test("round-end marks the game over before unlocking the pointer", () => {
   const engine = new Engine({ id: 1 });
   engine.active = true;
@@ -53,6 +97,21 @@ test("round-end marks the game over before unlocking the pointer", () => {
 
   assert.equal(engine.gh.G.state, "over");
   assert.equal(engine.input.keys.size, 0);
+});
+
+test("deploy preserves the server countdown and does not unlock gameplay early", () => {
+  const engine = new Engine({ id: 1 });
+  engine.active = true;
+  engine.phase = "countdown";
+  engine.gh = { G: { state: "menu" } };
+  engine.ctx = { audio: { init() {}, music: { menu() {} } }, hud: { show() {} }, match: {} };
+  engine.input = { locked: true };
+
+  engine.deploy();
+
+  assert.equal(engine.gh.G.state, "playing");
+  assert.equal(engine.ctx.match.state, "countdown");
+  assert.equal(engine.ctx.match.live, false);
 });
 
 test("combat events wait for the first snapshot to create remote actors", () => {
@@ -231,6 +290,20 @@ test("late snapshots cannot retain removed rigs and native disposal preserves sh
     assert.equal(engine.remotes.size, 0);
   }
   assert.equal(disposed, 200);
+});
+
+test("room map metadata replaces the client prediction collision world by version", () => {
+  const { engine } = fixture();
+  engine.world = { bounds: { minX: -31, maxX: 31, minZ: -24, maxZ: 25 } };
+  const mapData = {
+    mapId: "warehouse", version: "2", bounds: { minX: -12, maxX: 12, minZ: -8, maxZ: 8 },
+    colliders: [{ min: [-12, -1, -8], max: [12, 0, 8], noMove: false, noRay: false }], nodes: [],
+  };
+  engine.setRoom({ phase: "lobby", mapId: "warehouse", mapVersion: "2", players: [] }, mapData);
+  assert.equal(engine.mapId, "warehouse");
+  assert.equal(engine.mapVersion, "2");
+  assert.deepEqual(engine.world.bounds, mapData.bounds);
+  assert.equal(engine.world.colliders.length, 1);
 });
 
 test("snapshot team changes replace and dispose the old team rig", () => {

@@ -23,11 +23,14 @@ type Peer interface {
 type Hello struct {
 	Type       string `json:"type"`
 	Name       string `json:"name"`
+	UID        string `json:"uid"`
 	Room       string `json:"room"`
 	Resume     string `json:"resume"`
 	Create     bool   `json:"create"`
 	Quick      bool   `json:"quick"`
 	Difficulty string `json:"difficulty"`
+	MapID      string `json:"mapId"`
+	ModeID     string `json:"modeId"`
 }
 type Command struct {
 	Type   string  `json:"type"`
@@ -67,6 +70,7 @@ type History struct {
 type Player struct {
 	ID                                                           uint32
 	Name                                                         string
+	UID                                                          string
 	Team                                                         int
 	Token                                                        string
 	Peer                                                         Peer
@@ -87,39 +91,89 @@ type Player struct {
 	History                                                      []History
 }
 type Room struct {
-	ID         string
-	Host       uint32
-	Players    map[uint32]*Player
-	Phase      string
-	Round      uint64
-	Scores     [2]int
-	Winner     int
-	EndAt      float64
-	TimeLimit  float64
-	ScoreLimit int
-	Difficulty string
-	Created    time.Time
+	ID           string
+	Map          *MapDefinition
+	Mode         ModeRuntime
+	Capacity     int
+	Host         uint32
+	StartPolicy  RoomStartPolicy
+	Players      map[uint32]*Player
+	Phase        string
+	Round        uint64
+	Scores       [2]int
+	Winner       int
+	WinnerPlayer uint32
+	EndAt        float64
+	TimeLimit    float64
+	ScoreLimit   int
+	Difficulty   string
+	Created      time.Time
 }
 type Binding struct {
 	Room       string
 	ID         uint32
 	Generation uint64
+	UID        string
 }
 type Hub struct {
 	sync.Mutex
-	World    *World
-	Rooms    map[string]*Room
-	nextID   uint32
-	TickID   uint32
-	Started  time.Time
-	Now      float64
-	MaxRooms int
-	lobby    map[string]RoomSummary
-	watchers map[chan struct{}]struct{}
+	World       *World
+	Catalog     *Catalog
+	Rooms       map[string]*Room
+	nextID      uint32
+	TickID      uint32
+	Started     time.Time
+	Now         float64
+	MaxRooms    int
+	RequireUID  bool
+	lobby       map[string]RoomSummary
+	watchers    map[chan struct{}]struct{}
+	bans        map[string]BanEntry
+	uidSessions map[string]int
+	banFile     string
 }
 
 func NewHub(w *World) *Hub {
-	return &Hub{World: w, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{})}
+	h := &Hub{World: w, Catalog: DefaultCatalog(w), Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{}), bans: make(map[string]BanEntry), uidSessions: make(map[string]int)}
+	return h
+}
+func NewHubWithCatalog(catalog *Catalog) (*Hub, error) {
+	if catalog == nil {
+		return nil, errors.New("game catalog is required")
+	}
+	mapDefinition, ok := catalog.Map(catalog.DefaultMap)
+	if !ok || mapDefinition.World == nil {
+		return nil, errors.New("default map is unavailable")
+	}
+	mode, _, ok := catalog.NewMode(catalog.DefaultMode)
+	if !ok {
+		return nil, errors.New("default mode is unavailable")
+	}
+	if err := mode.ValidateMap(mapDefinition); err != nil {
+		return nil, fmt.Errorf("default map and mode are incompatible: %w", err)
+	}
+	return &Hub{World: mapDefinition.World, Catalog: catalog, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{}), bans: make(map[string]BanEntry), uidSessions: make(map[string]int)}, nil
+}
+func (h *Hub) world(r *Room) *World {
+	if r != nil && r.Map != nil && h.Catalog != nil && r.Map.ID == h.Catalog.DefaultMap && h.World != nil {
+		return h.World
+	}
+	if r != nil && r.Map != nil && r.Map.World != nil {
+		return r.Map.World
+	}
+	return h.World
+}
+func (h *Hub) mapSpawns(r *Room) []Spawn {
+	if r != nil && r.Map != nil && len(r.Map.Spawns) > 0 {
+		return r.Map.Spawns
+	}
+	return Spawns
+}
+func (h *Hub) mode(r *Room) ModeRuntime {
+	if r != nil && r.Mode != nil {
+		return r.Mode
+	}
+	return TeamDeathmatch{}
 }
 func randomToken(n int) string {
 	b := make([]byte, n)
@@ -154,6 +208,20 @@ func cleanName(s string) string {
 func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	h.Lock()
 	defer h.Unlock()
+	uid, err := normalizeUID(hello.UID)
+	if err != nil {
+		return Binding{}, err
+	}
+	h.ensureIdentityState()
+	if h.RequireUID && uid == "" {
+		return Binding{}, errors.New("未读取到 B站 Toy SDK UID，请在 B站 Toy 页面登录后重试")
+	}
+	if uid != "" && h.banActiveLocked(uid, time.Now()) {
+		return Binding{}, errors.New("该账号已被封禁")
+	}
+	if hello.Resume == "" && uid != "" && h.uidSessions[uid] > 0 {
+		return Binding{}, errors.New("该账号已有连接，请先恢复或退出原有会话")
+	}
 	id := strings.ToUpper(strings.TrimSpace(hello.Room))
 	room := h.Rooms[id]
 	if hello.Resume != "" {
@@ -175,7 +243,13 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				if p.Bot || p.Token != hello.Resume || (p.Peer == nil && time.Since(p.Disconnected) > 20*time.Second) {
 					continue
 				}
+				if p.UID != uid || (h.RequireUID && uid == "") {
+					return Binding{}, errors.New("会话身份不匹配，请重新加入房间")
+				}
 				old := p.Peer
+				if old == nil && uid != "" {
+					h.uidSessions[uid]++
+				}
 				p.Generation++
 				p.Peer = peer
 				p.Disconnected = time.Time{}
@@ -188,13 +262,13 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				h.migrate(room)
 				h.welcome(room, p)
 				h.broadcastRoom(room)
-				return Binding{room.ID, p.ID, p.Generation}, nil
+				return Binding{Room: room.ID, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 			}
 		}
 		return Binding{}, errors.New("会话已过期，请重新加入房间")
 	}
 	if hello.Quick {
-		room = h.quickRoom()
+		room = h.quickRoom(hello.MapID, hello.ModeID)
 		if room != nil {
 			id = room.ID
 		}
@@ -209,34 +283,64 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				break
 			}
 		}
-		room = &Room{ID: id, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: 480, ScoreLimit: 40, Difficulty: botDifficultyName(hello.Difficulty)}
+		if h.Catalog == nil {
+			return Binding{}, errors.New("游戏地图目录未配置")
+		}
+		mapID, modeID := hello.MapID, hello.ModeID
+		if mapID == "" {
+			mapID = h.Catalog.DefaultMap
+		}
+		if modeID == "" {
+			modeID = h.Catalog.DefaultMode
+		}
+		mapDefinition, ok := h.Catalog.Map(mapID)
+		if !ok || mapDefinition.World == nil {
+			return Binding{}, errors.New("所选地图不可用")
+		}
+		mode, _, ok := h.Catalog.NewMode(modeID)
+		if !ok {
+			return Binding{}, errors.New("所选模式不可用")
+		}
+		if err := mode.ValidateMap(mapDefinition); err != nil {
+			return Binding{}, fmt.Errorf("地图不支持所选模式：%w", err)
+		}
+		rules := mode.Rules()
+		policy := StartByHost
+		if hello.Quick {
+			policy = StartAutomatic
+		}
+		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, StartPolicy: policy, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: botDifficultyName(hello.Difficulty)}
 		h.Rooms[id] = room
 	}
 	if room == nil {
 		return Binding{}, errors.New("房间已结束，请刷新大厅后选择其他房间")
 	}
-	if humanCount(room) >= 10 {
-		return Binding{}, errors.New("房间已满（最多 10 人）")
+	if humanCount(room) >= room.Capacity {
+		return Binding{}, fmt.Errorf("房间已满（最多 %d 人）", room.Capacity)
 	}
-	counts := [2]int{}
+	rules := h.mode(room).Rules()
+	counts := make([]int, rules.TeamCount)
 	for _, p := range room.Players {
-		if !p.Bot {
+		if !p.Bot && p.Team >= 0 && p.Team < len(counts) {
 			counts[p.Team]++
 		}
 	}
-	team := 0
-	if counts[0] > counts[1] {
-		team = 1
+	team := h.mode(room).AssignTeam(counts)
+	if team < -1 || team > 254 {
+		return Binding{}, errors.New("模式返回了无效的队伍编号")
 	}
 	for id, q := range room.Players {
-		if q.Bot && q.Team == team {
+		if q.Bot && team >= 0 && q.Team == team {
 			delete(room.Players, id)
 			break
 		}
 	}
 	h.nextID++
-	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
+	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
 	room.Players[p.ID] = p
+	if uid != "" {
+		h.uidSessions[uid]++
+	}
 	if room.Host == 0 {
 		room.Host = p.ID
 	}
@@ -247,14 +351,14 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
-	if room.Phase == "lobby" || room.Phase == "over" {
+	if room.StartPolicy == StartAutomatic && (room.Phase == "lobby" || room.Phase == "over") {
 		h.startRound(room)
 	}
 	h.broadcastRoom(room)
-	return Binding{id, p.ID, p.Generation}, nil
+	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
-	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "weapons": Weapons})
+	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": Weapons})
 	p.Peer.Send(h.roomEvent(r))
 }
 func (h *Hub) roomEvent(r *Room) Event {
@@ -268,7 +372,9 @@ func (h *Hub) roomEvent(r *Room) Event {
 		p := r.Players[uint32(id)]
 		players = append(players, Event{"id": p.ID, "name": p.Name, "team": p.Team, "ready": p.Ready, "connected": p.Peer != nil || p.Bot, "bot": p.Bot, "kills": p.Kills, "deaths": p.Deaths, "score": p.Score})
 	}
-	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "phase": r.Phase, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": botDifficultyName(r.Difficulty)}
+	mode := h.mode(r)
+	state := mode.Snapshot(r)
+	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": botDifficultyName(r.Difficulty)}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
 	for _, p := range r.Players {
@@ -300,6 +406,7 @@ func (h *Hub) Disconnect(b Binding) {
 		return
 	}
 	p.Peer = nil
+	h.releaseUIDSessionLocked(p)
 	p.Disconnected = time.Now()
 	p.Input = Input{}
 	h.migrate(r)
@@ -324,6 +431,7 @@ func (h *Hub) Leave(b Binding) {
 		return
 	}
 	delete(r.Players, p.ID)
+	h.releaseUIDSessionLocked(p)
 	h.fillBots(r)
 	h.migrate(r)
 	h.broadcastRoom(r)
@@ -363,10 +471,10 @@ func (h *Hub) Handle(b Binding, c Command) {
 	fail := func(s string) { p.Peer.Send(Event{"type": "error", "message": s}) }
 	switch c.Type {
 	case "ready":
-		// Compatibility command for starting another public round. There is no
-		// private-room ready barrier; any member can request the next round.
-		if c.Ready && (r.Phase == "lobby" || r.Phase == "over") {
-			h.startRound(r)
+		// Readiness never grants start authority. Older clients sending this
+		// command cannot bypass the host's explicit start action.
+		if r.Phase == "lobby" || r.Phase == "over" {
+			p.Ready = c.Ready
 			h.broadcastRoom(r)
 		}
 	case "team":
@@ -374,7 +482,8 @@ func (h *Hub) Handle(b Binding, c Command) {
 			fail("对局中不能换队")
 			return
 		}
-		if c.Team < 0 || c.Team > 1 {
+		rules := h.mode(r).Rules()
+		if c.Team < 0 || c.Team >= rules.TeamCount {
 			return
 		}
 		n := 0
@@ -383,7 +492,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 				n++
 			}
 		}
-		if c.Team != p.Team && n >= 5 {
+		if c.Team != p.Team && n >= rules.TeamSize {
 			fail("该队伍已满")
 			return
 		}
@@ -413,7 +522,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 		}
 	case "reload":
 		w := Weapons[p.Weapon]
-		if p.Alive && r.Phase == "live" && p.ReloadAt == 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
+		if p.Alive && h.mode(r).Active(r) && p.ReloadAt == 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
 			p.ReloadAt = h.Now + w.Reload
 			p.FireAt = p.ReloadAt
 			h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": w.Reload})
@@ -427,6 +536,9 @@ func (h *Hub) Handle(b Binding, c Command) {
 			p.Peer.Send(Event{"type": "pong", "nonce": c.Nonce, "tick": h.TickID})
 		}
 	default:
+		if h.mode(r).HandleCommand(h, r, p, c) {
+			return
+		}
 		fail("未知指令")
 	}
 }
@@ -437,6 +549,10 @@ func (h *Hub) startRound(r *Room) {
 	r.Winner = -1
 	r.Phase = "countdown"
 	r.EndAt = h.Now + 3
+	// Old-round positions must not reserve the new round's spawn points.
+	for _, q := range r.Players {
+		q.Alive = false
+	}
 	for _, q := range r.Players {
 		q.Kills = 0
 		q.Deaths = 0
@@ -445,6 +561,7 @@ func (h *Hub) startRound(r *Room) {
 		q.History = nil
 		h.spawn(r, q)
 	}
+	h.mode(r).OnRoundStart(h, r)
 	h.broadcast(r, Event{"type": "round-start", "round": r.Round, "countdown": 3})
 }
 func (h *Hub) spawn(r *Room, p *Player) {
@@ -452,23 +569,13 @@ func (h *Hub) spawn(r *Room, p *Player) {
 	h.broadcastSpawn(r, p)
 }
 func (h *Hub) spawnState(r *Room, p *Player) {
-	best := Spawns[0]
-	value := -math.MaxFloat64
-	for i, s := range Spawns {
-		if s.Team != p.Team || h.World.blocked(s.Pos.Add(Vec{0, .015, 0}), 1.8) {
-			continue
+	best, ok := h.mode(r).ChooseSpawn(h, r, p)
+	if !ok {
+		spawns := h.mapSpawns(r)
+		if len(spawns) == 0 {
+			return
 		}
-		distance := 100.0
-		for _, q := range r.Players {
-			if q.ID != p.ID && q.Alive && q.Team != p.Team {
-				distance = math.Min(distance, math.Hypot(q.Motion.Pos.X-s.Pos.X, q.Motion.Pos.Z-s.Pos.Z))
-			}
-		}
-		score := distance + float64((int(h.TickID)+int(p.ID)+i)%7)*.1
-		if score > value {
-			value = score
-			best = s
-		}
+		best = spawns[0]
 	}
 	p.Motion = Motion{Pos: best.Pos.Add(Vec{0, .01, 0}), Ground: true}
 	p.Yaw = best.Yaw
@@ -505,6 +612,7 @@ func (h *Hub) Tick(now time.Time) {
 		for pid, p := range r.Players {
 			if !p.Bot && p.Peer == nil && now.Sub(p.Disconnected) > 20*time.Second {
 				delete(r.Players, pid)
+				h.releaseUIDSessionLocked(p)
 				changed = true
 			}
 		}
@@ -518,6 +626,7 @@ func (h *Hub) Tick(now time.Time) {
 			h.migrate(r)
 			h.broadcastRoom(r)
 		}
+		h.mode(r).Tick(h, r)
 		if r.Phase == "countdown" && h.Now >= r.EndAt {
 			r.Phase = "live"
 			r.EndAt = h.Now + r.TimeLimit
@@ -527,7 +636,7 @@ func (h *Hub) Tick(now time.Time) {
 			h.broadcast(r, Event{"type": "live"})
 			h.broadcastRoom(r)
 		}
-		if r.Phase == "live" {
+		if h.mode(r).Active(r) {
 			for _, p := range r.Players {
 				if !p.Alive {
 					if p.RespawnAt > 0 && h.Now >= p.RespawnAt {
@@ -544,7 +653,7 @@ func (h *Hub) Tick(now time.Time) {
 					in.Right = 0
 					in.Buttons = 0
 				}
-				h.World.Move(&p.Motion, in)
+				h.world(r).Move(&p.Motion, in)
 				if p.Motion.Pos.Y < -7 {
 					h.kill(r, p, nil, false)
 					continue
@@ -563,15 +672,12 @@ func (h *Hub) Tick(now time.Time) {
 					p.ReloadAt = 0
 				}
 			}
-			if h.Now >= r.EndAt {
+			if h.Now >= r.EndAt || h.mode(r).ShouldEnd(r) {
 				h.end(r)
 			}
 		}
 		for _, p := range r.Players {
-			p.History = append(p.History, History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
-			if len(p.History) > 16 {
-				p.History = p.History[len(p.History)-16:]
-			}
+			p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
 		}
 		if h.TickID%2 == 0 {
 			snapshot := h.snapshot(r)
@@ -590,7 +696,7 @@ func (h *Hub) shoot(r *Room, p *Player, c Command) {
 // Only the server's AI calls this with native bot ballistics. Human commands
 // retain their existing weapon authority and cannot supply damage/spread rules.
 func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *botWeapon, botSpread, damageScale float64) {
-	if r.Phase != "live" || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || p.ReloadAt > 0 || h.Now+1e-6 < p.FireAt || p.Ammo[p.Weapon] <= 0 {
+	if !h.mode(r).Active(r) || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || p.ReloadAt > 0 || h.Now+1e-6 < p.FireAt || p.Ammo[p.Weapon] <= 0 {
 		return
 	}
 	p.Ammo[p.Weapon]--
@@ -617,7 +723,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 	// Rewind target hitboxes at most 200 ms; shooter origin always comes from the server.
 	tick := h.rewindTick(c.Tick)
 	for pellet := 0; pellet < w.Pellets; pellet++ {
-		if r.Phase != "live" {
+		if !h.mode(r).Active(r) {
 			break
 		}
 		d := dir
@@ -639,11 +745,11 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			d = d.Add(Vec{math.Cos(angle) * radius, math.Sin(angle) * radius, 0})
 			d = d.Mul(1 / math.Sqrt(d.Dot(d)))
 		}
-		limit := h.World.Ray(origin, d, w.Range)
+		limit := h.world(r).Ray(origin, d, w.Range)
 		var victim *Player
 		head := false
 		for _, q := range r.Players {
-			if q.ID == p.ID || q.Team == p.Team || !q.Alive || h.Now < q.ProtectedUntil {
+			if q.ID == p.ID || h.mode(r).Friendly(p, q) || !q.Alive || h.Now < q.ProtectedUntil {
 				continue
 			}
 			state := q.atTick(tick)
@@ -680,7 +786,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			if native == nil && limit > 25 {
 				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
-			h.damage(r, victim, p, damage, head, w.ID)
+			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
 		}
 	}
 }
@@ -696,7 +802,12 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	victim.HP = 0
 	victim.Deaths++
 	victim.ReloadAt = 0
-	victim.RespawnAt = h.Now + 3
+	delay, respawns := h.mode(r).RespawnDelay(h, r, victim)
+	if respawns {
+		victim.RespawnAt = h.Now + math.Max(0, delay)
+	} else {
+		victim.RespawnAt = 0
+	}
 	victim.Motion.Vel = Vec{}
 	killerID := uint32(0)
 	kills := 0
@@ -705,12 +816,10 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 		killer.Kills++
 		kills = killer.Kills
 		killer.Score += 100
-		r.Scores[killer.Team]++
-	} else {
-		r.Scores[1-victim.Team]++
 	}
+	h.mode(r).OnElimination(h, r, victim, killer, head, weapon)
 	h.broadcast(r, Event{"type": "kill", "round": r.Round, "kills": kills, "killer": killerID, "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores})
-	if r.Scores[0] >= r.ScoreLimit || r.Scores[1] >= r.ScoreLimit {
+	if h.mode(r).ShouldEnd(r) {
 		h.end(r)
 	}
 }
@@ -719,16 +828,12 @@ func (h *Hub) end(r *Room) {
 		return
 	}
 	r.Phase = "over"
-	r.Winner = -1
-	if r.Scores[0] > r.Scores[1] {
-		r.Winner = 0
-	} else if r.Scores[1] > r.Scores[0] {
-		r.Winner = 1
-	}
+	outcome := h.mode(r).Outcome(r)
+	r.Winner, r.WinnerPlayer = outcome.WinnerTeam, outcome.WinnerPlayer
 	for _, p := range r.Players {
 		p.Ready = p.Bot
 	}
-	h.broadcast(r, Event{"type": "round-end", "round": r.Round, "winner": r.Winner, "scores": r.Scores})
+	h.broadcast(r, Event{"type": "round-end", "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": h.mode(r).Snapshot(r)})
 	h.broadcastRoom(r)
 }
 func (h *Hub) Info() Event {

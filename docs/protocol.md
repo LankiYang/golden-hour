@@ -11,6 +11,29 @@ Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1
 5. Datagram input contains intent only. The 60 Hz server clock advances simulation; additional packets do not advance time. At 30 Hz a new snapshot replaces any older pending snapshot instead of blocking the tick.
 6. Disconnects retain human seats for 20 seconds and AI controls them during that grace period. Resume increments the binding generation, so an older connection's disconnect cannot remove the restored player.
 
+## Online identity and admission
+
+The initial `hello` may include a `uid` supplied by the B站 Toy SDK profile. The
+browser never derives this value from a nickname, URL, query string, or local
+storage. Production servers start with `-require-uid=true`, so an unauthenticated
+standalone page can still use training but cannot join an online room. A resume
+must present the same UID that created the seat; one UID cannot hold two active
+sessions. The server normalizes and bounds the value, checks the persistent ban
+list before joining, and applies per-IP and per-UID handshake rate limits to both
+WebTransport and WebRTC.
+
+The UID is an admission key, not a cryptographic proof. A custom client that can
+reach the endpoint could still submit a fabricated UID. Strong account
+authenticity requires a future server-verifiable B站 ticket or signed assertion;
+the current controls prevent accidental identity changes, duplicate sessions,
+and repeat abuse without pretending to provide that missing proof.
+
+Administrators can optionally set `-admin-token` / `GH_ADMIN_TOKEN` and
+`-ban-file`. The bearer-protected endpoints are `POST /api/admin/kick`,
+`POST /api/admin/ban`, `POST /api/admin/unban`, and `GET /api/admin/bans`.
+`durationSeconds: 0` creates a permanent ban; a positive value creates an
+expiring ban. Ban writes use a temporary file and an atomic rename.
+
 ## Browser interoperability and deadlines
 
 The server advertises nonzero `SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI` (`0x2b65`), `SETTINGS_WT_INITIAL_MAX_STREAMS_UNI` (`0x2b64`) and `SETTINGS_WT_INITIAL_MAX_DATA` (`0x2b61`), in addition to `SETTINGS_WT_MAX_SESSIONS`. Initial session limits are 4 bidirectional streams, 4 unidirectional streams and 256 KiB of incoming data. QUIC connection limits alone do not grant session credit: Safari can complete the CONNECT handshake but wait indefinitely before opening the room stream if session credit is absent. Peers without session flow control retain the library's legacy behavior.

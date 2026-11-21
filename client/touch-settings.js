@@ -43,7 +43,8 @@ export function installTouchSettings({ menus, controls }) {
     const key = document.createElement("button");
     key.className = "touch-layout-key";
     key.dataset.control = id;
-    key.textContent = label;
+    key.dataset.label = label;
+    key.textContent = label.slice(0, 2);
     key.setAttribute("aria-label", `调整${label}位置`);
     key.setAttribute("aria-pressed", "false");
     screen.append(key);
@@ -65,6 +66,9 @@ export function installTouchSettings({ menus, controls }) {
       key.style.left = `${rect.left * scale}px`;
       key.style.top = `${rect.top * scale}px`;
       key.style.width = key.style.height = `${rect.size * scale}px`;
+      const diameter = rect.size * scale;
+      key.textContent = Array.from(key.dataset.label).slice(0, diameter < 24 ? 1 : 2).join("");
+      key.style.fontSize = `${Math.max(8, Math.min(12, diameter * 0.24))}px`;
       key.style.setProperty("--control-opacity", item.opacity);
       key.setAttribute("aria-pressed", String(id === selected));
     }

@@ -98,16 +98,25 @@ func live(h *Hub, r *Room) {
 }
 func TestRoomAuthorityAndLifecycle(t *testing.T) {
 	h, a, b, r := pair(t)
-	if r.Phase != "countdown" {
-		t.Fatal("public room did not start automatically")
+	if r.Phase != "lobby" {
+		t.Fatal("created room must wait for the host")
 	}
 	if len(h.PublicRooms().Rooms) != 1 {
 		t.Fatal("created room missing from the hall")
 	}
 	before := r.Round
 	h.Handle(b, Command{Type: "start"})
-	if r.Round != before {
-		t.Fatal("mid-countdown start reset the round")
+	h.Handle(b, Command{Type: "ready", Ready: true})
+	if r.Round != before || r.Phase != "lobby" {
+		t.Fatal("non-host bypassed start authority")
+	}
+	h.Handle(a, Command{Type: "start"})
+	if r.Phase != "countdown" || r.Round != before+1 {
+		t.Fatal("host could not start the room")
+	}
+	h.Handle(a, Command{Type: "start"})
+	if r.Round != before+1 {
+		t.Fatal("repeated start reset the countdown")
 	}
 	h.Tick(h.Started.Add(4 * time.Second))
 	if r.Phase != "live" {
@@ -190,6 +199,19 @@ func TestShootingOcclusionFireRateAndScore(t *testing.T) {
 	h.Handle(a, shot)
 	if q.HP >= 100 {
 		t.Fatal("unobstructed shot missed")
+	}
+	var confirmation Event
+	for _, event := range q.Peer.(*testPeer).events {
+		if event["type"] == "damage" && event["id"] == q.ID {
+			confirmation = event
+		}
+	}
+	point, ok := confirmation["point"].([3]float64)
+	if !ok || point[0] != 0 || point[1] != 1.62 || point[2] > -9.6 || point[2] < -9.9 {
+		t.Fatalf("damage must carry the actual ray contact: %+v", confirmation)
+	}
+	if direction := confirmation["dir"].([3]float64); direction != [3]float64{0, 0, -1} {
+		t.Fatalf("damage feedback lost firing direction: %+v", direction)
 	}
 	p.FireAt = 0
 	h.Now += 1

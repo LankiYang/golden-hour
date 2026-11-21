@@ -1,9 +1,10 @@
 package game
 
 import (
-	_ "embed"
 	"encoding/json"
 	"math"
+
+	"github.com/LankiYang/golden-hour/assets"
 )
 
 const TickRate = 60
@@ -29,31 +30,47 @@ type NavNode struct {
 	Links []int      `json:"links"`
 }
 
+type WorldBounds struct {
+	MinX float64 `json:"minX"`
+	MaxX float64 `json:"maxX"`
+	MinZ float64 `json:"minZ"`
+	MaxZ float64 `json:"maxZ"`
+}
+
 func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
-	Nodes     []NavNode  `json:"nodes"`
-	Colliders []Collider `json:"colliders"`
+	Nodes     []NavNode   `json:"nodes"`
+	Colliders []Collider  `json:"colliders"`
+	Bounds    WorldBounds `json:"bounds,omitempty"`
 	grid      map[[2]int][]int
 	seen      []uint32
 	queryID   uint32
+	routes    routeSearch
 }
 
 // Queries reuse scratch stamps. World access is serialized by the Hub mutex;
 // callbacks passed to each must not issue a nested World query.
 
-//go:embed maps/hotel.json
-var hotelJSON []byte
-
 func Hotel() *World {
+	data, err := assets.Maps.ReadFile("maps/hotel/1/world.json")
+	if err != nil {
+		panic(err)
+	}
 	w := new(World)
-	if err := json.Unmarshal(hotelJSON, w); err != nil {
+	if err := json.Unmarshal(data, w); err != nil {
 		panic(err)
 	}
 	w.Build()
 	return w
 }
+func (w *World) defaultBounds() {
+	if w.Bounds.MinX == 0 && w.Bounds.MaxX == 0 && w.Bounds.MinZ == 0 && w.Bounds.MaxZ == 0 {
+		w.Bounds = WorldBounds{MinX: -31, MaxX: 31, MinZ: -24, MaxZ: 25}
+	}
+}
 func (w *World) Build() {
+	w.defaultBounds()
 	w.grid = make(map[[2]int][]int)
 	for i, c := range w.Colliders {
 		for x := int(math.Floor(c.Min[0] / 4)); x <= int(math.Floor(c.Max[0]/4)); x++ {
@@ -65,6 +82,7 @@ func (w *World) Build() {
 	}
 	w.seen = make([]uint32, len(w.Colliders))
 	w.queryID = 0
+	w.routes = routeSearch{}
 }
 func (w *World) each(x, z, r float64, fn func(Collider)) {
 	w.queryID++
@@ -233,8 +251,8 @@ func (w *World) Move(m *Motion, in Input) {
 		}
 	}
 	// Keep malformed/unstable simulations from leaving the finite hotel domain.
-	m.Pos.X = clamp(m.Pos.X, -31, 31)
-	m.Pos.Z = clamp(m.Pos.Z, -24, 25)
+	m.Pos.X = clamp(m.Pos.X, w.Bounds.MinX, w.Bounds.MaxX)
+	m.Pos.Z = clamp(m.Pos.Z, w.Bounds.MinZ, w.Bounds.MaxZ)
 }
 func rayBox(o, d Vec, min, max [3]float64, limit float64) float64 {
 	near, far := 0.0, limit
@@ -263,30 +281,60 @@ func rayBox(o, d Vec, min, max [3]float64, limit float64) float64 {
 	return near
 }
 func (w *World) Ray(o, d Vec, limit float64) float64 {
-	// The hotel contains hundreds of colliders, but a ray only crosses a small
-	// set of 4m broadphase cells. Query those cells instead of scanning the full
-	// map for every bot sight check and every pellet.
-	end := o.Add(d.Mul(limit))
-	minX, maxX := math.Min(o.X, end.X), math.Max(o.X, end.X)
-	minZ, maxZ := math.Min(o.Z, end.Z), math.Max(o.Z, end.Z)
+	// Walk the cells crossed by the ray, rather than its entire XZ rectangle.
+	// Stop at the closest hit, but include cells touched at an exact corner.
+	// The narrow phase and all hit/visibility thresholds remain unchanged.
 	w.queryID++
 	if w.queryID == 0 {
 		clear(w.seen)
 		w.queryID = 1
 	}
-	for x := int(math.Floor(minX / 4)); x <= int(math.Floor(maxX/4)); x++ {
-		for z := int(math.Floor(minZ / 4)); z <= int(math.Floor(maxZ/4)); z++ {
-			for _, i := range w.grid[[2]int{x, z}] {
-				if w.seen[i] == w.queryID {
-					continue
-				}
-				w.seen[i] = w.queryID
-				c := w.Colliders[i]
-				if !c.NoRay {
-					if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
-						limit = n
-					}
-				}
+	x, z := int(math.Floor(o.X/4)), int(math.Floor(o.Z/4))
+	sx, sz := 0, 0
+	tx, tz, dx, dz := math.Inf(1), math.Inf(1), math.Inf(1), math.Inf(1)
+	if math.Abs(d.X) >= 1e-9 {
+		sx = 1
+		boundary := x + 1
+		if d.X < 0 {
+			sx, boundary = -1, x
+		}
+		tx, dx = (float64(boundary)*4-o.X)/d.X, math.Abs(4/d.X)
+	}
+	if math.Abs(d.Z) >= 1e-9 {
+		sz = 1
+		boundary := z + 1
+		if d.Z < 0 {
+			sz, boundary = -1, z
+		}
+		tz, dz = (float64(boundary)*4-o.Z)/d.Z, math.Abs(4/d.Z)
+	}
+	for {
+		limit = w.rayCell(x, z, o, d, limit)
+		if math.Min(tx, tz) > limit || sx == 0 && sz == 0 {
+			break
+		}
+		if math.Abs(tx-tz) <= 1e-10 {
+			limit = w.rayCell(x+sx, z, o, d, limit)
+			limit = w.rayCell(x, z+sz, o, d, limit)
+			x, z, tx, tz = x+sx, z+sz, tx+dx, tz+dz
+		} else if tx < tz {
+			x, tx = x+sx, tx+dx
+		} else {
+			z, tz = z+sz, tz+dz
+		}
+	}
+	return limit
+}
+func (w *World) rayCell(x, z int, o, d Vec, limit float64) float64 {
+	for _, i := range w.grid[[2]int{x, z}] {
+		if w.seen[i] == w.queryID {
+			continue
+		}
+		w.seen[i] = w.queryID
+		c := w.Colliders[i]
+		if !c.NoRay {
+			if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
+				limit = n
 			}
 		}
 	}
@@ -307,14 +355,26 @@ func raySphere(o, d, center Vec, r float64) float64 {
 }
 
 type Spawn struct {
-	Pos  Vec
-	Yaw  float64
-	Team int
+	Pos  Vec     `json:"pos"`
+	Yaw  float64 `json:"yaw"`
+	Team int     `json:"team"`
+	Role string  `json:"role,omitempty"`
 }
 
-var Spawns = []Spawn{
-	{Vec{-24.5, 0, 4.25}, -1.57, 0}, {Vec{-22.5, 0, -2.5}, -1.57, 0}, {Vec{-24.5, 0, -16.5}, -1.2, 0},
-	{Vec{-16.5, 0, -17.5}, 0, 0}, {Vec{-10.5, 0, -11.5}, -1.57, 0}, {Vec{-20, 0, 15.5}, -1.57, 0}, {Vec{-16, 0, 3}, -1.57, 0},
-	{Vec{25, 0, -16.5}, 1.57, 1}, {Vec{20, 0, -11}, 1.57, 1}, {Vec{25.6, 0, -6.3}, 1.57, 1},
-	{Vec{24.3, 0, 6.2}, 1.57, 1}, {Vec{14, 0, -2.5}, 3.14, 1}, {Vec{20, 0, 15.5}, 1.57, 1}, {Vec{10.5, 0, -18}, 1.57, 1},
+var Spawns = hotelSpawns()
+
+func hotelSpawns() []Spawn {
+	data, err := assets.Maps.ReadFile("maps/hotel/1/gameplay.json")
+	if err != nil {
+		panic(err)
+	}
+	var gameplay mapGameplay
+	if err := json.Unmarshal(data, &gameplay); err != nil {
+		panic(err)
+	}
+	spawns := make([]Spawn, 0, len(gameplay.Spawns))
+	for _, spawn := range gameplay.Spawns {
+		spawns = append(spawns, Spawn{Pos: Vec{spawn.Pos[0], spawn.Pos[1], spawn.Pos[2]}, Yaw: spawn.Yaw, Team: spawn.Team, Role: spawn.Role})
+	}
+	return spawns
 }

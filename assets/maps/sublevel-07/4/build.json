@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "mapId": "sublevel-07",
+  "version": "4",
+  "source": "fable52-fps-repro/demos/04-fps",
+  "sourceHash": "b3d4328949cee4a7c76b9698f44744a1cf515636048467d3d88b80e163e739e7",
+  "sourceHashes": {
+    "tools/map-source/sublevel-07.js": "b3d4328949cee4a7c76b9698f44744a1cf515636048467d3d88b80e163e739e7",
+    "tools/bake-map.mjs": "39a5b50591cf0c05a83b0f3dcf265272b29fef54ebd4494f0e3793bf48490554",
+    "tools/map-source/sublevel-07-tdm.mjs": "35a818a10807b66a4852bb8b32f0f67da85ec41a50561cc87f4431db96a75ac5"
+  },
+  "threeRevision": "180",
+  "colliders": 89,
+  "navigationNodes": 751,
+  "reusableProps": [
+    {
+      "name": "crate-1",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-2",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-3",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-4",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-5",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-6",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-7",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-8",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-9",
+      "kind": "crate"
+    },
+    {
+      "name": "crate-10",
+      "kind": "crate"
+    },
+    {
+      "name": "barrier-1",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-2",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-3",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrier-4",
+      "kind": "barrier"
+    },
+    {
+      "name": "barrel-1",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-2",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-3",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-4",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-5",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-6",
+      "kind": "barrel"
+    },
+    {
+      "name": "barrel-7",
+      "kind": "barrel"
+    },
+    {
+      "name": "tcone-1",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-2",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-3",
+      "kind": "tcone"
+    },
+    {
+      "name": "tcone-4",
+      "kind": "tcone"
+    }
+  ],
+  "assets": {
+    "scene.glb": {
+      "bytes": 19623912,
+      "sha256": "0720ca184b4a12009186a8b9e643218ff08a90c370d54bb4e6a03dd6976f14cb"
+    },
+    "props.glb": {
+      "bytes": 16068652,
+      "sha256": "729fbdc48fe0aa055ba323202b616e78472988971c168868ff82cb31886ff38e"
+    },
+    "world.json": {
+      "bytes": 45179,
+      "sha256": "1b6c2b2385d1ffa5a23912afc6cc4dd704b21e532ff4bac4db79fd5c794c7b80"
+    },
+    "gameplay.json": {
+      "bytes": 2240,
+      "sha256": "4203711f566457b15d8eaf4015ca509efd018345010fc0ad5a360227cb69a6f8"
+    }
+  },
+  "compression": {
+    "profile": "lossless",
+    "originalSHA256": "1046b5a17b05ff899f3ee025bdb45d00c1984e57b41f065429cad21ca7103fff",
+    "originalBytes": 33452820,
+    "geometryByteExact": true,
+    "pixelsByteExact": true,
+    "reducedTextureResolution": false,
+    "sourceMapVersion": "3"
+  }
+}

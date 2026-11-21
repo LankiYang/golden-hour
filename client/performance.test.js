@@ -198,7 +198,7 @@ test("very slow devices with enough samples still lower effects before resolutio
 
 test("hotel prediction grid matches a full scan, including stamp wrap", () => {
   const { colliders } = JSON.parse(
-    readFileSync(new URL("../internal/game/maps/hotel.json", import.meta.url)),
+    readFileSync(new URL("../assets/maps/hotel/1/world.json", import.meta.url)),
   );
   const grid = new World(colliders),
     brute = new World(colliders);

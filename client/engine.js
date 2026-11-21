@@ -8,11 +8,13 @@ import {
   CROUCH,
   ADS,
   SLIDE,
+  rayBoxContact,
 } from "./simulation.js";
 import { WEAPONS } from "./net.js";
 import { clearInputState } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
+import { nativeSceneLayers } from './scene-layers.js';
 
 const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
@@ -41,6 +43,8 @@ export class Engine extends EventTarget {
     this.crouchInputHeld = false;
     this.slideRequestPending = false;
     this.slideRequestUntil = 0;
+    this.lockAttempt = 0;
+    this.deploymentRequested = false;
   }
   async ready() {
     if (this.gh) return;
@@ -73,6 +77,7 @@ export class Engine extends EventTarget {
     this.input = this.debug.input;
     if (!this.ctx?.botCtx?.createCharacter || !this.player?._camera)
       throw Error("当前游戏构建与联机适配器不兼容。");
+    this.sceneLayers = nativeSceneLayers(this.debug);
     this.world = new World(
       this.debug.world.cols
         .filter((c) => !c.off && !c.pane)
@@ -81,13 +86,20 @@ export class Engine extends EventTarget {
           max: [c.x1, c.y1, c.z1],
           noMove: !!c.noMove,
           noRay: !!c.noRay,
+          surf: c.surf,
         })),
     );
+    this.nativeSurfaces = new Map(this.world.colliders.map(box =>
+      [[...box.min, ...box.max].map(v => v.toFixed(4)).join(','), box.surf]));
   }
   async enter(primary = "ar") {
     await this.ready();
     if (this.active) return;
     this.active = true;
+    // Debug/training cameras must never carry into an authoritative session.
+    this.gh.G.freeCam = null;
+    this.mapId = null;
+    this.mapVersion = null;
     this.lastUpdateAt = null;
     this.remoteRenderTime = null;
     this.jumpRequestUntil = 0;
@@ -126,7 +138,7 @@ export class Engine extends EventTarget {
       scores: ctx.match.scores,
       time: ctx.match.time,
     };
-    input.unlock();
+    if (!this.deploymentRequested) input.unlock();
     ctx.match.k9.clear();
     for (const bot of ctx.match.bots)
       for (const rig of bot.rigs) rig.root.visible = false;
@@ -144,7 +156,7 @@ export class Engine extends EventTarget {
     ctx.arsenal.reset(primary);
     ctx.arsenal.grenades = 0;
     p.update = (dt, ars) => this.update(dt, ars);
-    ctx.combat.fire = (actor, eye, dir) => {
+    ctx.combat.fire = (actor, eye, dir, weapon, _spread, muzzle) => {
       if (this.phase === "live" && p.alive)
         this.net
           .send({
@@ -154,6 +166,7 @@ export class Engine extends EventTarget {
             pitch: Math.asin(clamp(dir.y, -1, 1)),
           })
           .catch(() => {});
+      this.shotFeedback(actor, eye, dir, muzzle, this.specs?.find(w => w.id === weapon?.id)?.range || 140);
       return {
         point: eye.clone().addScaledVector(dir, 140),
         actor: null,
@@ -183,8 +196,7 @@ export class Engine extends EventTarget {
       }
       this.dispatchEvent(new CustomEvent("lock", { detail: locked }));
     };
-    input.lock = () => this.lock();
-    this.lockAttempt = 0;
+    input.lock = () => this.lock({ automatic: true });
     this.dragMode = false;
     this.dragActive = false;
     this.dragPointer = null;
@@ -207,8 +219,11 @@ export class Engine extends EventTarget {
       (e) => {
         if (!this.dragActive) return;
         e.preventDefault();
-        input.keys.add("Mouse" + e.button);
-        input.down.add("Mouse" + e.button);
+        if (input.handleMouse) input.handleMouse(e, true);
+        else {
+          input.keys.add("Mouse" + e.button);
+          input.down.add("Mouse" + e.button);
+        }
       },
       opts,
     );
@@ -228,9 +243,13 @@ export class Engine extends EventTarget {
     }, opts);
     canvas.addEventListener("mouseup", (e) => {
       if (!this.dragActive) return;
+      if (input.handleMouse) { input.handleMouse(e, false); return; }
       const key = "Mouse" + e.button;
       if (input.keys.delete(key)) input.up.add(key);
     }, opts);
+    canvas.addEventListener("wheel", (e) => {
+      if (this.dragActive) { e.preventDefault(); input.handleWheel?.(e); }
+    }, { ...opts, passive: false });
     for (const type of ["pointercancel", "lostpointercapture"])
       canvas.addEventListener(type, (e) => {
         if (e.pointerId === this.dragPointer) input.onLockChange(false);
@@ -242,9 +261,16 @@ export class Engine extends EventTarget {
     ctx.match.state = "idle";
     ctx.match.live = false;
   }
-  setRoom(room) {
+  setRoom(room, mapData) {
     this.room = room;
     this.phase = room.phase;
+    if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
+      const colliders = mapData.mapId === 'hotel' ? mapData.colliders.map(box => ({ ...box,
+        surf: this.nativeSurfaces?.get([...box.min, ...box.max].map(v => v.toFixed(4)).join(',')) })) : mapData.colliders;
+      this.world = new World(colliders, mapData.bounds);
+      this.mapId = mapData.mapId;
+      this.mapVersion = mapData.version;
+    }
     if (room.phase === "lobby") this.roundStarted = false;
     if (!this.active) return;
     for (const [id, r] of this.remotes) {
@@ -256,17 +282,37 @@ export class Engine extends EventTarget {
   }
   deploy() {
     if (!this.active) return;
+    this.deploymentRequested = false;
     this.lastUpdateAt = null;
     this.ctx.audio.init();
     this.ctx.audio.music.menu(false);
     this.ctx.hud.show(null);
     this.gh.G.state = "playing";
-    this.ctx.match.state = "live";
+    this.ctx.match.state = this.phase === "over" ? "ending" : this.phase;
     this.ctx.match.live = false;
-    this.input.lock();
+    clearInputState(this.input);
+    void this.lock({ automatic: true });
   }
-  async lock() {
-    if (!this.active || this.gh.G.state !== "playing") return;
+  prepareDeployment() {
+    if (!this.input || globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad") return;
+    // Capture the click's user activation before matchmaking / scene downloads.
+    // Creating a waiting room never calls this method.
+    this.deploymentRequested = true;
+    void this.lock({ automatic: true, preparing: true });
+  }
+  cancelDeployment() {
+    this.deploymentRequested = false;
+    this.lockAttempt++;
+    this.lockRequest?.controller.abort();
+    this.lockRequest = null;
+    if (this.input) {
+      this.input.allowLock = false;
+      this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
+      this.input.unlock();
+    }
+  }
+  async lock({ automatic = false, preparing = false } = {}) {
+    if (!(preparing && this.deploymentRequested) && (!this.active || this.gh.G.state !== "playing")) return;
     this.ctx.audio.init();
     if (globalThis.GHInput?.effective === "gamepad") {
       this.releaseDrag();
@@ -281,7 +327,7 @@ export class Engine extends EventTarget {
       return;
     }
     if (this.input.locked) return;
-    if (this.dragMode) {
+    if (this.dragMode && !preparing) {
       this.enableDrag();
       return;
     }
@@ -299,8 +345,15 @@ export class Engine extends EventTarget {
     } catch {
       if (attempt === this.lockAttempt && this.active && this.gh.G.state === "playing") {
         const focused = !doc.hidden && doc.hasFocus();
-        this.pause();
-        if (focused) this.dispatchEvent(new Event("lockerror"));
+        if (automatic && focused) {
+          // Remote starts have no local click, and downloads may outlive user
+          // activation. Keep the battlefield visible; a canvas click retries.
+          clearInputState(this.input);
+          this.dispatchEvent(new Event("lockneeded"));
+        } else {
+          this.pause();
+          if (focused) this.dispatchEvent(new Event("lockerror"));
+        }
       }
     } finally {
       if (this.lockRequest?.controller === controller) this.lockRequest = null;
@@ -321,7 +374,8 @@ export class Engine extends EventTarget {
     if (pointer !== null && pointer !== undefined &&
         this.input.el.hasPointerCapture(pointer))
       this.input.el.releasePointerCapture(pointer);
-    for (let button = 0; button <= 4; button++) {
+    this.input.boundInput?.releaseMouse();
+    for (let button = 0; !this.input.boundInput && button <= 4; button++) {
       const key = "Mouse" + button;
       if (this.input.keys.delete(key)) this.input.up.add(key);
     }
@@ -646,6 +700,44 @@ export class Engine extends EventTarget {
     }).catch(() => {});
     return null;
   }
+  shotFeedback(shooter, origin, dir, muzzle, range = 140) {
+    const limit = Math.min(140, Math.max(1, range));
+    const wall = this.world.raycast(origin, dir, limit);
+    let distance = wall?.distance ?? limit, blockedByActor = false;
+    for (const actor of this.ctx.match.actors) {
+      if (actor === shooter || !actor.alive || actor.team === shooter.team) continue;
+      const p = actor.pos, height = actor.e?.h || 1.8;
+      const hit = rayBoxContact(origin, dir, [p.x - .3, p.y + .15, p.z - .3], [p.x + .3, p.y + height, p.z + .3], distance);
+      if (hit && hit.distance < distance) { distance = hit.distance; blockedByActor = true; }
+    }
+    const point = origin.clone().addScaledVector(dir, distance);
+    this.ctx.fx.tracer?.(muzzle || origin, point);
+    if (wall && !blockedByActor) {
+      const normal = origin.clone().set(wall.normal.x, wall.normal.y, wall.normal.z);
+      const floor = this.world.groundAt(point.x, point.z, point.y);
+      this.ctx.fx.impact?.(wall.surface, point, normal, Number.isFinite(floor) ? floor : -1e9);
+      this.ctx.audio.impact?.(wall.surface, point);
+    }
+  }
+  damageFeedback(e) {
+    if (e.id === this.net.id) return;
+    const victim = this.actor(e.id), attacker = this.actor(e.attacker);
+    const valid = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+    let point;
+    if (valid(e.point)) point = this.player.pos.clone().set(...e.point);
+    else if (victim?.pos) point = victim.pos.clone().set(victim.pos.x,
+      victim.pos.y + (e.head ? (victim.e?.h || 1.8) - .17 : (victim.e?.h || 1.8) * .6), victim.pos.z);
+    else return;
+    const direction = point.clone();
+    if (valid(e.dir)) direction.set(...e.dir);
+    else if (attacker?.pos) direction.copy(point).sub(attacker.pos).setY(0);
+    else direction.set(0, 0, -1);
+    if (direction.lengthSq() < 1e-9) direction.set(0, 0, -1);
+    direction.normalize();
+    this.ctx.fx?.impact?.('flesh', point, direction.clone().negate());
+    this.ctx.fx?.bodyHit?.(point, direction, e.hp <= 0, !!e.head);
+    this.ctx.audio.impact?.('flesh', point);
+  }
   syncActors(s) {
     const actors = this.ctx.match.actors;
     actors.length = 1;
@@ -682,6 +774,7 @@ export class Engine extends EventTarget {
     // Native disposal releases the per-rig skeleton / bone texture and fade
     // materials. Body and weapon geometry/materials belong to shared caches.
     remote.rig.dispose?.();
+    this.sceneLayers?.forget(remote.rig.root);
     remote.rig.root.removeFromParent();
     this.remotes.delete(id);
   }
@@ -703,11 +796,12 @@ export class Engine extends EventTarget {
       rig = ctx.createCharacter({
         team: visualTeam,
         gunFactory: (id) => ctx.worldGun(id),
-        ground: (x, z, y) => ctx.world.groundAt(x, z, y),
+        ground: (x, z, y) => this.world.groundAt(x, z, y),
       });
     rig.setWeapon(p.weapon);
     rig.root.visible = p.alive;
     ctx.scene.add(rig.root);
+    this.sceneLayers?.share(rig.root);
     rig.root.traverse((n) => {
       if (n.isMesh) {
         // Remote rigs are cosmetic. Let Three.js cull off-screen meshes and
@@ -827,13 +921,16 @@ export class Engine extends EventTarget {
         dir = p.pos.clone().set(e.dx, e.dy, e.dz);
       this.ctx.audio.gunshot(e.weapon, pos);
       this.ctx.fx.muzzle?.(pos, dir, 1, true);
+      if (r) this.shotFeedback(r.actor, pos, dir, pos, this.specs?.find(w => w.id === e.weapon)?.range || 140);
     }
     if (e.type === "damage" && e.id === this.net.id) {
       p.health = e.hp;
       p.addShake(0.25);
       this.debug.gfx.uniforms.uDamage.value = 0.6;
       this.ctx.audio.hurt(0.4);
+      this.ctx.fx?.playerHurt?.(e.amount || 20);
     }
+    if (e.type === "damage") this.damageFeedback(e);
     if (e.type === "damage" && e.attacker === this.net.id) {
       this.ctx.hud.hit(e.head, false, false);
       if (e.weapon === "melee") {
@@ -876,19 +973,15 @@ export class Engine extends EventTarget {
     }
   }
   exit() {
-    if (!this.active) return;
+    const wasActive = this.active;
     this.active = false;
+    this.cancelDeployment();
+    if (!wasActive) return;
     document.body.classList.remove("online-session");
-    this.lockAttempt++;
-    this.lockRequest?.controller.abort();
-    this.lockRequest = null;
-    this.input.allowLock = false;
-    this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     this.dragActive = false;
     this.releaseDrag();
     clearInputState(this.input);
     this.controls.abort();
-    this.input.unlock();
     for (const id of this.remotes.keys()) this.removeRemote(id);
     this.snapshots = [];
     this.pending = [];

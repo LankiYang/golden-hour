@@ -3,6 +3,7 @@ package transport
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -28,6 +29,8 @@ import (
 type Config struct {
 	Addr, HTTPAddr, PublicURL, Root, CertHash string
 	Dev                                       bool
+	AdminToken, BanFile                       string
+	RequireUID                                bool
 	TLS                                       *tls.Config
 	Origins                                   []string
 	RTCAddr, RTCPublicIP                      string
@@ -40,10 +43,11 @@ type Server struct {
 	HTTP, TCP *http.Server
 	sessions  atomic.Int32
 	rtc       *rtcServer
+	admission *admissionControl
 }
 
 func New(hub *game.Hub, c Config) *Server {
-	s := &Server{Hub: hub, config: c}
+	s := &Server{Hub: hub, config: c, admission: newAdmissionControl()}
 	s.rtc = newRTCServer(s)
 	mux := http.NewServeMux()
 	h3 := &http3.Server{Addr: c.Addr, TLSConfig: http3.ConfigureTLSConfig(c.TLS), Handler: mux, QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIdleTimeout: 25 * time.Second, KeepAlivePeriod: 5 * time.Second, InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 128 << 10, MaxConnectionReceiveWindow: 512 << 10}}
@@ -68,7 +72,33 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/rooms", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, hub.PublicRooms())
 	}))
+	mux.HandleFunc("/api/catalog", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		s.json(w, hub.Catalog.Public())
+	}))
+	mux.HandleFunc("/api/maps/", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/api/maps/")
+		if strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		definition, ok := hub.Catalog.PublicMap(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("v") == definition["version"] {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=60")
+		}
+		s.json(w, definition)
+	}))
 	mux.HandleFunc("/api/rooms/events", s.api(http.MethodGet, s.roomsEvents))
+	mux.HandleFunc("/api/admin/kick", s.admin(http.MethodPost, s.adminKick))
+	mux.HandleFunc("/api/admin/ban", s.admin(http.MethodPost, s.adminBan))
+	mux.HandleFunc("/api/admin/unban", s.admin(http.MethodPost, s.adminUnban))
+	mux.HandleFunc("/api/admin/bans", s.admin(http.MethodGet, s.adminBans))
 	assets, err := loadStatic(c.Root)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
@@ -88,6 +118,13 @@ func New(hub *game.Hub, c Config) *Server {
 		s.HTTP = &http.Server{Addr: c.HTTPAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	}
 	return s
+}
+
+func (s *Server) admitHello(hello game.Hello, remote string) (func(), error) {
+	if s.admission == nil {
+		s.admission = newAdmissionControl()
+	}
+	return s.admission.admit(hello.UID, remote)
 }
 func (s *Server) json(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -138,6 +175,85 @@ func (s *Server) api(method string, next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	}
 }
+
+func (s *Server) admin(method string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.config.AdminToken == "" {
+			http.Error(w, "admin API disabled", http.StatusNotFound)
+			return
+		}
+		if r.Method != method {
+			w.Header().Set("Allow", method)
+			http.Error(w, method+" required", http.StatusMethodNotAllowed)
+			return
+		}
+		const prefix = "Bearer "
+		auth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(auth, prefix) || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(auth, prefix))), []byte(s.config.AdminToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
+type adminUIDRequest struct {
+	UID string `json:"uid"`
+}
+type adminBanRequest struct {
+	UID             string `json:"uid"`
+	DurationSeconds int64  `json:"durationSeconds"`
+	Reason          string `json:"reason"`
+}
+
+func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		return errors.New("JSON required")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+func (s *Server) adminKick(w http.ResponseWriter, r *http.Request) {
+	var req adminUIDRequest
+	if err := decodeAdminJSON(w, r, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Hub.Kick(req.UID, "管理员已将你移出房间"); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.json(w, game.Event{"ok": true})
+}
+func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
+	var req adminBanRequest
+	if err := decodeAdminJSON(w, r, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.DurationSeconds < 0 {
+		http.Error(w, "durationSeconds 不能为负数", http.StatusBadRequest)
+		return
+	}
+	if err := s.Hub.BanFor(req.UID, time.Duration(req.DurationSeconds)*time.Second, req.Reason); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.json(w, game.Event{"ok": true})
+}
+func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) {
+	var req adminUIDRequest
+	if err := decodeAdminJSON(w, r, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Hub.Unban(req.UID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.json(w, game.Event{"ok": true})
+}
+func (s *Server) adminBans(w http.ResponseWriter, r *http.Request) { s.json(w, s.Hub.Bans()) }
 func (s *Server) originOK(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -398,6 +514,14 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	if len(scanner.Bytes()) > 2048 || json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Type != "hello" {
 		return
 	}
+	releaseAdmission, err := s.admitHello(hello, r.RemoteAddr)
+	if err != nil {
+		stream.SetWriteDeadline(time.Now().Add(time.Second))
+		json.NewEncoder(stream).Encode(game.Event{"type": "error", "message": err.Error()})
+		stream.Close()
+		return
+	}
+	defer releaseAdmission()
 	ctx, cancel = context.WithCancel(sess.Context())
 	defer cancel()
 	p := &peer{sess: sess, stream: stream, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), ctx: ctx, cancel: cancel}

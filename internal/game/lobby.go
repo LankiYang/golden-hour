@@ -2,16 +2,29 @@ package game
 
 import "sort"
 
+// Room admission/start policy is independent of map content and mode rules.
+type RoomStartPolicy string
+
+const (
+	StartByHost    RoomStartPolicy = "host"
+	StartAutomatic RoomStartPolicy = "automatic"
+)
+
 // RoomSummary exposes public lobby fields, never player IDs, credentials or full rosters.
 type RoomSummary struct {
-	Room       string `json:"room"`
-	HostName   string `json:"hostName"`
-	Phase      string `json:"phase"`
-	Humans     int    `json:"humans"`
-	Bots       int    `json:"bots"`
-	Capacity   int    `json:"capacity"`
-	Joinable   bool   `json:"joinable"`
-	Difficulty string `json:"difficulty"`
+	Room        string          `json:"room"`
+	HostName    string          `json:"hostName"`
+	MapID       string          `json:"mapId"`
+	MapName     string          `json:"mapName"`
+	ModeID      string          `json:"modeId"`
+	ModeName    string          `json:"modeName"`
+	Phase       string          `json:"phase"`
+	StartPolicy RoomStartPolicy `json:"startPolicy"`
+	Humans      int             `json:"humans"`
+	Bots        int             `json:"bots"`
+	Capacity    int             `json:"capacity"`
+	Joinable    bool            `json:"joinable"`
+	Difficulty  string          `json:"difficulty"`
 }
 
 type RoomsEvent struct {
@@ -24,7 +37,17 @@ func joinablePhase(phase string) bool {
 }
 
 func roomSummary(r *Room) (RoomSummary, bool) {
-	summary := RoomSummary{Room: r.ID, Phase: r.Phase, Capacity: 10, Difficulty: botDifficultyName(r.Difficulty)}
+	capacity := r.Capacity
+	if capacity < 1 {
+		capacity = 10
+	}
+	summary := RoomSummary{Room: r.ID, Phase: r.Phase, StartPolicy: r.StartPolicy, Capacity: capacity, Difficulty: botDifficultyName(r.Difficulty)}
+	if r.Map != nil {
+		summary.MapID, summary.MapName = r.Map.ID, r.Map.Name
+	}
+	if r.Mode != nil {
+		summary.ModeID, summary.ModeName = r.Mode.Info().ID, r.Mode.Info().Name
+	}
 	connected := false
 	for _, p := range r.Players {
 		if p.Bot {
@@ -42,12 +65,20 @@ func roomSummary(r *Room) (RoomSummary, bool) {
 }
 
 // quickRoom is called only while Join holds the hub lock, including room creation.
-func (h *Hub) quickRoom() *Room {
+func (h *Hub) quickRoom(mapID, modeID string) *Room {
 	var best *Room
 	bestHumans := 0
 	for _, r := range h.Rooms {
 		summary, visible := roomSummary(r)
 		if !visible || !summary.Joinable {
+			continue
+		}
+		// Quick matchmaking may join a running host-created match, but cannot
+		// enter or start a room whose host is still assembling the roster.
+		if r.StartPolicy != StartAutomatic && (r.Phase == "lobby" || r.Phase == "over") {
+			continue
+		}
+		if mapID != "" && summary.MapID != mapID || modeID != "" && summary.ModeID != modeID {
 			continue
 		}
 		if best == nil || summary.Humans > bestHumans || (summary.Humans == bestHumans && (r.Created.Before(best.Created) || (r.Created.Equal(best.Created) && r.ID < best.ID))) {

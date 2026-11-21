@@ -31,8 +31,14 @@ export const motion = (s) => {
 
 // Fixed-step prediction, kept numerically equivalent to internal/game/world.go.
 export class World {
-  constructor(colliders) {
+  constructor(colliders, bounds = {}) {
     this.colliders = colliders;
+    this.bounds = {
+      minX: bounds.minX ?? -31,
+      maxX: bounds.maxX ?? 31,
+      minZ: bounds.minZ ?? -24,
+      maxZ: bounds.maxZ ?? 25,
+    };
     this.grid = new Map();
     this.seen = new Uint32Array(colliders.length);
     this.queryId = 0;
@@ -99,6 +105,41 @@ export class World {
   }
   blocked(p, h) {
     return this.blockedAt(p.x, p.y, p.z, h);
+  }
+  groundAt(x, z, y, tolerance = .05) {
+    let height = -Infinity;
+    for (const box of this.nearby(x, z))
+      if (!box.noMove && x >= box.min[0] && x <= box.max[0] && z >= box.min[2] && z <= box.max[2] && box.max[1] <= y + tolerance)
+        height = Math.max(height, box.max[1]);
+    return height;
+  }
+  // Cosmetic bullet traces use the same 4 m broadphase as movement/server rays,
+  // never a triangle raycast over the imported map's million vertices.
+  raycast(origin, dir, limit = 140) {
+    let hit = null;
+    this.queryId = (this.queryId + 1) >>> 0;
+    if (!this.queryId) { this.seen.fill(0); this.queryId = 1; }
+    let x = Math.floor(origin.x / 4), z = Math.floor(origin.z / 4), travelled = 0;
+    const sx = Math.sign(dir.x), sz = Math.sign(dir.z);
+    const dx = sx ? Math.abs(4 / dir.x) : Infinity, dz = sz ? Math.abs(4 / dir.z) : Infinity;
+    let tx = sx ? ((x + (sx > 0 ? 1 : 0)) * 4 - origin.x) / dir.x : Infinity;
+    let tz = sz ? ((z + (sz > 0 ? 1 : 0)) * 4 - origin.z) / dir.z : Infinity;
+    while (travelled <= limit) {
+      for (const index of this.grid.get(x)?.get(z) || []) {
+        if (this.seen[index] === this.queryId) continue;
+        this.seen[index] = this.queryId;
+        const box = this.colliders[index];
+        if (box.noRay) continue;
+        const contact = rayBoxContact(origin, dir, box.min, box.max, limit);
+        if (contact && contact.distance < limit) {
+          limit = contact.distance;
+          hit = { ...contact, surface: box.surf || 'concrete' };
+        }
+      }
+      if (tx <= tz) { travelled = tx; tx += dx; x += sx; }
+      else { travelled = tz; tz += dz; z += sz; }
+    }
+    return hit;
   }
   move(m, input) {
     const crouch = !!(input.buttons & CROUCH),
@@ -211,7 +252,26 @@ export class World {
       m.slideCooldown = 0.4;
       m.crouch = crouch || this.blocked(m, 1.8);
     }
-    m.x = clamp(m.x, -31, 31);
-    m.z = clamp(m.z, -24, 25);
+    m.x = clamp(m.x, this.bounds.minX, this.bounds.maxX);
+    m.z = clamp(m.z, this.bounds.minZ, this.bounds.maxZ);
   }
+}
+
+const RAY_AXES = ['x', 'y', 'z'];
+export function rayBoxContact(origin, dir, min, max, limit) {
+  let near = 0, far = limit, axis = -1, sign = 0;
+  for (let i = 0; i < 3; i++) {
+    const o = origin[RAY_AXES[i]], d = dir[RAY_AXES[i]];
+    if (Math.abs(d) < 1e-9) { if (o < min[i] || o > max[i]) return null; continue; }
+    let a = (min[i] - o) / d, b = (max[i] - o) / d;
+    if (a > b) [a, b] = [b, a];
+    if (a > near) { near = a; axis = i; sign = d > 0 ? -1 : 1; }
+    far = Math.min(far, b);
+    if (near > far) return null;
+  }
+  if (far < 0) return null;
+  const normal = { x: 0, y: 0, z: 0 };
+  if (axis >= 0) normal[RAY_AXES[axis]] = sign;
+  else { normal.x = -dir.x; normal.y = -dir.y; normal.z = -dir.z; }
+  return { distance: near, normal };
 }

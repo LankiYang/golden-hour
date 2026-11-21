@@ -4,6 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY assets ./assets
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /server ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot

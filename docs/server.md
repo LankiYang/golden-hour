@@ -109,6 +109,36 @@ gh_ssh 'systemctl restart golden-hour'
 
 ## 后续服务端发布流程
 
+### 联机身份与反作弊配置
+
+生产进程默认以 `-require-uid=true` 启动。Toy 页面完成授权后，客户端从
+SDK profile 读取稳定 UID 并在 `hello` 中发送；独立页面、昵称、URL 参数和
+本地存储都不能作为联机身份。服务端会校验 UID 格式、封禁表、断线恢复的
+身份一致性和重复活动会话，并对 WebTransport / WebRTC 握手同时按 IP 与 UID
+限流。`-require-uid=false` 只适合本地兼容测试，不应作为正式服配置。
+
+可选的运维参数如下：
+
+```text
+-admin-token=<bearer token>   或 GH_ADMIN_TOKEN
+-ban-file=/var/lib/golden-hour/bans.json
+```
+
+管理员接口使用 `Authorization: Bearer <token>`：
+
+```text
+POST /api/admin/kick   {"uid":"..."}
+POST /api/admin/ban    {"uid":"...","durationSeconds":3600,"reason":"..."}
+POST /api/admin/unban  {"uid":"..."}
+GET  /api/admin/bans
+```
+
+`durationSeconds: 0` 表示永久封禁。封禁文件在首次写入时自动创建，使用
+临时文件和原子替换；不要把 token、封禁文件或任何 SDK 凭据提交到仓库。
+
+当前 UID 是会话准入和重复连接控制，不是签名票据。自写客户端仍可能伪造
+UID；后续若要把身份绑定到 B 站账号，需要接入服务端可验证的 B 站票据或签名。
+
 以下为后续维护流程；本轮已按候选校验、空服切换、公网双客户端验收执行，实际路径与结果见上。
 
 1. 在私密仓库中完成代码、测试与本地提交，记录确切 commit。**不能仅由目录名推定它等于后续文档提交的 SHA**；本轮运行代码为 `d7efdce`，按用户要求先部署验收、后推 GitHub。

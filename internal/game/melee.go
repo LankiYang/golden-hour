@@ -13,7 +13,7 @@ const (
 )
 
 func (h *Hub) melee(r *Room, p *Player, c Command) {
-	if r.Phase != "live" || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || h.Now+1e-6 < p.MeleeAt {
+	if !h.mode(r).Active(r) || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || h.Now+1e-6 < p.MeleeAt {
 		return
 	}
 	p.MeleeAt = h.Now + meleeInterval
@@ -38,7 +38,7 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 	limit := meleeRange
 	var victim *Player
 	for _, q := range r.Players {
-		if q.ID == p.ID || q.Team == p.Team || !q.Alive || h.Now < q.ProtectedUntil {
+		if q.ID == p.ID || h.mode(r).Friendly(p, q) || !q.Alive || h.Now < q.ProtectedUntil {
 			continue
 		}
 		state := q.atTick(tick)
@@ -52,7 +52,7 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 		}
 		if distance > 1e-6 {
 			toward := delta.Mul(1 / distance)
-			if toward.Dot(dir) < meleeAimDot || h.World.Ray(origin, toward, distance) < distance {
+			if toward.Dot(dir) < meleeAimDot || h.world(r).Ray(origin, toward, distance) < distance {
 				continue
 			}
 		}
@@ -82,7 +82,18 @@ func (p *Player) atTick(tick uint32) History {
 	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive}
 }
 
-func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string) {
+// Preserve chronological rewind samples without repeatedly discarding slice
+// capacity and allocating a new backing array during every room's 60 Hz loop.
+func (p *Player) recordHistory(sample History) {
+	if len(p.History) < 16 {
+		p.History = append(p.History, sample)
+		return
+	}
+	copy(p.History, p.History[1:])
+	p.History[len(p.History)-1] = sample
+}
+
+func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string, contact ...Vec) {
 	victim.HP = math.Max(0, victim.HP-amount)
 	victim.HurtAt = h.Now
 	if a := victim.AI; a != nil && attacker.Alive && a.Target != attacker.ID {
@@ -91,7 +102,14 @@ func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head boo
 			a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
 		}
 	}
-	h.broadcast(r, Event{"type": "damage", "id": victim.ID, "attacker": attacker.ID, "hp": victim.HP, "amount": amount, "head": head, "weapon": weapon})
+	event := Event{"type": "damage", "id": victim.ID, "attacker": attacker.ID, "hp": victim.HP, "amount": amount, "head": head, "weapon": weapon}
+	// Carry the actual (possibly rewound) contact in the existing confirmation;
+	// visual feedback must not require a second reliable packet per pellet.
+	if len(contact) == 2 {
+		event["point"] = [3]float64{contact[0].X, contact[0].Y, contact[0].Z}
+		event["dir"] = [3]float64{contact[1].X, contact[1].Y, contact[1].Z}
+	}
+	h.broadcast(r, event)
 	if victim.HP <= 0 {
 		h.killWithWeapon(r, victim, attacker, head, weapon)
 	}

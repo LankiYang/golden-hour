@@ -114,6 +114,14 @@ test("prediction stops at walls and normalizes diagonal movement", () => {
   assert.ok(Math.abs(Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)) < 1e-9);
 });
 
+test("map-specific bounds clamp predicted movement to the selected room world", () => {
+  const world = new World([floor], { minX: -4, maxX: 4, minZ: -3, maxZ: 3 });
+  const player = motion({ x: 0, y: 0.01, z: 0 });
+  for (let i = 0; i < 120; i++) world.move(player, { forward: 1, right: 0, yaw: 0, buttons: 0 });
+  assert.ok(player.z >= -3 && player.z <= 3);
+  assert.ok(player.x >= -4 && player.x <= 4);
+});
+
 const transportGlobals = new WeakMap();
 function mockTransport(t, { ready, open, write, inputWrite, close, modernDatagrams = false } = {}) {
   const transports = [];

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "port",
+  "name": "港区货场",
+  "version": "2",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/port/2/scene.glb",
+  "sceneBytes": 14231764,
+  "sceneSHA256": "5d6dfc7359d1fe84d248f53463a49b75b1e894c3de847b94bfbc3498f2aa6e6d",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "687482",
+    "fogColor": "687482",
+    "fogDensity": 0.005
+  }
+}

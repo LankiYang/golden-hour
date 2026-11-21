@@ -1,8 +1,4 @@
-const gameplayKeys = new Set([
-  "KeyW", "KeyS", "KeyA", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-  "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "KeyC", "KeyX", "KeyZ",
-  "KeyR", "KeyV", "KeyF", "KeyG", "KeyQ", "Digit1", "Digit2", "KeyE", "KeyT", "Tab", "KeyB", "Digit3",
-]);
+import { KeyBindings, BoundInput } from "./key-bindings.js";
 
 function editable(event) {
   return (event.composedPath?.() || [event.target]).some((target) =>
@@ -17,6 +13,7 @@ function browserEscape(event) {
 
 // Clear edges as well as holds: a down edge surviving a pause can fire on resume.
 export function clearInputState(input) {
+  input.boundInput?.reset();
   for (const field of ["keys", "down", "up", "touchKeys", "touchDown", "touchUp"])
     input[field]?.clear();
   for (const field of ["mx", "my", "wheel", "touchForward", "touchRight", "touchMx", "touchMy"])
@@ -24,7 +21,7 @@ export function clearInputState(input) {
   input.touchActive = false;
 }
 
-export function installDesktopInput(gh) {
+export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindings || new KeyBindings()) {
   const input = gh.debug.input;
   const canvas = input.el;
   const doc = canvas.ownerDocument;
@@ -32,6 +29,29 @@ export function installDesktopInput(gh) {
   const playing = () => gh.G.state === "playing";
   // The replay patch consults this before the prototype records keyboard state.
   input.acceptKeyboard = (event) => playing() && !editable(event) && !browserEscape(event);
+  const bound = input.boundInput = new BoundInput(input, bindings);
+  input.handleKeyboard = (event, down) => {
+    if (!down) bound.release(event.code);
+    else if (input.acceptKeyboard(event) && !event.repeat && !bindings.capturing) bound.press(event.code);
+  };
+  input.handleMouse = (event, down) => {
+    const code = "Mouse" + event.button;
+    if (!down) bound.release(code);
+    else if (playing() && !bindings.capturing && !editable(event)) bound.press(code);
+  };
+  input.handleWheel = (event) => {
+    if (playing() && !bindings.capturing && event.deltaY) bound.pulse(event.deltaY < 0 ? "WheelUp" : "WheelDown");
+  };
+  input.finishBindings = () => bound.endFrame();
+  const refreshHints = () => {
+    const { hud, match } = gh.debug.ctx;
+    if (hud.c) hud.c.cue = "";
+    if (match.k9?.view) match.k9.view.key = bindings.label("k9");
+    const key = doc.querySelector?.("#loadcard .lc-fu kbd");
+    if (key) key.textContent = bindings.label("k9");
+  };
+  bindings.addEventListener("change", () => { clearInputState(input); refreshHints(); });
+  refreshHints();
   let suspending = false;
   function suspend() {
     if (suspending) return;
@@ -67,7 +87,7 @@ export function installDesktopInput(gh) {
       suspend();
       return; // Preserve the browser's pointer-lock/fullscreen escape.
     }
-    if (!browserEscape(event) && gameplayKeys.has(event.code)) event.preventDefault();
+    if (!browserEscape(event) && bindings.byCode.has(event.code)) event.preventDefault();
   }, { capture: true });
   win.addEventListener("blur", suspend);
   win.addEventListener("pagehide", suspend);

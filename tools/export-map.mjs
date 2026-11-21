@@ -4,7 +4,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
-const target = path.join(root, "internal/game/maps/hotel.json");
+const target = path.join(root, "assets/maps/hotel/1/world.json");
 const script = `
 const timer = setInterval(async () => {
   if (!window.GH?.ready) return;

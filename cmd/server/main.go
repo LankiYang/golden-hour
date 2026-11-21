@@ -30,6 +30,9 @@ func main() {
 	rtcAddr := flag.String("rtc-addr", ":8444", "UDP WebRTC ICE listen address")
 	rtcPublicIP := flag.String("rtc-public-ip", "", "public IP advertised by WebRTC when behind NAT")
 	iceJSON := flag.String("ice-servers", os.Getenv("GH_ICE_SERVERS"), "WebRTC ICE servers as JSON (or GH_ICE_SERVERS), including optional TURN credentials")
+	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
+	banFile := flag.String("ban-file", "", "JSON file used to persist UID bans")
+	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	flag.Parse()
 	if *rtcPublicIP != "" && net.ParseIP(*rtcPublicIP) == nil {
 		log.Fatal("-rtc-public-ip must be an IP address")
@@ -67,7 +70,13 @@ func main() {
 		}
 	}
 	hub := game.NewHub(game.Hotel())
-	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, Root: abs, CertHash: hash, Dev: dev, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
+	hub.RequireUID = *requireUID
+	if *banFile != "" {
+		if err := hub.LoadBans(*banFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, Root: abs, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, CertHash: hash, Dev: dev, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("Golden Hour PvP: %s; authoritative 60 Hz / snapshots 30 Hz / %d static colliders", server, len(hub.World.Colliders))

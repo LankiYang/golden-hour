@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "hotel",
+  "name": "暮色酒店",
+  "version": "1",
+  "clientScene": "hotel",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json"
+}

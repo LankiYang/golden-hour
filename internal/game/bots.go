@@ -30,10 +30,11 @@ func humanCount(r *Room) int {
 }
 
 func (h *Hub) fillBots(r *Room) {
-	if humanCount(r) == 0 {
+	rules := h.mode(r).Rules()
+	if humanCount(r) == 0 || !rules.BotFill || rules.TeamCount < 1 || rules.TeamSize < 1 {
 		return
 	}
-	for team := 0; team < 2; team++ {
+	for team := 0; team < rules.TeamCount; team++ {
 		n := 0
 		for _, p := range r.Players {
 			if p.Team == team {
@@ -41,7 +42,7 @@ func (h *Hub) fillBots(r *Room) {
 			}
 		}
 		for id, p := range r.Players {
-			if n <= 5 {
+			if n <= rules.TeamSize {
 				break
 			}
 			if p.Bot && p.Team == team {
@@ -49,7 +50,15 @@ func (h *Hub) fillBots(r *Room) {
 				n--
 			}
 		}
-		for n < 5 {
+	}
+	for team := 0; team < rules.TeamCount; team++ {
+		n := 0
+		for _, p := range r.Players {
+			if p.Team == team {
+				n++
+			}
+		}
+		for n < rules.TeamSize && len(r.Players) < rules.Capacity {
 			h.nextID++
 			names := []string{"隼", "回声", "夜枭", "北极星", "游隼", "猎风", "霜刃", "黑曜", "赤狐", "微光"}
 			name := ""
@@ -111,51 +120,45 @@ func (w *World) nearestNode(pos Vec) int {
 	return best
 }
 
-// Dijkstra runs only when a route changes, not on every simulation tick.
+// Dijkstra visits only the next closest node. Scratch space is bounded by the
+// navigation graph and reused under the Hub lock, including across rooms.
+// Equal distances still visit the lowest node index, as in the original scan.
 func (w *World) route(from, to Vec) []int {
 	start, goal := w.nearestNode(from), w.nearestNode(to)
 	if start < 0 || goal < 0 {
 		return nil
 	}
-	dist, prev, used := make([]float64, len(w.Nodes)), make([]int, len(w.Nodes)), make([]bool, len(w.Nodes))
-	for i := range dist {
-		dist[i], prev[i] = math.MaxFloat64, -1
-	}
-	dist[start] = 0
-	for range w.Nodes {
-		u := -1
-		for i := range dist {
-			if !used[i] && (u < 0 || dist[i] < dist[u]) {
-				u = i
-			}
-		}
-		if u < 0 || dist[u] == math.MaxFloat64 {
-			break
-		}
+	s := &w.routes
+	s.reset(len(w.Nodes))
+	s.dist[start] = 0
+	s.offer(start)
+	for len(s.heap) > 0 {
+		u := s.pop()
 		if u == goal {
 			break
 		}
-		used[u] = true
 		for _, v := range w.Nodes[u].Links {
 			if v < 0 || v >= len(w.Nodes) {
 				continue
 			}
 			d := w.Nodes[u].Vec().Sub(w.Nodes[v].Vec())
-			cost := dist[u] + math.Sqrt(d.Dot(d))
-			if cost < dist[v] {
-				dist[v], prev[v] = cost, u
+			cost := s.dist[u] + math.Sqrt(d.Dot(d))
+			if cost < s.dist[v] {
+				s.dist[v], s.prev[v] = cost, u
+				s.offer(v)
 			}
 		}
 	}
-	if start != goal && prev[goal] < 0 {
+	if start != goal && s.prev[goal] < 0 {
 		return nil
 	}
-	path := []int{goal}
-	for path[len(path)-1] != start {
-		path = append(path, prev[path[len(path)-1]])
+	n := 1
+	for v := goal; v != start; v = s.prev[v] {
+		n++
 	}
-	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
-		path[i], path[j] = path[j], path[i]
+	path := make([]int, n)
+	for v, i := goal, n-1; i >= 0; v, i = s.prev[v], i-1 {
+		path[i] = v
 	}
 	return path
 }
@@ -197,7 +200,7 @@ func (h *Hub) botPerceive(r *Room, p *Player) {
 	a, eye := p.AI, botEye(p)
 	best, cost := uint32(0), math.MaxFloat64
 	for _, q := range r.Players {
-		if q == p || q.Team == p.Team || !q.Alive || (q.Bot && h.Now-q.SpawnAt < 1.2) {
+		if q == p || h.mode(r).Friendly(p, q) || !q.Alive || (q.Bot && h.Now-q.SpawnAt < 1.2) {
 			continue
 		}
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
@@ -215,7 +218,8 @@ func (h *Hub) botPerceive(r *Room, p *Player) {
 		if height <= 1.3 {
 			chest = height * .6
 		}
-		if !h.World.visible(eye, q.Motion.Pos.Add(Vec{0, chest, 0})) && !h.World.visible(eye, q.Motion.Pos.Add(Vec{0, height - .12, 0})) {
+		world := h.world(r)
+		if !world.visible(eye, q.Motion.Pos.Add(Vec{0, chest, 0})) && !world.visible(eye, q.Motion.Pos.Add(Vec{0, height - .12, 0})) {
 			continue
 		}
 		score := distance
@@ -338,7 +342,7 @@ func (h *Hub) botPickGoal(r *Room, p *Player) {
 	var nearest *Player
 	distance := math.MaxFloat64
 	for _, q := range r.Players {
-		if q.Team == p.Team || !q.Alive {
+		if h.mode(r).Friendly(p, q) || !q.Alive {
 			continue
 		}
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
@@ -348,8 +352,8 @@ func (h *Hub) botPickGoal(r *Room, p *Player) {
 	}
 	if nearest != nil && a.random() < .72 {
 		a.Goal = nearest.Motion.Pos.Add(Vec{a.random()*18 - 9, 0, a.random()*18 - 9})
-	} else if len(h.World.Nodes) > 0 {
-		a.Goal = h.World.Nodes[int(a.random()*float64(len(h.World.Nodes)))%len(h.World.Nodes)].Vec()
+	} else if world := h.world(r); len(world.Nodes) > 0 {
+		a.Goal = world.Nodes[int(a.random()*float64(len(world.Nodes)))%len(world.Nodes)].Vec()
 	} else {
 		a.Goal = p.Motion.Pos
 	}
@@ -423,11 +427,11 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		}
 		if h.Now >= a.RouteAt {
 			a.RouteAt = h.Now + 4 + a.random()*3
-			a.Path = h.World.route(p.Motion.Pos, a.Goal)
+			a.Path = h.world(r).route(p.Motion.Pos, a.Goal)
 		}
 		goal := a.Goal
 		for len(a.Path) > 0 {
-			n := h.World.Nodes[a.Path[0]].Vec()
+			n := h.world(r).Nodes[a.Path[0]].Vec()
 			if math.Hypot(n.X-p.Motion.Pos.X, n.Z-p.Motion.Pos.Z) < .55 && math.Abs(n.Y-p.Motion.Pos.Y) < 1.2 {
 				a.Path = a.Path[1:]
 			} else {

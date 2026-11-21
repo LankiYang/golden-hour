@@ -1,6 +1,7 @@
 import { startupPolicy } from "./performance-policy.js";
 import { clearInputState } from "./desktop-input.js";
 import { GamepadControls, navigateGamepadMenu } from "./gamepad-controls.js";
+import { KeyBindings } from "./key-bindings.js";
 
 export const INPUT_SETTINGS_KEY = "gh-input-devices-v1";
 export const INPUT_MODES = ["auto", "keyboard", "touch", "gamepad"];
@@ -15,6 +16,7 @@ export class InputDevices extends EventTarget {
   constructor({ storage, handheld = false, win, doc, getPads } = {}) {
     super();
     this.storage = storage;
+    this.keyBindings = new KeyBindings({ storage });
     this.win = win;
     this.doc = doc;
     this.handheld = handheld;

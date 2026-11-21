@@ -1,3 +1,5 @@
+import { installKeyBindingSettings } from "./key-binding-settings.js";
+
 const names = { keyboard: "鼠标键盘", touch: "屏幕触摸", gamepad: "手柄" };
 
 export function installInputSettings({ menus, devices, controls }) {
@@ -48,5 +50,6 @@ export function installInputSettings({ menus, devices, controls }) {
     render();
   });
   devices.addEventListener("change", render);
+  installKeyBindingSettings({ menus, devices });
   render();
 }
