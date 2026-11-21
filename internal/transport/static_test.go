@@ -75,6 +75,18 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 			t.Fatalf("startup asset not cached/compressed: %s: %v", name, asset.Header())
 		}
 	}
+	for _, name := range []string{"hotel-wood-color.webp", "hotel-wood-surface.webp"} {
+		asset := get("/assets/"+assets.version+"/assets/"+name, "", "")
+		if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/webp" || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("wood texture not served as an immutable image: %s: %v", name, asset.Header())
+		}
+	}
+	for _, name := range []string{"hotel-operator.glb", "hotel-carbine.glb"} {
+		asset := get("/assets/"+assets.version+"/assets/models/"+name, "", "")
+		if asset.Code != 200 || !strings.HasPrefix(asset.Body.String(), "glTF") || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("missing versioned game model %s: %d", name, asset.Code)
+		}
+	}
 	var registry struct {
 		Maps []struct{ ID, Version string }
 	}

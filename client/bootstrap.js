@@ -1,4 +1,5 @@
 import "./touch-controls.js";
+import { installCombatModels } from "./combat-models.js";
 import { installMenuLayout } from "./menu-layout.js";
 import { installDesktopInput } from "./desktop-input.js";
 import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
@@ -15,10 +16,15 @@ import {
 } from "./startup-cache.js";
 import { startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
 import { decodeOperators, restoreOperator, hydrateGrips } from "./startup-geometry.js";
+import { installNativeRaycast } from "./native-raycast.js";
 
 const base = new URL("../", import.meta.url);
 const version = document.documentElement.dataset.bundle || "development";
-const baking = new URLSearchParams(location.search).has("bake");
+const startupOptions = new URLSearchParams(location.search);
+const baking = startupOptions.has("bake");
+const connection = navigator.connection;
+const lowData = startupOptions.get("lowdata") === "1" || connection?.saveData === true ||
+  ["slow-2g", "2g", "3g"].includes(connection?.effectiveType);
 installMenuLayout();
 const policy = startupPolicy({
   coarse: matchMedia("(pointer: coarse)").matches,
@@ -165,10 +171,13 @@ const preload = document.createElement("link");
 preload.rel = "preload";
 preload.as = "script";
 preload.href = game.href;
+preload.fetchPriority = "high";
 document.head.append(preload);
 // Fetch while the renderer builds the hotel; only join at the operator stage.
-// Missing, obsolete or offline assets use the original procedural model.
-const operatorJob = baking ? Promise.resolve() : fetch(new URL("assets/operators.bin", base), {
+// On constrained connections, use the procedural fallback and reserve
+// bandwidth for the script needed to reach the home screen.
+const usePrebakedAssets = !baking && !lowData;
+const operatorJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("assets/operators.bin", base), {
   signal: AbortSignal.timeout(15000),
   priority: "low",
 }).then(async response => {
@@ -185,7 +194,7 @@ if (!baking) {
       : Promise.resolve(null)).then((value) => {
       boot.materials = value || null;
     }),
-    fetch(new URL("assets/armoury.json", base), {
+    usePrebakedAssets && fetch(new URL("assets/armoury.json", base), {
       signal: AbortSignal.timeout(1500),
       priority: "high",
     }).then(async (response) => {
@@ -205,7 +214,7 @@ if (!baking) {
         stats.swatches = boot.swatches.size;
       }
     }),
-    fetch(new URL("assets/grips.json", base), { signal: AbortSignal.timeout(1200), priority: "high" })
+    usePrebakedAssets && fetch(new URL("assets/grips.json", base), { signal: AbortSignal.timeout(1200), priority: "high" })
       .then(async response => {
         if (!response.ok) return;
         const pack = await response.json();
@@ -223,6 +232,10 @@ document.body.append(script);
 await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
+installNativeRaycast(globalThis.GH.debug.world);
+if (!baking) installCombatModels(globalThis.GH);
+const { installHotelWood } = await import("./maps/hotel-wood.js");
+installHotelWood(globalThis.GH);
 const desktop = installDesktopInput(globalThis.GH);
 globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
 installWebGLRecovery(globalThis.GH, desktop.suspend);

@@ -15,18 +15,27 @@ import { clearInputState } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
 import { nativeSceneLayers } from './scene-layers.js';
+import { ImpactSurfaces, effectWorld, wallImpact } from './impact-surfaces.js';
+import { OnlineGlass, glassCollider } from './glass.js';
+import { teamPalette, setTeamPerspective, resetTeamRadar, syncTeamRadar } from './allegiance.js';
 
 const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
 const INITIAL_EVENT_MAX_AGE = 1500;
+const RELOAD_CONFIRM_TIMEOUT = 2500;
 
 // The bundle is used only for rendering, models, audio and weapon animation.
 // PvP simulation and authority live in the new client modules and Go server.
 export class Engine extends EventTarget {
-  constructor(connection, { now = () => performance.now() } = {}) {
+  constructor(connection, { now = () => performance.now(),
+    setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = timer => clearTimeout(timer) } = {}) {
     super();
     this.net = connection;
     this.now = now;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
+    this.ending = null;
+    this.stairRise = this.previousStairRise = this.renderedStairRise = 0;
     this.lastUpdateAt = null;
     this.remoteRenderTime = null;
     this.jumpRequestUntil = 0;
@@ -96,6 +105,8 @@ export class Engine extends EventTarget {
     await this.ready();
     if (this.active) return;
     this.active = true;
+    this.resetEnding();
+    this.resetStairs();
     // Debug/training cameras must never carry into an authoritative session.
     this.gh.G.freeCam = null;
     this.mapId = null;
@@ -105,6 +116,7 @@ export class Engine extends EventTarget {
     this.jumpRequestUntil = 0;
     this.jumpInputHeld = false;
     document.body.classList.add("online-session");
+    setTeamPerspective(document.body, null);
     this.primary = primary;
     this.phase = "lobby";
     this.pending = [];
@@ -118,7 +130,10 @@ export class Engine extends EventTarget {
     this.lastSpawn = null;
     this.roundStarted = false;
     this.lastSnapshot = null;
+    this.reloadRequest = null;
     const { ctx, debug: d, player: p, input } = this;
+    this.glass = new OnlineGlass(ctx.glass, this.gh.three);
+    ctx.fx?.reset?.();
     this.original = {
       playerUpdate: p.update,
       damage: p.damage,
@@ -130,6 +145,8 @@ export class Engine extends EventTarget {
       fire: ctx.combat.fire,
       melee: ctx.combat.melee,
       reload: ctx.arsenal.startReload,
+      loadAmmo: ctx.arsenal._load,
+      weaponEvents: ctx.arsenal._events,
       swap: ctx.arsenal.swap,
       lockChange: input.onLockChange,
       lock: input.lock,
@@ -144,11 +161,15 @@ export class Engine extends EventTarget {
       for (const rig of bot.rigs) rig.root.visible = false;
     ctx.match.bots = [];
     ctx.match.actors = [p];
+    resetTeamRadar(ctx.hud.map);
     ctx.match.update = () => {};
     ctx.match.damage = () => {};
     ctx.hud.update = (dt, state) => {
       if (!this.lastSnapshot || !this.roundStarted) return;
-      if (this.gh.G.state !== "playing") this.renderRemotes(dt);
+      if (this.gh.G.state !== "playing") {
+        this.renderRemotes(dt);
+        this.modeFrame?.(dt);
+      }
       this.original.hudUpdate.call(ctx.hud, dt, state);
     };
     p.damage = () => {};
@@ -161,7 +182,7 @@ export class Engine extends EventTarget {
         this.net
           .send({
             type: "shot",
-            tick: this.net.latestTick,
+            tick: this.serverViewTick(),
             yaw: Math.atan2(-dir.x, -dir.z),
             pitch: Math.asin(clamp(dir.y, -1, 1)),
           })
@@ -176,17 +197,28 @@ export class Engine extends EventTarget {
       };
     };
     ctx.combat.melee = (actor, _eye, dir) => this.melee(actor, dir);
-    ctx.arsenal.startReload = () => {
-      const before = ctx.arsenal.state;
-      this.original.reload.call(ctx.arsenal);
-      if (before !== "reload" && ctx.arsenal.state === "reload")
-        this.net.send({ type: "reload" }).catch(() => {});
+    const arsenal = ctx.arsenal;
+    arsenal.startReload = () => this.startReload();
+    // Native animation cues still play, but may only mark the clip as loaded.
+    // A snapshot is the only source of a refill in an online match.
+    arsenal._load = () => { arsenal.loaded = true; };
+    arsenal._events = () => {
+      this.original.weaponEvents.call(arsenal);
+      if (arsenal.state === "reload" && arsenal.slot === this.reloadRequest?.slot &&
+          (!arsenal.slot.def.pump || arsenal.clipName === "reloadEnd") && arsenal.clipT >= arsenal.clipDur) {
+        // Keep the terminal pose while the server still reports the old ammo.
+        arsenal.clipT = arsenal.clipDur - 1e-6;
+      }
     };
     ctx.arsenal.swap = (slot) => {
-      const w = ctx.arsenal.slots[slot];
-      if (w && slot !== ctx.arsenal.cur)
+      const w = arsenal.slots[slot];
+      if (!w) return;
+      const before = arsenal.state;
+      this.original.swap.call(arsenal, slot);
+      if (before !== "holster" && arsenal.state === "holster") {
+        this.reloadRequest = null;
         this.net.send({ type: "equip", weapon: w.def.id }).catch(() => {});
-      this.original.swap.call(ctx.arsenal, slot);
+      }
     };
     input.onLockChange = (locked) => {
       if (!locked) {
@@ -262,20 +294,39 @@ export class Engine extends EventTarget {
     ctx.match.live = false;
   }
   setRoom(room, mapData) {
+    if (room.phase !== "over") this.resetEnding();
     this.room = room;
     this.phase = room.phase;
     if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
+      const mapChanged = this.mapId !== mapData.mapId || this.mapVersion !== mapData.version;
       const colliders = mapData.mapId === 'hotel' ? mapData.colliders.map(box => ({ ...box,
         surf: this.nativeSurfaces?.get([...box.min, ...box.max].map(v => v.toFixed(4)).join(',')) })) : mapData.colliders;
-      this.world = new World(colliders, mapData.bounds);
+      const panes = (mapData.glass || []).map(glassCollider);
+      this.world = new World([...colliders, ...panes], mapData.bounds);
+      this.glass?.attach(room, mapData.glass || [], panes);
+      this.effectWorld = effectWorld(this.world);
+      if (mapChanged) {
+        this.ctx?.fx?.reset?.();
+        this.impactSurfaces?.dispose();
+        const scene = this.ctx?.gfx?.scene, THREE = this.gh?.three, physics = this.debug?.physics || this.ctx?.physics;
+        this.impactSurfaces = scene && THREE ? new ImpactSurfaces(scene.children.filter(root =>
+          root.visible && this.sceneLayers?.owners.get(root) !== 'shared'), THREE, mapData.bounds,
+          [...(physics?.bodies || []).map(body => body.obj), physics?.chunkMesh, physics?.caseMesh]) : null;
+      }
       this.mapId = mapData.mapId;
       this.mapVersion = mapData.version;
     }
     if (room.phase === "lobby") this.roundStarted = false;
     if (!this.active) return;
+    const me = room.players.find(p => p.id === this.net.id);
+    if (me) {
+      this.player.team = me.team;
+      setTeamPerspective(globalThis.document?.body, me.team);
+    }
     for (const [id, r] of this.remotes) {
       const member = room.players.find((p) => p.id === id);
-      if (!member || member.team !== r.team) {
+      if (!member || member.team !== r.team ||
+          (me && r.visualTeam !== undefined && r.visualTeam !== teamPalette(member.team, me.team))) {
         this.removeRemote(id);
       }
     }
@@ -285,7 +336,10 @@ export class Engine extends EventTarget {
     this.deploymentRequested = false;
     this.lastUpdateAt = null;
     this.ctx.audio.init();
+    this.ctx.audio.setVolumes?.({ master: this.ctx.settings.master, sfx: this.ctx.settings.sfx, music: this.ctx.settings.music });
+    this.setTimeScale(1);
     this.ctx.audio.music.menu(false);
+    this.ctx.audio.ui?.('deploy');
     this.ctx.hud.show(null);
     this.gh.G.state = "playing";
     this.ctx.match.state = this.phase === "over" ? "ending" : this.phase;
@@ -294,6 +348,8 @@ export class Engine extends EventTarget {
     void this.lock({ automatic: true });
   }
   prepareDeployment() {
+    // Unlock Web Audio during the initiating gesture on touch/gamepad too.
+    this.ctx?.audio.init();
     if (!this.input || globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad") return;
     // Capture the click's user activation before matchmaking / scene downloads.
     // Creating a waiting room never calls this method.
@@ -393,6 +449,50 @@ export class Engine extends EventTarget {
         };
     }
   }
+  startReload() {
+    const { arsenal } = this.ctx;
+    if (this.phase !== "live" || this.ending || !this.player.alive || !this.net.writer ||
+        arsenal.state === "reload" || this.reloadRequest?.slot === arsenal.slot) return;
+    this.original.reload.call(arsenal);
+    if (arsenal.state !== "reload") return;
+    const request = this.reloadRequest = {
+      slot: arsenal.slot, reserve: arsenal.slot.reserve, deadline: this.now() + RELOAD_CONFIRM_TIMEOUT,
+    };
+    this.net.send({ type: "reload" }).catch(() => this.finishReload(request));
+  }
+  reconcileAmmo(me) {
+    const { arsenal } = this.ctx;
+    const slot = arsenal.slots.find(w => w.def.id === me.weapon);
+    if (slot) {
+      slot.ammo = me.ammo;
+      slot.reserve = me.reserve;
+    }
+    const request = this.reloadRequest;
+    if (!me.alive || this.phase !== "live") {
+      this.reloadRequest = null;
+      return;
+    }
+    if (!request || slot !== request.slot) return;
+    if (me.reload > 0) {
+      request.deadline = Math.max(request.deadline, this.now() + me.reload + 500);
+      return;
+    }
+    // A refill consumes reserve even if all in-progress snapshots were lost.
+    // A zero timer alone can precede the refill due to snapshot rounding.
+    if (me.reserve >= request.reserve && this.now() < request.deadline) return;
+    this.finishReload(request);
+  }
+  finishReload(request) {
+    if (this.reloadRequest !== request) return;
+    this.reloadRequest = null;
+    const { arsenal, vm } = this.ctx;
+    if (request.slot === arsenal.slot && arsenal.state === "reload") {
+      arsenal.state = "ready";
+      arsenal.clip = null;
+      vm.release();
+      vm.gun?.resetPose?.();
+    }
+  }
   readInput() {
     const k = this.input.keys,
       has = (...codes) => codes.some((c) => k.has(c) || this.input.touchKeys.has(c));
@@ -401,6 +501,7 @@ export class Engine extends EventTarget {
       (this.input.locked || this.input.touchActive || this.dragActive) &&
       this.phase === "live" &&
       this.player.alive;
+    const aiming = this.input.aim?.requested() ?? has("Mouse1", "Mouse2");
     const seq = ++this.seq,
       crouchHeld = enabled && has("KeyC", "ControlLeft", "ControlRight");
     let crouchPressed = crouchHeld && !this.crouchInputHeld;
@@ -412,7 +513,7 @@ export class Engine extends EventTarget {
     const moveIntent = has("KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight") ||
       Math.hypot(this.input.touchForward || 0, this.input.touchRight || 0) > 0.01;
     const canRequestSlide = crouchPressed && enabled && has("ShiftLeft", "ShiftRight") &&
-      moveIntent && !has("Mouse1", "Mouse2") && this.predicted?.ground && !this.predicted?.crouch &&
+      moveIntent && !aiming && this.predicted?.ground && !this.predicted?.crouch &&
       !this.predicted?.sliding && (this.predicted?.slideCooldown || 0) <= 0;
     const now = this.now();
     const jumpHeld = enabled && has("Space");
@@ -437,7 +538,7 @@ export class Engine extends EventTarget {
       ? Number(jumpHeld || now < this.jumpRequestUntil) * JUMP +
         Number(has("ShiftLeft", "ShiftRight")) * SPRINT +
         Number(crouchHeld || crouchPressed) * CROUCH +
-        Number(has("Mouse1", "Mouse2")) * ADS
+        Number(aiming) * ADS
       : 0;
     if (enabled && this.slideRequestPending) {
       buttons |= SLIDE;
@@ -456,6 +557,7 @@ export class Engine extends EventTarget {
     };
   }
   update(dt, ars) {
+    this.modeFrame?.(dt);
     const p = this.player;
     if (!this.predicted) return;
     // Native animation dt is capped at 1/18s. Use elapsed wall time for online
@@ -469,7 +571,7 @@ export class Engine extends EventTarget {
       this.renderRemotes(dt);
       return;
     }
-    if (this.input.locked || this.input.touchActive || this.dragActive) {
+    if (!this.ending && (this.input.locked || this.input.touchActive || this.dragActive)) {
       const sens =
         0.0022 *
         this.ctx.settings.sens *
@@ -481,15 +583,16 @@ export class Engine extends EventTarget {
         1.5,
       );
     }
-    this.accumulator = Math.min(this.accumulator + elapsed, 0.1);
+    this.accumulator = this.ending ? 0 : Math.min(this.accumulator + elapsed, 0.1);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
       const input = this.readInput();
       const m = this.predicted;
       const wasSliding = m.sliding;
       Object.assign(this.previousPosition, { x: m.x, y: m.y, z: m.z });
+      this.previousStairRise = this.stairRise;
       if (this.phase === "live" && p.alive)
-        this.world.move(m, input);
+        this.stairRise += this.world.move(m, input) || 0;
       if (m.sliding !== wasSliding) {
         if (m.sliding) {
           p.ev.slide++;
@@ -510,7 +613,7 @@ export class Engine extends EventTarget {
     const m = this.predicted,
       decay = Math.exp(-15 * dt);
     for (const key of ["x", "y", "z"]) this.error[key] *= decay;
-    const alpha = this.accumulator / STEP;
+    const alpha = this.ending ? 1 : this.accumulator / STEP;
     for (const key of ["x", "y", "z"])
       p.e[key] = this.previousPosition[key] + (m[key] - this.previousPosition[key]) * alpha + this.error[key];
     const wasGrounded = p.e.onGround, previousVY = p.vel.y;
@@ -526,9 +629,15 @@ export class Engine extends EventTarget {
       sprint: !m.sliding && (this.input.held("ShiftLeft") || this.input.held("ShiftRight")),
       wasGrounded, previousVY,
     });
+    // Apply the native camera's stair offset to the interpolated rise, rather
+    // than all at once on a 60 Hz physics tick (which dips at high refresh rates).
+    const rise = this.previousStairRise + (this.stairRise - this.previousStairRise) * alpha;
+    p.stepOff = (p.stepOff || 0) - (rise - this.renderedStairRise);
+    this.renderedStairRise = rise;
     p._camera(dt, ars);
     this.input.enabled =
       !!this.net.writer &&
+      !this.ending &&
       this.phase === "live" &&
       p.alive &&
       (this.input.locked || this.input.touchActive || this.dragActive);
@@ -536,13 +645,20 @@ export class Engine extends EventTarget {
   }
   snapshot(s) {
     if (!this.active) return;
+    // Unreliable live snapshots can trail the reliable round-end message.
+    // Only round-start / a new room may reopen input or cancel the outro.
+    if (this.ending && s.phase !== "over") return;
     const me = s.players.find((p) => p.id === this.net.id);
     if (!me) return;
+    // Establish the viewer before matchStart can draw the first HUD frame.
+    this.player.team = me.team;
+    setTeamPerspective(globalThis.document?.body, me.team);
     this.phase = s.phase;
+    if (s.phase === "over") this.beginEnding();
     this.lastSnapshot = s;
     this.receivedAt = performance.now();
     const match = this.ctx.match;
-    match.state = s.phase === "over" ? "ending" : s.phase;
+    match.state = s.phase === "over" ? this.ending?.ready ? "over" : "ending" : s.phase;
     match.scores = s.scores;
     match.time = s.remaining / 1000;
     match.scoreLimit = this.room?.scoreLimit || 40;
@@ -552,7 +668,9 @@ export class Engine extends EventTarget {
       this.ctx.hud.matchStart();
       // PvP only exposes actions implemented by the authoritative server.
       this.ctx.hud.hint(
-        "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>TAB</kbd> 战绩</span>",
+        this.room?.modeAdapter === "zombies"
+          ? "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>E</kbd> 互动</span>"
+          : "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>TAB</kbd> 战绩</span>",
         6,
       );
       this.ctx.audio.music.menu(false);
@@ -560,6 +678,8 @@ export class Engine extends EventTarget {
     }
     const count = s.phase === "countdown" ? Math.ceil(s.remaining / 1000) : 0;
     if (this.roundStarted && count !== this.count && s.phase !== "over") {
+      if (count >= 1 && count <= 3 && (this.count < 0 || count < this.count)) this.ctx.audio.ui?.('countdown');
+      else if (count === 0 && this.count > 0) this.ctx.audio.ui?.('go');
       this.count = count;
       this.ctx.hud.count(count);
     }
@@ -574,6 +694,7 @@ export class Engine extends EventTarget {
       this.player.pitch = me.pitch;
       this.pending = [];
       this.error = { x: 0, y: 0, z: 0 };
+      this.reloadRequest = null;
       this.ctx.arsenal.reset(this.primary);
       this.applySpecs();
       this.ctx.arsenal.grenades = 0;
@@ -606,6 +727,7 @@ export class Engine extends EventTarget {
       for (const key of ["x", "y", "z"])
         this.previousPosition[key] += this.predicted[key] - before[key];
     } else {
+      this.resetStairs();
       this.error = { x: 0, y: 0, z: 0 };
       this.previousPosition = { x: this.predicted.x, y: this.predicted.y, z: this.predicted.z };
       this.visualVelocity = { x: this.predicted.vx, z: this.predicted.vz };
@@ -625,29 +747,15 @@ export class Engine extends EventTarget {
       (w) => w.def.id === me.weapon,
     )?.def;
     if (!me.alive) this.ctx.hud.respawnIn(me.respawn / 1000);
-    const slot = this.ctx.arsenal.slots.find((w) => w.def.id === me.weapon);
-    if (slot) {
-      slot.ammo = me.ammo;
-      slot.reserve = me.reserve;
-    }
-    if (
-      this.reloading &&
-      me.reload === 0 &&
-      this.ctx.arsenal.state === "reload"
-    ) {
-      this.ctx.arsenal.state = "ready";
-      this.ctx.arsenal.clip = null;
-      this.ctx.vm.release();
-    }
-    this.reloading = me.reload > 0;
-    this.snapshots.push({ ...s, received: performance.now() });
+    this.reconcileAmmo(me);
+    this.snapshots.push({ ...s, received: this.now() });
     if (this.snapshots.length > 12) this.snapshots.shift();
     // Datagram snapshots can arrive after the reliable roster update. Reconcile
     // the complete roster here too, so a late packet cannot keep an old rig alive.
     for (const [id, remote] of this.remotes) {
       const other = s.players.find((player) => player.id === id);
       if (!other || other.team !== remote.team ||
-          (remote.visualTeam !== undefined && remote.visualTeam !== (other.team === me.team ? 0 : 1)))
+          (remote.visualTeam !== undefined && remote.visualTeam !== teamPalette(other.team, me.team)))
         this.removeRemote(id);
     }
     for (const other of s.players)
@@ -657,7 +765,7 @@ export class Engine extends EventTarget {
     this.flushInitialEvents();
   }
   pause() {
-    if (!this.active) return;
+    if (!this.active || this.ending) return;
     this.stopInput();
     this.gh.G.state = "paused";
     this.gh.G.timeScale = 1;
@@ -689,13 +797,69 @@ export class Engine extends EventTarget {
       void this.net.input(input);
     }
   }
+  resetStairs() {
+    this.stairRise = this.previousStairRise = this.renderedStairRise = 0;
+    if (this.player) this.player.stepOff = 0;
+  }
+  setTimeScale(value) {
+    if (this.ctx?.setTimeScale) this.ctx.setTimeScale(value);
+    else if (this.gh) this.gh.G.timeScale = value;
+  }
+  resetEnding() {
+    if (!this.ending) return;
+    this.clearTimer(this.ending.timer);
+    this.ending = null;
+    this.setTimeScale(1);
+  }
+  beginEnding() {
+    if (this.ending) return;
+    const animate = this.roundStarted && this.gh.G.state === "playing";
+    const ending = this.ending = { ready: false, shown: false, result: null };
+    this.phase = "over";
+    this.stopInput();
+    clearInputState(this.input);
+    this.input.enabled = false;
+    this.ctx?.audio?.slideStop?.();
+    const complete = () => {
+      if (!this.active || this.ending !== ending) return;
+      ending.ready = true;
+      this.setTimeScale(1);
+      this.ctx.match.state = "over";
+      // Mark over before unlocking, so pointerlockchange cannot open Pause.
+      this.gh.G.state = "over";
+      this.dragActive = false;
+      this.releaseDrag();
+      globalThis.GHTouch?.deactivate();
+      this.input.unlock();
+      this.showRoundResult();
+    };
+    if (animate) {
+      this.ctx.match.state = "ending";
+      this.setTimeScale(.22);
+      ending.timer = this.setTimer(complete, 2600);
+    } else complete();
+  }
+  finishRound(outcome, award) {
+    this.beginEnding();
+    this.ending.result = { outcome, award };
+    this.showRoundResult();
+  }
+  showRoundResult() {
+    const ending = this.ending;
+    if (!ending?.ready || !ending.result || ending.shown) return;
+    ending.shown = true;
+    const { outcome, award } = ending.result;
+    this.ctx.audio.ui?.(outcome === 0 ? "victory" : "defeat");
+    this.ctx.hud.matchEnd(outcome, this.ctx.match, award);
+  }
   melee(actor, dir) {
     if (actor !== this.player || !this.active || !this.net.writer ||
         this.phase !== "live" || !actor.alive || this.gh.G.state !== "playing")
       return null;
     // Called at the native swing's contact frame. Only aim/tick go over the
     // reliable lane; the server chooses the victim and awards damage/score.
-    this.net.send({ type: "melee", tick: this.net.latestTick,
+    this.reloadRequest = null;
+    this.net.send({ type: "melee", tick: this.serverViewTick(),
       yaw: Math.atan2(-dir.x, -dir.z), pitch: Math.asin(clamp(dir.y, -1, 1)),
     }).catch(() => {});
     return null;
@@ -712,10 +876,11 @@ export class Engine extends EventTarget {
     }
     const point = origin.clone().addScaledVector(dir, distance);
     this.ctx.fx.tracer?.(muzzle || origin, point);
-    if (wall && !blockedByActor) {
+    if (wall && wall.distance > 1e-5 && !blockedByActor) {
       const normal = origin.clone().set(wall.normal.x, wall.normal.y, wall.normal.z);
       const floor = this.world.groundAt(point.x, point.z, point.y);
-      this.ctx.fx.impact?.(wall.surface, point, normal, Number.isFinite(floor) ? floor : -1e9);
+      wallImpact(this.ctx.fx, wall.surface, point, normal, Number.isFinite(floor) ? floor : -1e9,
+        this.effectWorld, this.impactSurfaces);
       this.ctx.audio.impact?.(wall.surface, point);
     }
   }
@@ -764,6 +929,7 @@ export class Engine extends EventTarget {
       actors.push(actor);
     }
     this.ctx.match.actors = actors;
+    syncTeamRadar(this.ctx.hud.map, actors);
   }
   actor(id) {
     return id === this.net.id ? this.player : this.remotes.get(id)?.actor;
@@ -791,7 +957,7 @@ export class Engine extends EventTarget {
   createRemote(p) {
     // Native palette 0 is blue and palette 1 is red. Keep the authoritative
     // team on actors; choose model colours relative to the local player.
-    const visualTeam = p.team === this.player.team ? 0 : 1;
+    const visualTeam = teamPalette(p.team, this.player.team);
     const ctx = this.ctx.botCtx,
       rig = ctx.createCharacter({
         team: visualTeam,
@@ -841,13 +1007,25 @@ export class Engine extends EventTarget {
       },
     });
   }
+  remoteRenderTimeAt(now) {
+    const latest = this.snapshots.at(-1);
+    if (!latest) return null;
+    const desired = latest.time + (now - latest.received) - 100;
+    // A delayed newer packet must not rewind a remote actor already rendered.
+    return this.remoteRenderTime = Math.max(this.remoteRenderTime ?? desired,
+      Math.min(latest.time, desired));
+  }
+  serverViewTick(now = this.now()) {
+    const latest = this.snapshots.at(-1);
+    if (!latest) return this.net.latestTick;
+    const renderTime = this.remoteRenderTimeAt(now);
+    const ticksBehind = Math.round(Math.max(0, latest.time - renderTime) / (1000 * STEP));
+    return Math.max(0, latest.tick - ticksBehind);
+  }
   renderRemotes(dt) {
     if (!this.snapshots.length) return;
     const latest = this.snapshots.at(-1);
-    const desired = latest.time + (performance.now() - latest.received) - 100;
-    // A delayed newer packet must not rewind a remote actor already rendered.
-    const target = this.remoteRenderTime = Math.max(this.remoteRenderTime ?? desired,
-      Math.min(latest.time, desired));
+    const target = this.remoteRenderTimeAt(this.now());
     let a = this.snapshots[0],
       b = latest;
     for (let i = 1; i < this.snapshots.length; i++)
@@ -900,6 +1078,7 @@ export class Engine extends EventTarget {
   }
   event(e) {
     if (!this.active) return;
+    this.glass?.receive(e, this.roundStarted && this.gh.G.state === 'playing');
     if (!this.hasInitialSnapshot && INITIAL_EVENT_TYPES.has(e.type)) {
       if (this.initialEvents.length >= INITIAL_EVENT_LIMIT)
         this.initialEvents.shift();
@@ -957,27 +1136,37 @@ export class Engine extends EventTarget {
       this.applySpecs();
     }
     if (e.type === "round-start") {
+      this.resetEnding();
+      this.resetStairs();
+      this.ctx?.fx?.reset?.();
       this.roundStarted = false;
       this.predicted = null;
+      this.reloadRequest = null;
     }
     if (e.type === "round-end") {
-      this.gh.G.state = "over";
-      this.dragActive = false;
-      this.input.unlock();
-      clearInputState(this.input);
-      this.ctx?.audio?.slideStop?.();
+      this.beginEnding();
     }
     if (e.type === "spawn" && e.id === this.net.id) {
       this.player.alive = false;
       this.pending = [];
+      this.reloadRequest = null;
     }
   }
   exit() {
     const wasActive = this.active;
     this.active = false;
+    this.resetEnding();
+    this.resetStairs();
     this.cancelDeployment();
     if (!wasActive) return;
+    this.ctx?.fx?.reset?.();
+    this.impactSurfaces?.dispose();
+    this.impactSurfaces = this.effectWorld = null;
+    this.glass?.dispose();
+    this.glass = null;
     document.body.classList.remove("online-session");
+    setTeamPerspective(document.body, null);
+    resetTeamRadar(this.ctx.hud.map);
     this.dragActive = false;
     this.releaseDrag();
     clearInputState(this.input);
@@ -987,6 +1176,7 @@ export class Engine extends EventTarget {
     this.pending = [];
     this.initialEvents = [];
     this.lastSnapshot = null;
+    this.reloadRequest = null;
     this.room = null;
     this.hasInitialSnapshot = false;
     this.lastUpdateAt = null;
@@ -1012,6 +1202,8 @@ export class Engine extends EventTarget {
     c.combat.fire = o.fire;
     c.combat.melee = o.melee;
     c.arsenal.startReload = o.reload;
+    c.arsenal._load = o.loadAmmo;
+    c.arsenal._events = o.weaponEvents;
     c.arsenal.swap = o.swap;
     this.input.onLockChange = o.lockChange;
     this.input.lock = o.lock;

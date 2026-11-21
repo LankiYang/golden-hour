@@ -9,9 +9,52 @@ export function installTouchSettings({ menus, controls }) {
     <p>左侧摇杆移动，右半屏空白处滑动转向。可按自己的握持方式安排按键。</p>
     <label class="touch-setting">转向灵敏度 <input aria-label="触屏转向灵敏度" type="range" min="0.25" max="3" step="0.05" data-touch-sensitivity><output></output></label>
     <label class="touch-setting"><input type="checkbox" data-touch-fire-look> 开火键支持拖动瞄准</label>
+    <div class="touch-gyro-settings">
+      <label class="touch-setting"><input type="checkbox" data-gyro-enabled aria-describedby="gyro-status"> 陀螺仪瞄准</label>
+      <div data-gyro-options hidden>
+        <label class="touch-setting">启用时机<select data-gyro-mode aria-label="陀螺仪启用时机">
+          <option value="ads">仅开镜</option><option value="always">始终启用</option>
+        </select></label>
+        <label class="touch-setting">灵敏度<input type="range" min="0.25" max="3" step="0.05" data-gyro-sensitivity aria-label="陀螺仪灵敏度"><output></output></label>
+      </div>
+      <p id="gyro-status" role="status"></p>
+    </div>
     <button class="btn" data-nav data-touch-edit>自定义摇杆与按键布局 ›</button>
     <p class="touch-settings-status" role="status">布局保存在当前浏览器，单人与联机共用。</p>`;
   menus.pages.settings.querySelector('.st-panel[data-tab="controls"]').append(settings);
+  const gyro = controls.gyro;
+  const gyroEnabled = settings.querySelector("[data-gyro-enabled]");
+  const gyroMode = settings.querySelector("[data-gyro-mode]");
+  const gyroSensitivity = settings.querySelector("[data-gyro-sensitivity]");
+  const gyroMessages = {
+    idle: "横屏时转动手机微调视角，可同时拖动屏幕瞄准。",
+    requesting: "正在等待浏览器的动作传感器授权…",
+    checking: "正在检测传感器，可轻轻转动手机。",
+    ready: "已检测到传感器。单人训练和联机均可使用。",
+    denied: "浏览器未授予动作传感器权限，可继续拖动瞄准。",
+    https: "动作传感器需要 HTTPS 页面，可继续拖动瞄准。",
+    blocked: "当前内嵌页限制访问传感器，可在浏览器中打开游戏，或继续拖动瞄准。",
+    unsupported: "当前浏览器不支持动作传感器，可继续拖动瞄准。",
+    "no-data": "未收到动作数据。可关闭后重新开启，或用浏览器直接打开游戏。",
+  };
+  function renderGyro() {
+    const { enabled, mode, sensitivity } = gyro.preferences;
+    gyroEnabled.checked = enabled && !gyro.unavailable;
+    gyroEnabled.disabled = !!gyro.unavailable || gyro.status === "requesting";
+    settings.querySelector("[data-gyro-options]").hidden = !gyroEnabled.checked;
+    settings.querySelector("#gyro-status").textContent = gyroMessages[gyro.status];
+    gyroMode.value = mode;
+    gyroSensitivity.value = sensitivity;
+    gyroSensitivity.nextElementSibling.value = sensitivity.toFixed(2) + "×";
+  }
+  gyroEnabled.addEventListener("change", () => {
+    if (gyroEnabled.checked) void gyro.enable();
+    else gyro.disable();
+  });
+  gyroMode.addEventListener("change", () => gyro.save({ mode: gyroMode.value }));
+  gyroSensitivity.addEventListener("input", () => gyro.save({ sensitivity: Number(gyroSensitivity.value) }));
+  gyro.addEventListener("change", renderGyro);
+  renderGyro();
   const page = menus._page("touch-layout", `
     <header class="topbar"><button class="backb" data-nav data-touch-cancel>‹ 返回设置</button><h2>触屏布局</h2></header>
     <div class="touch-layout-content">

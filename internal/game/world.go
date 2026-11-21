@@ -24,6 +24,7 @@ type Collider struct {
 	Max    [3]float64 `json:"max"`
 	NoMove bool       `json:"noMove"`
 	NoRay  bool       `json:"noRay"`
+	pane   *glassPane
 }
 type NavNode struct {
 	Pos   [3]float64 `json:"pos"`
@@ -40,9 +41,11 @@ type WorldBounds struct {
 func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
-	Nodes     []NavNode   `json:"nodes"`
-	Colliders []Collider  `json:"colliders"`
-	Bounds    WorldBounds `json:"bounds,omitempty"`
+	Nodes     []NavNode         `json:"nodes"`
+	Colliders []Collider        `json:"colliders"`
+	Bounds    WorldBounds       `json:"bounds,omitempty"`
+	Glass     []GlassDefinition `json:"glass,omitempty"`
+	glass     *glassWorld
 	grid      map[[2]int][]int
 	seen      []uint32
 	queryID   uint32
@@ -53,7 +56,7 @@ type World struct {
 // callbacks passed to each must not issue a nested World query.
 
 func Hotel() *World {
-	data, err := assets.Maps.ReadFile("maps/hotel/1/world.json")
+	data, err := assets.Maps.ReadFile("maps/hotel/2/world.json")
 	if err != nil {
 		panic(err)
 	}
@@ -93,7 +96,7 @@ func (w *World) each(x, z, r float64, fn func(Collider)) {
 	for i := int(math.Floor((x - r) / 4)); i <= int(math.Floor((x+r)/4)); i++ {
 		for j := int(math.Floor((z - r) / 4)); j <= int(math.Floor((z+r)/4)); j++ {
 			for _, n := range w.grid[[2]int{i, j}] {
-				if w.seen[n] != w.queryID {
+				if w.seen[n] != w.queryID && (w.Colliders[n].pane == nil || !w.Colliders[n].pane.broken) {
 					w.seen[n] = w.queryID
 					fn(w.Colliders[n])
 				}
@@ -104,7 +107,7 @@ func (w *World) each(x, z, r float64, fn func(Collider)) {
 func (w *World) blocked(p Vec, h float64) bool {
 	hit := false
 	w.each(p.X, p.Z, .33, func(c Collider) {
-		if !c.NoMove && p.X+.32 > c.Min[0]+.001 && p.X-.32 < c.Max[0]-.001 && p.Z+.32 > c.Min[2]+.001 && p.Z-.32 < c.Max[2]-.001 && p.Y+h > c.Min[1]+.002 && p.Y < c.Max[1]-.002 {
+		if !c.NoMove && (c.pane == nil || !c.pane.broken) && p.X+.32 > c.Min[0]+.001 && p.X-.32 < c.Max[0]-.001 && p.Z+.32 > c.Min[2]+.001 && p.Z-.32 < c.Max[2]-.001 && p.Y+h > c.Min[1]+.002 && p.Y < c.Max[1]-.002 {
 			hit = true
 		}
 	})
@@ -213,11 +216,20 @@ func (w *World) Move(m *Motion, in Input) {
 		} else {
 			n.Z += m.Vel.Z * Step
 		}
+		w.bodyGlass(n, h, m)
 		if !w.blocked(n, h) {
 			m.Pos = n
 		} else if m.Ground {
-			n.Y += .42
-			if !w.blocked(n, h) {
+			// Match client prediction: land on the tread, without a small
+			// airborne hop on every stair. The maximum step remains 42 cm.
+			top := n.Y
+			w.each(n.X, n.Z, .33, func(c Collider) {
+				if !c.NoMove && n.X+.32 > c.Min[0]+.001 && n.X-.32 < c.Max[0]-.001 && n.Z+.32 > c.Min[2]+.001 && n.Z-.32 < c.Max[2]-.001 && c.Max[1] > top && c.Max[1] <= n.Y+.42 {
+					top = c.Max[1]
+				}
+			})
+			n.Y = top
+			if top > m.Pos.Y && !w.blocked(n, h) {
 				m.Pos = n
 			}
 		}
@@ -364,7 +376,7 @@ type Spawn struct {
 var Spawns = hotelSpawns()
 
 func hotelSpawns() []Spawn {
-	data, err := assets.Maps.ReadFile("maps/hotel/1/gameplay.json")
+	data, err := assets.Maps.ReadFile("maps/hotel/2/gameplay.json")
 	if err != nil {
 		panic(err)
 	}

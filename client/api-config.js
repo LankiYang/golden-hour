@@ -1,6 +1,15 @@
 // Only local HTML configuration approves a backend. Remote JSON cannot grant
 // itself permission to send SDP to a different signaling origin.
 const approvedRTCOrigins = new WeakMap();
+const approvedSocketOrigins = new WeakMap();
+
+export function socketURL(config) {
+  const origin = approvedSocketOrigins.get(config);
+  if (!origin) return null;
+  const url = new URL('/api/socket', origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url;
+}
 
 export function apiOrigin(value, pageURL) {
   // An explicit empty address disables multiplayer; absence keeps native development same-origin.
@@ -41,6 +50,7 @@ export async function loadApiConfig(origin, pageURL, request = globalThis.fetch)
       approvedRTCOrigins.set(config.rtc, approved);
       rtcSignalingURL(config.rtc, pageURL);
     }
+    if (config.websocket === true) approvedSocketOrigins.set(config, approved);
     return config;
   } catch (cause) {
     const error = new Error(cause.message || "联机请求失败，请检查网络后重试。", { cause });

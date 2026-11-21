@@ -10,6 +10,7 @@ test('map replacement preserves actor meshes, weapons and effects across quality
   scene.children.push(actor, effect);
   const layers = new SceneLayers(scene).share(weapon, effect).captureMap();
   const active = layers.hideMap();
+  assert.deepEqual([...scene.ghHiddenMapRoots], [map, hiddenMap]);
   assert.equal(map.visible, false); assert.equal(actor.visible, true); assert.equal(effect.visible, true);
   weapon.visible = true;
   map.visible = true;
@@ -18,6 +19,7 @@ test('map replacement preserves actor meshes, weapons and effects across quality
   const joined = { parent: scene, visible: true };
   scene.children.push(joined); layers.share(joined);
   active.restore(); active.restore();
+  assert.equal(scene.ghHiddenMapRoots, undefined);
   assert.equal(map.visible, true); assert.equal(hiddenMap.visible, false);
   assert.equal(weapon.visible, true); assert.equal(joined.visible, true);
   layers.forget(joined);

@@ -1,10 +1,12 @@
 import { TouchInput, stickVector } from "./touch-input.js";
+import { GyroAim } from "./gyro-aim.js";
 import "./input-devices.js";
 import { startupPolicy } from "./performance-policy.js";
 import { defaultLayout, normalizeLayout, controlRect, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
 
 const heldActions = {
   fire: "Mouse0",
+  aim: "Mouse1",
   jump: "Space",
   reload: "KeyR",
   grenade: "KeyG",
@@ -13,7 +15,7 @@ const heldActions = {
   dive: "KeyX",
   inspect: "KeyT",
 };
-const toggleActions = { aim: "Mouse1", sprint: "ShiftLeft", score: "Tab" };
+const toggleActions = { sprint: "ShiftLeft", score: "Tab" };
 const actions = [
   ["fire", "开火"], ["aim", "瞄准"], ["jump", "跳跃"],
   ["crouch", "蹲下"], ["reload", "换弹"], ["swap", "切枪"],
@@ -35,6 +37,11 @@ export class TouchControls {
     this.lookVector = {};
     this.lookOwner = null;
     try { this.storage = globalThis.localStorage; } catch { this.storage = null; }
+    this.gyro = new GyroAim({
+      storage: this.storage,
+      canAim: mode => this.canGyroAim(mode),
+      look: (yaw, pitch) => this.addLook(-yaw / 0.0022, -pitch / 0.0022),
+    });
     this.layout = readLayout(this.storage, Math.max(innerWidth, innerHeight), Math.min(innerWidth, innerHeight));
     try { this.customLayout = JSON.parse(this.storage?.getItem(LAYOUT_KEY))?.version === 1; } catch { this.customLayout = false; }
     this.buttons = new Map();
@@ -113,7 +120,7 @@ export class TouchControls {
     button.dataset.action = action;
     button.textContent = label;
     button.setAttribute("aria-label", label);
-    if (toggleActions[action] || action === "crouch" || action === "fire")
+    if (toggleActions[action] || action === "crouch" || action === "fire" || action === "aim")
       button.setAttribute("aria-pressed", "false");
     this.buttons.set(action, button);
     return button;
@@ -122,6 +129,7 @@ export class TouchControls {
     const enabled = globalThis.GHInput ? globalThis.GHInput.effective === "touch" : this.coarse.matches || this.handheld || this.usedTouch;
     if (!enabled && this.enabled) this.deactivate();
     this.enabled = enabled;
+    this.gyro.setTouchSelected(enabled);
     document.body.classList.toggle("touch-device", enabled || this.handheld);
     this.resize();
   }
@@ -130,6 +138,7 @@ export class TouchControls {
     if (portrait && !this.portrait) this.suspend();
     else if (this.pointers.size) this.reset();
     this.portrait = portrait;
+    this.gyro.reset();
     document.body.classList.toggle("touch-portrait", portrait);
     const { width, height } = this.viewport();
     if (!this.customLayout) this.layout = defaultLayout(Math.max(width, height), Math.min(width, height));
@@ -184,6 +193,7 @@ export class TouchControls {
     return true;
   }
   deactivate() {
+    this.gyro.stop();
     this.reset();
     if (this.state) this.state.input.touchActive = false;
   }
@@ -194,6 +204,7 @@ export class TouchControls {
     this.update();
   }
   reset() {
+    this.gyro.reset();
     this.state?.reset();
     const pointers = [...this.pointers.values()];
     this.pointers.clear();
@@ -227,14 +238,16 @@ export class TouchControls {
     if (globalThis.GHInput?.effective !== "gamepad")
       this.state.input.touchActive = this.enabled && !this.portrait && !document.hidden && playing;
     const board = this.state.input.keys.has("Tab") || this.state.input.touchKeys.has("Tab");
+    const aiming = interactive && !!this.state.input.aim?.requested();
+    this.gyro.sync();
     const view = this.view;
     if (view && view.state === G.state && view.phase === debug.ctx.match.state &&
-        view.alive === alive && view.online === online && view.board === board &&
+        view.alive === alive && view.online === online && view.board === board && view.aiming === aiming &&
         view.portrait === this.portrait && view.enabled === this.enabled &&
         view.hidden === document.hidden && view.revision === this.state.revision &&
         view.stance === debug.player.stance && view.mode === debug.player.mode) return;
     this.view = {
-      state: G.state, phase: debug.ctx.match.state, alive, online, board,
+      state: G.state, phase: debug.ctx.match.state, alive, online, board, aiming,
       portrait: this.portrait, enabled: this.enabled, hidden: document.hidden,
       revision: this.state.revision, stance: debug.player.stance, mode: debug.player.mode,
     };
@@ -255,12 +268,12 @@ export class TouchControls {
     }
     document.body.classList.toggle("touch-dead", this.enabled && playing && !alive);
     for (const [action, button] of this.buttons) {
-      if (action in heldActions || action === "crouch" || action === "swap" || action === "aim" || action === "sprint")
+      if (action in heldActions || action === "crouch" || action === "swap" || action === "sprint")
         button.disabled = !interactive;
       if (button.hasAttribute("data-offline")) button.hidden = online;
       if (button.hasAttribute("aria-pressed")) {
         const code = heldActions[action] || toggleActions[action];
-        const pressed = action === "crouch"
+        const pressed = action === "aim" ? aiming : action === "crouch"
           ? (online ? this.state.input.touchKeys.has("KeyC") : debug.player.stance === "crouch" || debug.player.mode === "slide")
           : this.state.input.touchKeys.has(code);
         const value = String(pressed);
@@ -298,13 +311,14 @@ export class TouchControls {
       code = heldActions[action];
     } else return;
     if (element.hasAttribute("data-offline") && this.online) return;
-    const pointer = { id: event.pointerId, element, kind, code, x: event.clientX, y: event.clientY };
+    const tapAim = action === "aim" && globalThis.GHInput?.preferences.aim.touch.mode === "toggle";
+    const pointer = { id: event.pointerId, element, kind, code: tapAim ? null : code, tapAim, x: event.clientX, y: event.clientY };
     if (kind === "stick") pointer.rect = element.getBoundingClientRect();
     this.pointers.set(event.pointerId, pointer);
     this.owners.set(element, event.pointerId);
     if (kind === "look" && this.lookOwner === null) this.lookOwner = event.pointerId;
     element.setPointerCapture(event.pointerId);
-    if (code) this.state.press(code);
+    if (pointer.code) this.state.press(pointer.code);
     if (kind === "stick") this.moveStick(pointer, event);
     this.update();
   }
@@ -316,18 +330,30 @@ export class TouchControls {
     if (pointer.kind === "look") {
       if (this.lookOwner === null) this.lookOwner = event.pointerId;
       if (this.lookOwner === event.pointerId) {
-        const { player, ctx } = this.gh.debug;
+        const { player } = this.gh.debug;
         const delta = touchLookDelta(event.clientX - pointer.x, event.clientY - pointer.y,
           this.layout.sensitivity, player.adsK, this.lookVector);
-        // Keep touch sensitivity separate from the desktop mouse slider. Both
-        // native training and PvP apply this same multiplier after reading input.
-        const mouseScale = ctx.settings.sens * (1 + (ctx.settings.adsSens - 1) * player.adsK);
-        const compensation = Number.isFinite(mouseScale) && mouseScale > 0 ? mouseScale : 1;
-        this.state.look(delta.x / compensation, delta.y / compensation);
+        this.addLook(delta.x, delta.y);
       }
       pointer.x = event.clientX;
       pointer.y = event.clientY;
     }
+  }
+  canGyroAim(mode) {
+    if (!this.enabled || this.portrait || document.hidden || !this.gh) return false;
+    const { G, debug } = this.gh;
+    const input = this.state.input;
+    return G.state === "playing" && !G.freeCam && debug.ctx.match.state === "live" &&
+      debug.player.alive && input.enabled && input.touchActive &&
+      !input.keys.has("Tab") && !input.touchKeys.has("Tab") &&
+      (mode === "always" || (input.held("Mouse1") || input.held("Mouse2")));
+  }
+  addLook(x, y) {
+    // Both versions apply the desktop sensitivity after reading touch input.
+    const { player, ctx } = this.gh.debug;
+    const mouseScale = ctx.settings.sens * (1 + (ctx.settings.adsSens - 1) * player.adsK);
+    const compensation = Number.isFinite(mouseScale) && mouseScale > 0 ? mouseScale : 1;
+    this.state.look(x / compensation, y / compensation);
   }
   moveStick(pointer, event) {
     const rect = pointer.rect;
@@ -344,6 +370,7 @@ export class TouchControls {
     this.owners.delete(pointer.element);
     if (this.lookOwner === event.pointerId) this.lookOwner = null;
     if (pointer.code) this.state.release(pointer.code);
+    if (pointer.tapAim && event.type === "pointerup" && this.interactive) this.state.pulse("Mouse1");
     if (pointer.kind === "stick") {
       this.state.move(0, 0);
       this.stick.style.setProperty("--stick-x", "0px");

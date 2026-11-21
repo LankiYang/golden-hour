@@ -4,7 +4,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
-const target = path.join(root, "assets/maps/hotel/1/world.json");
+const target = path.join(root, "assets/maps/hotel/2/world.json");
 const script = `
 const timer = setInterval(async () => {
   if (!window.GH?.ready) return;
@@ -12,8 +12,9 @@ const timer = setInterval(async () => {
   const cols = GH.debug.world.cols.filter(c => !c.off && !c.pane).map(c => ({
     min:[c.x0,c.y0,c.z0], max:[c.x1,c.y1,c.z1], noMove:!!c.noMove, noRay:!!c.noRay
   }));
+  const glass = GH.debug.ctx.glass.panes.map(({id,axis,pos,a0,a1,y0,y1,nx,ny,support}) => ({id,axis,pos,a0,a1,y0,y1,nx,ny,support}));
   const nodes = GH.debug.nav.nodes.map(n => ({pos:[n.x,n.y,n.z],links:n.links.map(l=>l.to)}));
-  const result = await fetch('/__map', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,name:'hotel',colliders:cols,nodes})});
+  const result = await fetch('/__map', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:2,name:'hotel',colliders:cols,nodes,glass})});
   const report = document.createElement('pre'); report.id='export-report';
   report.style='position:fixed;inset:20px;z-index:9999;background:#14251e;padding:24px;color:white;white-space:pre-wrap';
   report.textContent = result.ok ? '已导出酒店碰撞地图：'+cols.length+' 个碰撞体。可以关闭此页。' : '导出失败';

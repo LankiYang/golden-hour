@@ -2,6 +2,7 @@ import { startupPolicy } from "./performance-policy.js";
 import { clearInputState } from "./desktop-input.js";
 import { GamepadControls, navigateGamepadMenu } from "./gamepad-controls.js";
 import { KeyBindings } from "./key-bindings.js";
+import { aimPreferences, installAimInput } from "./aim-input.js";
 
 export const INPUT_SETTINGS_KEY = "gh-input-devices-v1";
 export const INPUT_MODES = ["auto", "keyboard", "touch", "gamepad"];
@@ -9,7 +10,7 @@ export function inputPreferences(value = {}) {
   const number = (key, fallback, min, max) => Number.isFinite(value[key]) ? Math.max(min, Math.min(max, value[key])) : fallback;
   return { mode: INPUT_MODES.includes(value.mode) ? value.mode : "auto",
     sensitivity: number("sensitivity", 1, .25, 3), deadzone: number("deadzone", .18, .08, .35),
-    invertY: value.invertY === true };
+    invertY: value.invertY === true, aim: aimPreferences(value.aim) };
 }
 
 export class InputDevices extends EventTarget {
@@ -46,12 +47,17 @@ export class InputDevices extends EventTarget {
   }
   save(value) {
     const previous = this.effective;
+    const previousAim = this.preferences.aim[previous];
     this.preferences = inputPreferences({ ...this.preferences, ...value });
     this.effective = this.preferences.mode === "auto" ? this.automatic : this.preferences.mode;
     let saved = true;
     try { if (!this.storage) throw Error(); this.storage.setItem(INPUT_SETTINGS_KEY, JSON.stringify(this.preferences)); } catch { saved = false; }
     if (previous !== this.effective) this.changed();
-    else this.dispatchEvent(new Event("change"));
+    else {
+      const aim = this.preferences.aim[this.effective];
+      if (aim.mode !== previousAim.mode || aim.auto !== previousAim.auto) this.gh?.debug.input.aim?.reset();
+      this.dispatchEvent(new Event("change"));
+    }
     return saved;
   }
   choose(mode) {
@@ -86,6 +92,7 @@ export class InputDevices extends EventTarget {
     this.gh = gh;
     this.suspend = suspend;
     const input = gh.debug.input, manager = this, lock = input.lock;
+    installAimInput(gh, this);
     input.lock = function (...args) {
       if (manager.effective === "gamepad") return manager.activate();
       return lock.apply(this, args);

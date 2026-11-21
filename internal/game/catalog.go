@@ -189,8 +189,15 @@ func validateMapDefinition(definition MapDefinition) error {
 	if definition.ClientScene == "gltf" && definition.SceneAsset != "" && (!contentSHA256.MatchString(definition.SceneSHA256) || definition.SceneBytes < 20 || definition.SceneBytes > 64*1024*1024 || !environmentColor.MatchString(definition.Environment.Background) || !environmentColor.MatchString(definition.Environment.FogColor)) {
 		return fmt.Errorf("map %q has missing or invalid baked scene metadata", definition.ID)
 	}
+	if err := validateGlass(world.Glass); err != nil {
+		return fmt.Errorf("map %q: %w", definition.ID, err)
+	}
 	gridCells := 0.0
-	for i, collider := range world.Colliders {
+	geometry := append([]Collider(nil), world.Colliders...)
+	for _, pane := range world.Glass {
+		geometry = append(geometry, pane.collider())
+	}
+	for i, collider := range geometry {
 		for axis := range 3 {
 			if !finite(collider.Min[axis]) || !finite(collider.Max[axis]) || collider.Min[axis] > collider.Max[axis] || math.Abs(collider.Min[axis]) > 10000 || math.Abs(collider.Max[axis]) > 10000 {
 				return fmt.Errorf("map %q has invalid collider %d", definition.ID, i)
@@ -272,7 +279,7 @@ func (c *Catalog) PublicMap(id string) (Event, bool) {
 	}
 	return Event{"mapId": definition.ID, "name": definition.Name, "version": definition.Version,
 		"clientScene": definition.ClientScene, "sceneAsset": definition.SceneAsset, "sceneSHA256": definition.SceneSHA256, "sceneBytes": definition.SceneBytes, "environment": definition.Environment, "bounds": definition.World.Bounds,
-		"colliders": definition.World.Colliders, "nodes": definition.World.Nodes,
+		"colliders": definition.World.Colliders, "nodes": definition.World.Nodes, "glass": definition.World.Glass,
 		"spawns": definition.Spawns, "anchors": definition.Anchors}, true
 }
 

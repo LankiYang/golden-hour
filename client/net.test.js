@@ -258,11 +258,11 @@ test("a stream resolving after timeout cannot restore a failed session", { timeo
   assert.equal(connection.transport, null);
 });
 
-test("unsupported browsers fail before starting a transport", async (t) => {
+test("browsers with no transport in common with an older server fail before connecting", async (t) => {
   const transports = mockTransport(t);
   Object.defineProperty(globalThis, "WebTransport", { configurable: true, value: undefined });
   const connection = new Connection();
-  await assert.rejects(connection.connect(hello, config), /不支持 WebTransport/);
+  await assert.rejects(connection.connect(hello, config), /没有可用的联机协议/);
   assert.equal(transports.length, 0);
 });
 
@@ -403,4 +403,28 @@ test("a stalled datagram lane times out even while the reliable session stays op
   assert.equal(connection.datagrams, null);
   assert.equal(recoveries, 1);
   await connection.leave();
+});
+
+test("co-op snapshots reject partial, duplicate and impersonating actor records", () => {
+  const bytes = new Uint8Array(24 + 2 * 14);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 0x4748, true);
+  bytes.set([1, 2], 2);
+  bytes[12] = 2;
+  bytes[23] = 2;
+  view.setUint32(24, 0x80000001, true);
+  view.setInt16(28, -1710, true);
+  view.setInt16(32, 641, true);
+  view.setUint32(38, 0x80000002, true);
+  bytes.set([2, 3], 50);
+  const [first, second] = decodeSnapshot(bytes).zombies;
+  assert.equal(first.x, -17.1);
+  assert.equal(first.z, 6.41);
+  assert.equal(second.kind, 2);
+  assert.equal(second.attacking, true);
+  assert.equal(decodeSnapshot(bytes.subarray(0, 38)), null);
+  view.setUint32(38, 0x80000001, true);
+  assert.equal(decodeSnapshot(bytes), null);
+  view.setUint32(38, 2, true);
+  assert.equal(decodeSnapshot(bytes), null);
 });

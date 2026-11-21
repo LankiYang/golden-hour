@@ -15,10 +15,19 @@ export function shipmentLayout(reference) {
     // Ground playtest assumptions for the two central accessible groups. Keep
     // these explicit instead of claiming unknown openings have been verified.
     if (box.id === 'C-NE-1') {state='single';evidence='Central entry position inferred for local prototype; requires reference confirmation';}
-    if (box.id === 'C-SW-1') {state='through';evidence='Damaged central passage inferred for local prototype; requires reference confirmation';}
+    // User-confirmed: these three boxes have one usable door. Close the
+    // camera-facing end and keep the opposite end as the entry.
+    if (['W1','E1','C-SW-1'].includes(box.id)) {
+      state='single';
+      evidence='User-confirmed single-entry container; camera-facing door closed';
+    }
     const pos = referencePoint(x + w/2, z + d/2);
     return { id: box.id, pos, yaw: box.id === 'C-NE-1' ? Math.PI : yaw, state, color: colors[index],
       layers: box.group && box.group !== 'SW' ? 2 : 1, damaged: box.id === 'C-SW-1',
+      // The west-facing side of C-SW-1 is the user-marked closed side; its
+      // usable door stays on the opposite end. W1 and E1 keep their prior
+      // confirmed orientation.
+      singleYawOffset: ['W1','E1'].includes(box.id) ? Math.PI : 0,
       evidence, confirmedOpening: !!box.open, sourceRect: box.rect };
   });
 }

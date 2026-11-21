@@ -114,6 +114,7 @@ export class BoundInput {
     if (!this.input.keys.has(canonical)) {
       this.input.keys.add(canonical);
       this.input.down.add(canonical);
+      this.input.aim?.press(canonical);
     }
   }
   release(code) {

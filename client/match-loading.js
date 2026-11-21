@@ -23,26 +23,31 @@ export class MatchLoading {
     this.fill = this.track.querySelector('i');
     this.detail = this.root.querySelector('.match-loading-detail span');
     this.percent = this.root.querySelector('.match-loading-detail b');
-    this.root.querySelector('button').addEventListener('click', () => cancel?.());
+    this.cancelButton = this.root.querySelector('button');
+    this.defaultCancel = this.cancel = cancel;
+    this.cancelButton.addEventListener('click', () => this.cancel?.());
     document.addEventListener('keydown', event => {
-      if (!this.active || event.code !== 'Escape') return;
+      if (!this.active || this.finishing || event.code !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      cancel?.();
+      this.cancel?.();
     }, true);
     parent.append(this.root);
   }
   get active() { return !this.root.hidden; }
-  begin(mapName = '', modeName = '团队死斗') {
+  begin(mapName = '', modeName = '团队死斗', { message = '正在连接战场', cancelLabel = '取消并退出房间', onCancel = this.defaultCancel } = {}) {
     if (!this.active) {
       this.sequence++;
       this.value = 0;
       this.finishing = false;
       this.started = performance.now();
+      this.cancel = onCancel;
+      this.cancelButton.textContent = cancelLabel;
+      this.cancelButton.disabled = false;
       this.root.hidden = false;
     }
     this.map.textContent = [mapName, modeName].filter(Boolean).join(' · ');
-    this.update(2, '正在连接战场');
+    this.update(2, message);
   }
   update(value, message, detail = '') {
     if (!this.active || this.finishing) return;
@@ -63,6 +68,7 @@ export class MatchLoading {
     if (!this.active || this.finishing) return;
     this.update(99, '准备完成，即将进入');
     this.finishing = true;
+    this.cancelButton.disabled = true;
     const sequence = this.sequence;
     // Let the deployed first-person scene render underneath before revealing it.
     this.frame(() => this.frame(() => {
@@ -78,6 +84,7 @@ export class MatchLoading {
   hide() {
     this.sequence++;
     this.finishing = false;
+    this.cancel = this.defaultCancel;
     this.root.hidden = true;
   }
 }

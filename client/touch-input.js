@@ -24,6 +24,7 @@ export class TouchInput {
     if (!input.touchKeys.has(code)) {
       input.touchKeys.add(code);
       input.touchDown.add(code);
+      input.aim?.press(code);
       this.revision++;
     }
   }
@@ -36,6 +37,7 @@ export class TouchInput {
   pulse(code) {
     this.input.touchDown.add(code);
     this.input.touchUp.add(code);
+    this.input.aim?.press(code);
   }
   toggle(code) {
     const held = !this.input.touchKeys.has(code);
@@ -53,6 +55,7 @@ export class TouchInput {
   }
   reset() {
     const input = this.input;
+    input.aim?.reset();
     this.revision++;
     input.touchKeys.clear();
     input.touchDown.clear();

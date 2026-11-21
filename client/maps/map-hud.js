@@ -66,10 +66,10 @@ export function prepareMapHud({ engine, mapData, room }) {
     this.zone.title = title;
     return value;
   };
-  hud.update = function(...args) {
+  hud.update = function(dt, state) {
     const originalWorld = ctx.world;
     ctx.world = world;
-    try { return update.apply(this, args); }
+    try { return update.call(this, dt, { ...state, world }); }
     finally { ctx.world = originalWorld; }
   };
   hud.matchStart = function(...args) {

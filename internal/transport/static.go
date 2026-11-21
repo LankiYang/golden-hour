@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"mime"
@@ -30,7 +31,7 @@ type staticFiles struct {
 
 // Only public runtime files enter this map. Read/compress once at startup,
 // never on a simulation tick or an asset request. Tests and sources stay private.
-func loadStatic(root string) (*staticFiles, error) {
+func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 	files := map[string][]byte{}
 	for _, name := range []string{"index.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
@@ -47,7 +48,8 @@ func loadStatic(root string) (*staticFiles, error) {
 			return nil
 		}
 		name := entry.Name()
-		if strings.HasSuffix(name, ".test.js") || !(strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css")) {
+		preview := filepath.Dir(file) == filepath.Join(root, "client", "maps", "previews") && filepath.Ext(name) == ".webp"
+		if strings.HasSuffix(name, ".test.js") || !(strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css") || preview) {
 			return nil
 		}
 		rel, err := filepath.Rel(root, file)
@@ -63,8 +65,11 @@ func loadStatic(root string) (*staticFiles, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"armoury.json", "operators.bin", "grips.json"} {
-		if data, err := os.ReadFile(filepath.Join(root, "assets", name)); err == nil {
+	for _, name := range []string{
+		"armoury.json", "operators.bin", "grips.json", "hotel-wood-color.webp", "hotel-wood-surface.webp",
+		"models/hotel-operator.glb", "models/hotel-carbine.glb",
+	} {
+		if data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name))); err == nil {
 			files["assets/"+name] = data
 		}
 	}
@@ -119,6 +124,11 @@ func loadStatic(root string) (*staticFiles, error) {
 				return nil, err
 			}
 			files[file] = data
+		}
+	}
+	if len(grayharbor) != 0 && grayharbor[0] {
+		if err := loadGrayharborStatic(root, files); err != nil {
+			return nil, err
 		}
 	}
 	names := make([]string, 0, len(files))
@@ -212,4 +222,60 @@ func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", etag)
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
+}
+
+func loadGrayharborStatic(root string, files map[string][]byte) error {
+	const prefix = "assets/maps/grayharbor/" + game.GrayharborPreviewVersion + "/"
+	source := filepath.Join(root, ".local", "grayharbor")
+	read := func(name string) ([]byte, error) {
+		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(prefix+name)))
+		if err == nil {
+			files[prefix+name] = data
+		}
+		return data, err
+	}
+	for _, name := range []string{"manifest.json", "scene.glb", "actors.json"} {
+		if _, err := read(name); err != nil {
+			return err
+		}
+	}
+	type metadata struct {
+		File   string
+		Bytes  int
+		SHA256 string
+	}
+	verify := func(m metadata) bool {
+		data := files[prefix+m.File]
+		return len(data) == m.Bytes && len(data) > 20 && fmt.Sprintf("%x", sha256.Sum256(data)) == m.SHA256
+	}
+	var manifest struct {
+		SceneBytes  int
+		SceneSHA256 string
+	}
+	if err := json.Unmarshal(files[prefix+"manifest.json"], &manifest); err != nil {
+		return err
+	}
+	if !verify(metadata{"scene.glb", manifest.SceneBytes, manifest.SceneSHA256}) {
+		return fmt.Errorf("Grayharbor scene hash mismatch")
+	}
+	var actors map[string]map[string]metadata
+	if err := json.Unmarshal(files[prefix+"actors.json"], &actors); err != nil {
+		return err
+	}
+	for _, kind := range []string{"walker", "runner", "brute"} {
+		for _, lod := range []string{"2", "3"} {
+			name := kind + "-lod" + lod + ".glb"
+			expected := actors[kind][lod]
+			if expected.File != name {
+				return fmt.Errorf("invalid Grayharbor actor entry %s", name)
+			}
+			if _, err := read(name); err != nil {
+				return err
+			}
+			if !verify(expected) {
+				return fmt.Errorf("Grayharbor actor hash mismatch: %s", name)
+			}
+		}
+	}
+	return nil
 }

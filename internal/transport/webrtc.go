@@ -99,7 +99,7 @@ func (s *rtcServer) offer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &rtcPeer{pc: pc, owner: s, remoteAddr: r.RemoteAddr, ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
+	p := &rtcPeer{pc: pc, owner: s, remoteAddr: s.server.clientAddress(r), ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

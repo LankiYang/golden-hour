@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { apiOrigin, loadApiConfig, rtcSignalingURL } from "./api-config.js";
+import { apiOrigin, loadApiConfig, rtcSignalingURL, socketURL } from "./api-config.js";
 
 const toyPage = "https://www.bilibilitoy.com/toy/golden-hour/version-7/index.html?api-origin=https://evil.test";
 const backend = "https://114.66.0.56:8008";
@@ -50,6 +50,14 @@ test("Toy config approves only its HTML-selected backend and ignores JSON origin
 test("backend approval refuses paths, credentials and insecure remote HTTP", () => {
   for (const value of ["http://114.66.0.56:8008", "https://host.test/api", "https://user:pass@host.test", "https://host.test/?api=x", "https://host.test/#x", "javascript:alert(1)"])
     assert.throws(() => apiOrigin(value, toyPage));
+});
+
+test("the WebSocket fallback is only offered by the approved API origin", async () => {
+  const config = await loadApiConfig(backend, toyPage, async () => ({ ok: true,
+    json: async () => ({ websocket: true, socketUrl: "wss://evil.test/socket" }),
+  }));
+  assert.equal(socketURL(config).href, "wss://114.66.0.56:8008/api/socket");
+  assert.equal(socketURL({ ...config }), null);
 });
 
 test("config HTTP redirects cannot grant a different backend", async t => {

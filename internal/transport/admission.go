@@ -3,6 +3,8 @@ package transport
 import (
 	"errors"
 	"net"
+	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +42,40 @@ func remoteIP(remote string) string {
 		return host
 	}
 	return strings.TrimSpace(remote)
+}
+
+// Forwarded headers are trusted only from explicitly configured proxy peers.
+// Walk from the socket peer towards the client, stopping at the first
+// untrusted hop so a client-supplied X-Forwarded-For cannot bypass limits.
+func (s *Server) clientAddress(r *http.Request) string {
+	peer, err := netip.ParseAddr(remoteIP(r.RemoteAddr))
+	if err != nil {
+		return r.RemoteAddr
+	}
+	trusted := func(ip netip.Addr) bool {
+		for _, prefix := range s.config.TrustedProxies {
+			if prefix.Contains(ip.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
+	if !trusted(peer) {
+		return r.RemoteAddr
+	}
+	chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if len(chain) > 16 {
+		return r.RemoteAddr
+	}
+	client := peer
+	for i := len(chain) - 1; i >= 0 && trusted(client); i-- {
+		ip, err := netip.ParseAddr(strings.TrimSpace(chain[i]))
+		if err != nil {
+			return r.RemoteAddr
+		}
+		client = ip.Unmap()
+	}
+	return net.JoinHostPort(client.String(), "0")
 }
 
 func (a *admissionControl) admit(uid, remote string) (func(), error) {

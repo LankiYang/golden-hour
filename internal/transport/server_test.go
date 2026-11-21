@@ -421,7 +421,7 @@ func TestAPICORS(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/api/config", "/api/health", "/api/catalog", "/api/maps/hotel?v=1"} {
+	for _, path := range []string{"/api/config", "/api/health", "/api/catalog", "/api/maps/hotel?v=2"} {
 		for _, requestOrigin := range []string{"", origin, toyTestOrigin} {
 			t.Run("GET "+path+" "+requestOrigin, func(t *testing.T) {
 				out := request(t, http.MethodGet, path, requestOrigin, "", "")
@@ -438,18 +438,18 @@ func TestAPICORS(t *testing.T) {
 				}
 				if path == "/api/config" {
 					rtc, ok := payload["rtc"].(map[string]any)
-					if !ok || rtc["url"] != "/api/rtc/offer" || payload["url"] != origin+"/connect" {
+					if !ok || rtc["url"] != "/api/rtc/offer" || payload["url"] != origin+"/connect" || payload["websocket"] != true {
 						t.Fatalf("invalid transport configuration: %v", payload)
 					}
 				} else if path == "/api/health" {
-					if transports, ok := payload["transports"].([]any); !ok || len(transports) != 2 {
+					if transports, ok := payload["transports"].([]any); !ok || len(transports) != 3 || transports[2] != "websocket" {
 						t.Fatalf("missing health transport information: %v", payload)
 					}
 				} else if path == "/api/catalog" {
 					if payload["defaultMap"] != "hotel" || payload["defaultMode"] != "tdm" {
 						t.Fatalf("invalid game catalog: %v", payload)
 					}
-				} else if payload["mapId"] != "hotel" || payload["version"] != "1" {
+				} else if payload["mapId"] != "hotel" || payload["version"] != "2" {
 					t.Fatalf("invalid public map asset: %v", payload)
 				}
 			})

@@ -135,7 +135,10 @@ test('mobile scene textures resize shared sources once before upload and close o
 });
 
 test('map atmosphere owns both render environments, survives recovery, and releases its PMREM on leave', async () => {
-  const targets = [], sky = {position:{copy(p){this.value=p;}},material:{map:{clone(){return {dispose(){}};}}}};
+  const targets = [];
+  let skyUpdates = 0;
+  const sky = { position: { equals(p) { return this.value === p; }, copy(p) { this.value = p; } },
+    updateMatrixWorld() { skyUpdates++; }, material: { map: { clone() { return { dispose() {} }; } } } };
   const sun = {isDirectionalLight:true,castShadow:true,shadow:{mapSize:{width:512,set(x){this.width=x;}},map:null}};
   const root = {userData:{ghLighting:{sky:'sky',sun:'sun',environmentIntensity:.85,viewIntensity:1.05,filteredShadows:true}},
     getObjectByName(name){return name==='sky'?sky:sun;},traverse(fn){fn(sun);}};
@@ -154,6 +157,8 @@ test('map atmosphere owns both render environments, survives recovery, and relea
   assert.equal(gfx.renderer.shadowMap.type,1);
   assert.equal(gfx.rayK,0);
   assert.equal(sky.position.value,gfx.camera.position);
+  lighting.beforeRender();
+  assert.equal(skyUpdates, 1);
   gfx.quality='medium';lighting.quality();assert.equal(sun.shadow.mapSize.width,1024);
   gfx.scene.environment='restored-hotel';gfx.scene.environmentIntensity=.24;
   gfx.vmScene.environment='restored-view';gfx.vmScene.environmentIntensity=.3;
