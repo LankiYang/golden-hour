@@ -41,7 +41,7 @@ async function serve(t, directory) {
 test("Toy package serves complete public resources below a versioned path with a real renderer hash", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
-  const result = await packageToy({ root, out, apiOrigin: "https://114.66.0.56:8008", shareURL: "https://www.bilibili.com/toy/golden-hour/index.html" });
+  const result = await packageToy({ root, out, apiOrigin: "https://114.66.0.56:8008" });
   const pageURL = await serve(t, out);
   const response = await fetch(pageURL);
   assert.equal(response.status, 200);
@@ -51,11 +51,13 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.equal(html.match(/data-bundle="([^"]*)"/)[1], hash);
   assert.equal(result.bundleHash, hash);
   assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://114.66.0.56:8008");
-  assert.equal(html.match(/data-share-url="([^"]*)"/)[1], "https://www.bilibili.com/toy/golden-hour/index.html");
+  assert.ok(!html.includes("data-share-url"));
   assert.ok(!html.includes("__GH_BUNDLE_VERSION__"));
+  for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./assets/operators.bin", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
+    assert.equal((await fetch(new URL(resource, pageURL))).status, 200, resource);
   const resources = Array.from(html.matchAll(/(?:src|href)="(\.\/[^"#]*)"/g), match => match[1]);
   assert.ok(resources.length >= 4);
-  for (const resource of [...resources, "./dist/game.js", "./assets/armoury.json", "./client/api-config.js", "./client/engine.js", "./client/net.js", "./client/webrtc.js", "./client/pvp.js", "./client/simulation.js", "./client/startup-cache.js", "./client/telemetry.js", "./client/desktop-input.js", "./client/webgl-context.js", "./client/performance-policy.js", "./client/touch-controls.js", "./client/touch-input.js"]) {
+  for (const resource of [...resources, "./dist/game.js", "./assets/armoury.json", "./client/api-config.js", "./client/engine.js", "./client/net.js", "./client/webrtc.js", "./client/pvp.js", "./client/simulation.js", "./client/startup-cache.js", "./client/telemetry.js", "./client/desktop-input.js", "./client/webgl-context.js", "./client/performance-policy.js", "./client/touch-controls.js", "./client/touch-input.js", "./client/touch-layout.js", "./client/touch-settings.js"]) {
     const asset = await fetch(new URL(resource, pageURL));
     assert.equal(asset.status, 200, resource);
     assert.ok((await asset.arrayBuffer()).byteLength > 0, resource);
@@ -64,14 +66,33 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.deepEqual(await fs.readFile(path.join(out, "assets/armoury.json")), await fs.readFile(path.join(root, "assets/armoury.json")));
   const names = await files(out);
   assert.equal(names.length, result.files);
+  // Every relative module dependency must ship too; otherwise the menu can
+  // disappear at module evaluation while the 3D canvas keeps rendering.
+  for (const name of names.filter(name => name.startsWith("client/") && name.endsWith(".js"))) {
+    const source = await fs.readFile(path.join(out, name), "utf8");
+    const dependencies = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'](\.[^"']+)["']/g)];
+    for (const [, dependency] of dependencies) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(name), dependency));
+      assert.ok(names.includes(target), `${name} imports missing public resource ${target}`);
+    }
+  }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/armoury\.json|client\/[a-z-]+\.(?:js|css))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json)|client\/[a-z-]+\.(?:js|css))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   for (const secret of [".local/dev-key.pem", ".git/config", "ops/golden-hour.service", "client/net.test.js", "cmd/server/main.go", "package.json"]) {
     const denied = await fetch(new URL(secret, pageURL));
     assert.equal(denied.status, 404, secret);
   }
+});
+
+test("default Toy package points at the live multiplayer backend", async t => {
+  const directory = await temporary(t);
+  const out = path.join(directory, "public");
+  const result = await packageToy({ root, out });
+  assert.equal(result.apiOrigin, "https://cod.apikeygame.top:8008");
+  const html = await fs.readFile(path.join(out, "index.html"), "utf8");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://cod.apikeygame.top:8008");
 });
 
 test("rebuilding replaces the whole output and removes stale private files", async t => {
@@ -103,12 +124,10 @@ test("unsafe output paths never delete source, and incomplete inputs preserve ex
   assert.equal(await fs.readFile(path.join(out, "keep"), "utf8"), "previous output");
 });
 
-test("invalid backend or temporary iframe share URLs fail before creating output", async t => {
+test("invalid backends fail before creating output", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
   await assert.rejects(packageToy({ root, out, apiOrigin: "http://114.66.0.56:8008" }), /HTTPS/);
-  for (const shareURL of ["https://www.bilibilitoy.com/toy/golden-hour/v7/index.html", "https://www.bilibili.com/toy/golden-hour/index.html?room=ABCD1234", "javascript:alert(1)"])
-    await assert.rejects(packageToy({ root, out, shareURL }), /official/);
   await assert.rejects(fs.access(out), { code: "ENOENT" });
 });
 

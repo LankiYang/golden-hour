@@ -60,8 +60,10 @@ func loadStatic(root string) (*staticFiles, error) {
 	if err != nil {
 		return nil, err
 	}
-	if data, err := os.ReadFile(filepath.Join(root, "assets", "armoury.json")); err == nil {
-		files["assets/armoury.json"] = data
+	for _, name := range []string{"armoury.json", "operators.bin", "grips.json"} {
+		if data, err := os.ReadFile(filepath.Join(root, "assets", name)); err == nil {
+			files["assets/"+name] = data
+		}
 	}
 	names := make([]string, 0, len(files))
 	for name := range files {

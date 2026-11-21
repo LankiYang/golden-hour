@@ -1,0 +1,98 @@
+package game
+
+import "math"
+
+// Match the native combat.melee reach, aim cone, damage and 450 ms clip.
+// The client sends at the clip's 185 ms contact frame; recovery remains 265 ms.
+const (
+	meleeRange    = 2.2
+	meleeAimDot   = .55
+	meleeDamage   = 150
+	meleeInterval = .45
+	meleeRecovery = .265
+)
+
+func (h *Hub) melee(r *Room, p *Player, c Command) {
+	if r.Phase != "live" || !p.Alive || !finite(c.Yaw) || !finite(c.Pitch) || h.Now+1e-6 < p.MeleeAt {
+		return
+	}
+	p.MeleeAt = h.Now + meleeInterval
+	// Native melee interrupts a reload and works with an empty magazine.
+	if p.ReloadAt > 0 {
+		p.ReloadAt = 0
+		p.FireAt = h.Now + meleeRecovery
+	} else {
+		p.FireAt = math.Max(p.FireAt, h.Now+meleeRecovery)
+	}
+	p.ProtectedUntil = h.Now
+	p.Yaw, p.Pitch = math.Remainder(c.Yaw, 2*math.Pi), clamp(c.Pitch, -1.5, 1.5)
+	eye := 1.62
+	if p.Motion.Sliding {
+		eye = .72
+	} else if p.Motion.Crouch {
+		eye = 1.04
+	}
+	origin := p.Motion.Pos.Add(Vec{0, eye, 0})
+	dir := Vec{-math.Sin(p.Yaw) * math.Cos(p.Pitch), math.Sin(p.Pitch), -math.Cos(p.Yaw) * math.Cos(p.Pitch)}
+	tick := h.rewindTick(c.Tick)
+	limit := meleeRange
+	var victim *Player
+	for _, q := range r.Players {
+		if q.ID == p.ID || q.Team == p.Team || !q.Alive || h.Now < q.ProtectedUntil {
+			continue
+		}
+		state := q.atTick(tick)
+		if !state.Alive {
+			continue
+		}
+		delta := state.Pos.Add(Vec{0, 1.1, 0}).Sub(origin)
+		distance := math.Sqrt(delta.Dot(delta))
+		if distance > limit {
+			continue
+		}
+		if distance > 1e-6 {
+			toward := delta.Mul(1 / distance)
+			if toward.Dot(dir) < meleeAimDot || h.World.Ray(origin, toward, distance) < distance {
+				continue
+			}
+		}
+		victim, limit = q, distance
+	}
+	if victim != nil {
+		h.damage(r, victim, p, meleeDamage, false, "melee")
+	}
+}
+
+func (h *Hub) rewindTick(tick uint32) uint32 {
+	if tick > h.TickID {
+		tick = h.TickID
+	}
+	if h.TickID-tick > 12 {
+		tick = h.TickID - min(h.TickID, uint32(12))
+	}
+	return tick
+}
+
+func (p *Player) atTick(tick uint32) History {
+	for i := len(p.History) - 1; i >= 0; i-- {
+		if p.History[i].Tick <= tick {
+			return p.History[i]
+		}
+	}
+	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive}
+}
+
+func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head bool, weapon string) {
+	victim.HP = math.Max(0, victim.HP-amount)
+	victim.HurtAt = h.Now
+	if a := victim.AI; a != nil && attacker.Alive && a.Target != attacker.ID {
+		a.HeardAt, a.LastSeen = h.Now, attacker.Motion.Pos
+		if a.Target == 0 {
+			a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
+		}
+	}
+	h.broadcast(r, Event{"type": "damage", "id": victim.ID, "attacker": attacker.ID, "hp": victim.HP, "amount": amount, "head": head, "weapon": weapon})
+	if victim.HP <= 0 {
+		h.killWithWeapon(r, victim, attacker, head, weapon)
+	}
+}

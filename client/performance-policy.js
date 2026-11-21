@@ -7,7 +7,8 @@ export function startupPolicy({
     || (platform === "MacIntel" && maxTouchPoints > 1);
   return {
     mobile: handheld,
-    cacheMaterials: !handheld,
+    cacheMaterials: true,
+    materialCacheBytes: (handheld ? 72 : 160) * 1024 * 1024,
     textureLimit: handheld ? 512 : Infinity,
     cubeSize: handheld ? 128 : 256,
   };

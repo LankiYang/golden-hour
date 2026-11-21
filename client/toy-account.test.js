@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { ToyAccount } from "./toy-account.js";
+import { emptyProfile } from "./progress-ledger.js";
 
 if (!globalThis.crypto) Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
 
@@ -81,6 +82,59 @@ function platform() {
 function account(service, options = {}) {
   return new ToyAccount({ sdk: service, storage: storage(), locks: locks(), ...options });
 }
+
+test("native growth, loadout, explicit legacy import and leaderboard kills share one verified cloud batch", async () => {
+  const toy = platform(), ledger = account(toy.sdk());
+  await ledger.authorize();
+  const delta = emptyProfile(); delta.xp = 800; delta.matches = delta.wins = 1;
+  delta.kills = delta.weapons.ar.kills = 2; delta.weapons.ar.headshots = 1;
+  const legacy = emptyProfile(); legacy.xp = 400; legacy.kills = legacy.weapons.pistol.kills = 3;
+  const reads = toy.calls.reads;
+  await ledger.recordProgress(delta); await ledger.record("training", 2);
+  await ledger.importLegacy(legacy);
+  await ledger.saveLoadout({ primary: "smg", builds: { ar: { optic: "irons" } } });
+  assert.equal(toy.calls.reads, reads); assert.equal(toy.calls.writes.length, 0, "kills never send individual SDK writes");
+  await ledger.flush();
+  assert.equal(toy.calls.writes.length, 1);
+  assert.equal(Object.keys(toy.calls.writes[0].items).length, 4);
+  const anotherDevice = account(toy.sdk()); await anotherDevice.authorize();
+  assert.equal(anotherDevice.state.progress.xp, 1200);
+  assert.equal(anotherDevice.state.progress.kills, 5);
+  assert.equal(anotherDevice.state.progress.weapons.ar.headshots, 1);
+  assert.equal(anotherDevice.state.loadout.primary, "smg");
+  assert.equal(toy.user("first").score, 2, "legacy/anonymous growth never retroactively enters the leaderboard");
+});
+
+test("growth remains account-scoped and durable after a failed or unconfirmed cloud write", async () => {
+  for (const unconfirmed of [false, true]) {
+    const toy = platform(), disk = storage(), service = toy.sdk();
+    const ledger = account(service, { storage: disk }); await ledger.authorize();
+    const delta = emptyProfile(); delta.kills = delta.weapons.shotgun.kills = 4;
+    await ledger.recordProgress(delta);
+    if (unconfirmed) service.setCloudStorage = async () => {};
+    else toy.faults.write = { code: 307043 };
+    await ledger.flush();
+    assert.equal(ledger.state.sync, "error"); assert.equal(ledger.state.progressSync, "pending");
+    const anotherUser = account(toy.sdk("second"), { storage: disk }); await anotherUser.authorize();
+    assert.equal(anotherUser.state.progress.kills, 0);
+    toy.faults.write = null;
+    const recovered = account(toy.sdk(), { storage: disk }); await recovered.authorize();
+    assert.equal(recovered.state.progress.kills, 4);
+    await recovered.flush(); assert.equal(recovered.state.progressSync, "synced");
+    const remote = account(toy.sdk()); await remote.authorize(); assert.equal(remote.state.progress.kills, 4);
+  }
+});
+
+test("cloud growth can save when score submission is unsupported", async () => {
+  const toy = platform(), service = toy.sdk();
+  service.isSupport = async name => name !== "submitScore";
+  const ledger = account(service); await ledger.authorize();
+  const delta = emptyProfile(); delta.xp = 350;
+  await ledger.recordProgress(delta); await ledger.flush();
+  assert.equal(ledger.state.progressSync, "synced"); assert.equal(toy.calls.writes.length, 1);
+  assert.equal(toy.calls.scores.length, 0);
+  const remote = account(toy.sdk()); await remote.authorize(); assert.equal(remote.state.progress.xp, 350);
+});
 
 // Assertions target durable totals and visible failure states, not SDK argument forwarding.
 test("anonymous play and invalid deltas never enter an authenticated ledger", async () => {
@@ -327,6 +381,10 @@ test("unrelated pages remain anonymous and never load the SDK or request authori
     document: { referrer: "", createElement() { assert.fail("must not inject the Toy SDK outside Toy"); } } });
   await ledger.prepare();
   await ledger.authorize();
+  assert.equal(ledger.isToy, false);
+  assert.equal(ledger.playerName, "干员");
+  assert.equal(ledger.state.status, "anonymous");
+  assert.equal(ledger.state.sync, "idle", "standalone gameplay must not produce a Toy authorization error");
   assert.equal(ledger.state.authenticated, false);
   assert.equal(await ledger.record("online", 1), false);
 });

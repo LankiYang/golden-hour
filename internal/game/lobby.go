@@ -4,13 +4,14 @@ import "sort"
 
 // RoomSummary exposes public lobby fields, never player IDs, credentials or full rosters.
 type RoomSummary struct {
-	Room     string `json:"room"`
-	HostName string `json:"hostName"`
-	Phase    string `json:"phase"`
-	Humans   int    `json:"humans"`
-	Bots     int    `json:"bots"`
-	Capacity int    `json:"capacity"`
-	Joinable bool   `json:"joinable"`
+	Room       string `json:"room"`
+	HostName   string `json:"hostName"`
+	Phase      string `json:"phase"`
+	Humans     int    `json:"humans"`
+	Bots       int    `json:"bots"`
+	Capacity   int    `json:"capacity"`
+	Joinable   bool   `json:"joinable"`
+	Difficulty string `json:"difficulty"`
 }
 
 type RoomsEvent struct {
@@ -23,10 +24,7 @@ func joinablePhase(phase string) bool {
 }
 
 func roomSummary(r *Room) (RoomSummary, bool) {
-	if !r.Public {
-		return RoomSummary{}, false
-	}
-	summary := RoomSummary{Room: r.ID, Phase: r.Phase, Capacity: 10}
+	summary := RoomSummary{Room: r.ID, Phase: r.Phase, Capacity: 10, Difficulty: botDifficultyName(r.Difficulty)}
 	connected := false
 	for _, p := range r.Players {
 		if p.Bot {

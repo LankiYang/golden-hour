@@ -31,8 +31,8 @@ func TestConcurrentQuickJoinCapacityAndResume(t *testing.T) {
 		t.Fatalf("11 humans should occupy two public rooms, got %d unique / %d rooms", len(rooms), len(h.Rooms))
 	}
 	for _, r := range h.Rooms {
-		if !r.Public || humanCount(r) > 10 || len(r.Players) != 10 {
-			t.Fatalf("invalid public room capacity/flags: public=%v humans=%d seats=%d", r.Public, humanCount(r), len(r.Players))
+		if humanCount(r) > 10 || len(r.Players) != 10 {
+			t.Fatalf("invalid public room capacity: humans=%d seats=%d", humanCount(r), len(r.Players))
 		}
 	}
 	first := h.Rooms[bindings[0].Room]
@@ -47,23 +47,20 @@ func TestConcurrentQuickJoinCapacityAndResume(t *testing.T) {
 	}
 }
 
-func TestPublicQuickJoinKeepsLiveRoundAndHidesPrivateRooms(t *testing.T) {
+func TestCreatedRoomsAppearInHallAndQuickJoinKeepsLiveRound(t *testing.T) {
 	h := NewHub(floorWorld())
-	pub, err := h.Join(Hello{Create: true, Public: true, Name: "Public host"}, &testPeer{})
+	pub, err := h.Join(Hello{Create: true, Name: "Public host"}, &testPeer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, err := h.Join(Hello{Create: true, Name: "Private host"}, &testPeer{})
+	second, err := h.Join(Hello{Create: true, Name: "Second host"}, &testPeer{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := h.Rooms[pub.Room]
-	if !r.Public || h.Rooms[private.Room].Public {
-		t.Fatal("public/private room flags not respected")
-	}
 	listed := h.PublicRooms()
-	if len(listed.Rooms) != 1 || listed.Rooms[0].Room != pub.Room || listed.Rooms[0].HostName != "Public host" {
-		t.Fatalf("private room leaked or public room missing: %+v", listed.Rooms)
+	if len(listed.Rooms) != 2 || h.Rooms[second.Room].Phase != "countdown" {
+		t.Fatalf("every created room must appear and auto-start: %+v", listed.Rooms)
 	}
 	r.Phase = "live"
 	r.Scores = [2]int{7, 4}

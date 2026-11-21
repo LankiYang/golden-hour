@@ -120,6 +120,24 @@ test("WebRTC limits buffering and releases failed negotiations", async t => {
   assert.ok(failed.pc.didClose);
 });
 
+test("WebRTC congestion drops stale inputs without reporting them as sent", async t => {
+  const { peers } = fixture(t);
+  const connection = new Connection();
+  await connection.connect(hello, { ...config, preferredTransport: "webrtc" });
+  const state = peers[0].channels[1];
+  state.bufferedAmount = 8192 - 24;
+  await connection.input({ seq: 1, forward: 1 });
+  assert.equal(state.sent.length, 0);
+  assert.equal(connection.metrics.inputPackets, 0);
+  assert.equal(connection.metrics.inputBytes, 0);
+  assert.equal(connection.metrics.inputDropped, 1);
+  state.bufferedAmount = 0;
+  await connection.input({ seq: 2 });
+  assert.equal(connection.metrics.inputPackets, 1);
+  assert.equal(connection.metrics.inputBytes, 25);
+  await connection.leave();
+});
+
 test("application rejection on WebTransport does not retry on WebRTC", async t => {
   const { peers } = fixture(t);
   class RejectingWT {

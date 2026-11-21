@@ -30,11 +30,12 @@ export class RTCTransport {
     const writer = (channel, text) => ({
       write: async (bytes) => {
         if (channel.readyState !== "open") throw Error("WebRTC 连接已关闭。");
-        if (channel.bufferedAmount > (text ? 65536 : 8192)) {
-          if (!text) return;
+        if (channel.bufferedAmount + bytes.byteLength > (text ? 65536 : 8192)) {
+          if (!text) return false;
           throw Error("WebRTC 发送队列已满。");
         }
         channel.send(text ? decoder.decode(bytes) : bytes);
+        return true;
       },
     });
     this.stream.writable = { getWriter: () => writer(this.reliable, true) };

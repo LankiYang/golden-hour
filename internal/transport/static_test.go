@@ -68,6 +68,12 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if unversioned.Code != 200 || unversioned.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatal("mutable URL must revalidate")
 	}
+	for _, name := range []string{"operators.bin", "grips.json"} {
+		asset := get("/assets/"+assets.version+"/assets/"+name, "gzip", "")
+		if asset.Code != 200 || asset.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("startup asset not cached/compressed: %s: %v", name, asset.Header())
+		}
+	}
 }
 
 func TestGzipNegotiation(t *testing.T) {

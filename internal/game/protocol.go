@@ -69,8 +69,13 @@ func (h *Hub) snapshot(r *Room) []byte {
 		if p.Bot {
 			b[off+57] |= 64
 		}
+		if p.Motion.Sliding {
+			b[off+57] |= 128
+		}
 		b[off+58] = byte(p.Weapon)
+		b[off+59] = byte(clamp(p.Motion.SlideCooldown*100, 0, 255))
 		u16(off+60, int(math.Max(0, p.FireAt-h.Now)*1000))
+		u16(off+62, int(p.Motion.SlideTime*1000))
 	}
 	return b
 }

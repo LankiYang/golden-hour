@@ -54,3 +54,21 @@ test("a fresh client does not backfill an existing seat and room changes start a
   send({ type: "kill", round: 1, killer: 7, kills: 1 });
   assert.equal(result.kills, 2);
 });
+
+test("native growth settles once from reliable round results, excluding resume AI score", () => {
+  const { send, tracker, result } = session();
+  const weapons = [], awards = [], award = { gained: 200 };
+  tracker.progression = { kill(...args) { weapons.push(args); }, finish(...args) { awards.push(args); return award; } };
+  send({ type: "kill", round: 1, killer: 7, kills: 1, weapon: "ar", head: true });
+  send({ type: "welcome", room: "ABCDEF12" });
+  send({ type: "room", room: "ABCDEF12", round: 1, players: [{ id: 7, kills: 5 }] });
+  send({ type: "kill", round: 1, killer: 7, kills: 6, weapon: "pistol", head: false });
+  send({ type: "round-end", round: 1, winner: 0 });
+  assert.deepEqual(awards, []);
+  const settlement = send({ type: "room", room: "ABCDEF12", round: 1, phase: "over", players: [{ id: 7, kills: 6, score: 600, team: 0 }] });
+  assert.deepEqual(settlement, { room: "ABCDEF12", round: 1, score: 200, won: true, award });
+  assert.equal(send({ type: "room", room: "ABCDEF12", round: 1, phase: "over", players: [{ id: 7, kills: 6, score: 600, team: 0 }] }), undefined);
+  assert.deepEqual(awards, [[200, true]]);
+  assert.deepEqual(weapons, [["ar", true, 1], ["pistol", false, 1]]);
+  assert.equal(result.saves, 1);
+});

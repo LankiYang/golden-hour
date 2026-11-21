@@ -94,10 +94,11 @@ func (w *World) blocked(p Vec, h float64) bool {
 }
 
 type Motion struct {
-	Pos, Vel Vec
-	Ground   bool
-	Crouch   bool
-	JumpHeld bool
+	Pos, Vel                       Vec
+	SlideDir                       Vec
+	Ground, Crouch, JumpHeld       bool
+	CrouchHeld, SlideHeld, Sliding bool
+	SlideTime, SlideCooldown       float64
 }
 type Input struct {
 	Type    string  `json:"type"`
@@ -114,43 +115,72 @@ const (
 	ButtonSprint = 2
 	ButtonCrouch = 4
 	ButtonADS    = 8
+	ButtonSlide  = 16
 )
 
 // Move is fixed-step and takes intent only. Clients never submit positions.
 func (w *World) Move(m *Motion, in Input) {
-	h := 1.8
-	if in.Buttons&ButtonCrouch != 0 {
-		m.Crouch = true
-	} else if !w.blocked(m.Pos, 1.8) {
+	crouch := in.Buttons&ButtonCrouch != 0
+	slideInput := in.Buttons&ButtonSlide != 0
+	slidePressed := slideInput && !m.SlideHeld || crouch && !m.CrouchHeld
+	m.SlideHeld = slideInput
+	m.CrouchHeld = crouch
+	m.SlideCooldown = math.Max(0, m.SlideCooldown-Step)
+	wasCrouched := m.Crouch
+	preSlideSpeed := math.Hypot(m.Vel.X, m.Vel.Z)
+	wantsSprint := in.Buttons&ButtonSprint != 0 && in.Buttons&ButtonADS == 0 && math.Hypot(in.Forward, in.Right) > .01
+	if (slidePressed || slideInput) && wantsSprint && !m.Sliding && !wasCrouched && m.Ground && preSlideSpeed > 5.2 && m.SlideCooldown <= 0 {
+		m.Sliding = true
+		m.SlideTime = 0
 		m.Crouch = false
+		m.SlideDir = Vec{X: m.Vel.X / preSlideSpeed, Z: m.Vel.Z / preSlideSpeed}
+		speed := clamp(preSlideSpeed*1.3, 8.6, 11)
+		m.Vel.X, m.Vel.Z = m.SlideDir.X*speed, m.SlideDir.Z*speed
 	}
-	if m.Crouch {
-		h = 1.2
+	sliding := m.Sliding
+	h := 1.8
+	if sliding {
+		m.Crouch = false
+		h = .95
+		m.SlideTime += Step
+		speed := math.Hypot(m.Vel.X, m.Vel.Z)
+		speed = math.Max(0, speed*math.Exp(-.75*Step)-(1.2+m.SlideTime*3.2)*Step)
+		m.Vel.X, m.Vel.Z = m.SlideDir.X*speed, m.SlideDir.Z*speed
+	} else {
+		waitingForSlideSpeed := slideInput && wantsSprint && !wasCrouched
+		if crouch && !waitingForSlideSpeed {
+			m.Crouch = true
+		} else if !w.blocked(m.Pos, 1.8) {
+			m.Crouch = false
+		}
+		if m.Crouch {
+			h = 1.2
+		}
+		speed := 4.6
+		if wantsSprint && !m.Crouch {
+			speed = 7.5
+		}
+		if m.Crouch {
+			speed = 2.7
+		}
+		if in.Buttons&ButtonADS != 0 {
+			speed *= .65
+		}
+		f, r := in.Forward, in.Right
+		if length := math.Hypot(f, r); length > 1 {
+			f /= length
+			r /= length
+		}
+		sy, cy := math.Sin(in.Yaw), math.Cos(in.Yaw)
+		tx, tz := (-sy*f+cy*r)*speed, (-cy*f-sy*r)*speed
+		ax, az := tx-m.Vel.X, tz-m.Vel.Z
+		if length := math.Hypot(ax, az); length > 36*Step {
+			ax *= 36 * Step / length
+			az *= 36 * Step / length
+		}
+		m.Vel.X += ax
+		m.Vel.Z += az
 	}
-	speed := 4.6
-	if in.Buttons&ButtonSprint != 0 && !m.Crouch && in.Buttons&ButtonADS == 0 {
-		speed = 7.5
-	}
-	if m.Crouch {
-		speed = 2.7
-	}
-	if in.Buttons&ButtonADS != 0 {
-		speed *= .65
-	}
-	f, r := in.Forward, in.Right
-	if length := math.Hypot(f, r); length > 1 {
-		f /= length
-		r /= length
-	}
-	sy, cy := math.Sin(in.Yaw), math.Cos(in.Yaw)
-	tx, tz := (-sy*f+cy*r)*speed, (-cy*f-sy*r)*speed
-	ax, az := tx-m.Vel.X, tz-m.Vel.Z
-	if length := math.Hypot(ax, az); length > 36*Step {
-		ax *= 36 * Step / length
-		az *= 36 * Step / length
-	}
-	m.Vel.X += ax
-	m.Vel.Z += az
 	jump := in.Buttons&ButtonJump != 0
 	if jump && !m.JumpHeld && m.Ground {
 		m.Vel.Y = 7
@@ -192,6 +222,15 @@ func (w *World) Move(m *Motion, in Input) {
 	m.Pos.Y += dy
 	if m.Ground || math.Abs(dy-m.Vel.Y*Step) > .00001 {
 		m.Vel.Y = 0
+	}
+	if sliding {
+		speed := math.Hypot(m.Vel.X, m.Vel.Z)
+		if speed < 3.6 || m.SlideTime > 1.25 || m.SlideTime > .28 && crouch {
+			m.Sliding = false
+			m.SlideTime = 0
+			m.SlideCooldown = .4
+			m.Crouch = crouch || w.blocked(m.Pos, 1.8)
+		}
 	}
 	// Keep malformed/unstable simulations from leaving the finite hotel domain.
 	m.Pos.X = clamp(m.Pos.X, -31, 31)

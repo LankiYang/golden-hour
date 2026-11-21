@@ -15,7 +15,8 @@ test("phone WebViews use a bounded startup even when they report a fine pointer"
   ]) {
     const policy = startupPolicy(environment);
     assert.equal(policy.mobile, true);
-    assert.equal(policy.cacheMaterials, false, "never clone the desktop pixel cache on phones");
+    assert.equal(policy.cacheMaterials, true);
+    assert.equal(policy.materialCacheBytes, 72 * 1024 * 1024, "bound the separate mobile pixel cache");
     assert.ok(policy.textureLimit <= 512);
   }
   const desktop = startupPolicy({ platform: "Win32", maxTouchPoints: 10, coarse: false });

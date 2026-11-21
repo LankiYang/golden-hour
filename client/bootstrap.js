@@ -1,5 +1,6 @@
 import "./touch-controls.js";
 import { installDesktopInput } from "./desktop-input.js";
+import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
 import {
   createWebGLContext,
   installWebGLRecovery,
@@ -7,12 +8,12 @@ import {
 
 import {
   readCache,
-  writeCache,
-  captureMaterials,
+  writeMaterialsCache,
   restoreMaterials,
   hydrateArmoury,
 } from "./startup-cache.js";
 import { startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
+import { decodeOperators, restoreOperator, hydrateGrips } from "./startup-geometry.js";
 
 const base = new URL("../", import.meta.url);
 const version = document.documentElement.dataset.bundle || "development";
@@ -24,13 +25,17 @@ const policy = startupPolicy({
   platform: navigator.platform,
   maxTouchPoints: navigator.maxTouchPoints,
 });
-const key = `materials-v1:${version}`;
+globalThis.GHDiagnostics = installRuntimeDiagnostics({ version, profile: policy.mobile ? "mobile" : "desktop" });
+// Mobile textures have their own key and a smaller read/write budget; never
+// deserialize the desktop's 154 MiB pixel pack into a phone's memory.
+const key = `materials-v2:${policy.mobile ? "mobile" : "desktop"}:${version}`;
 const shaderJobs = [];
 const stats = {
   version,
   materials: "miss",
   resourceProfile: policy.mobile ? "mobile" : "desktop",
   armoury: "fallback",
+  operators: "fallback",
   cacheReadMs: 0,
   shaderJobs: 0,
   shaderErrors: 0,
@@ -55,6 +60,37 @@ const boot = (globalThis.GHBoot = {
   },
   materials: null,
   armoury: null,
+  operators: null,
+  restoreActorTexture(name, create) {
+    if (!this.actorTextures && this.actorMaterialPack) {
+      try {
+        this.actorTextures = restoreMaterials(this.actorMaterialPack, create, 8);
+        stats.actorTextures = "prebaked";
+      } catch { this.actorTextures = null; }
+      this.actorMaterialPack = null;
+    }
+    return this.actorTextures?.[name] || null;
+  },
+  hydrateGrips(kind, gun, vector, quaternion) {
+    try {
+      const hit = hydrateGrips(kind, gun, this.grips, vector, quaternion);
+      if (hit) stats.gripsRestored = (stats.gripsRestored || 0) + 1;
+      return hit;
+    } catch { return false; }
+  },
+  prepareOperators() {
+    // A slow optional download must not stall the procedural startup path.
+    return Promise.race([operatorJob, new Promise(resolve => setTimeout(resolve, 75))]);
+  },
+  restoreOperator(team, createGeometry, createAttribute) {
+    const record = this.operators?.[team];
+    if (!record) return null;
+    const geometry = restoreOperator(record, createGeometry, createAttribute);
+    this.operators[team] = null;
+    stats.operators = "prebaked";
+    stats.operatorsRestored = (stats.operatorsRestored || 0) + 1;
+    return geometry;
+  },
   swatches: new Map(),
   restoreCanvas(record) {
     const canvas = document.createElement("canvas");
@@ -83,7 +119,7 @@ const boot = (globalThis.GHBoot = {
   restoreMaterials(create, anisotropy) {
     if (!this.materials) return null;
     try {
-      const result = restoreMaterials(this.materials, create, anisotropy);
+      const result = restoreMaterials(this.materials, create, anisotropy, { consume: true });
       if (result) stats.materials = "hit";
       this.materials = null;
       return result;
@@ -128,16 +164,28 @@ preload.rel = "preload";
 preload.as = "script";
 preload.href = game.href;
 document.head.append(preload);
+// Fetch while the renderer builds the hotel; only join at the operator stage.
+// Missing, obsolete or offline assets use the original procedural model.
+const operatorJob = baking ? Promise.resolve() : fetch(new URL("assets/operators.bin", base), {
+  signal: AbortSignal.timeout(15000),
+  priority: "low",
+}).then(async response => {
+  if (!response.ok) return;
+  const buffer = await response.arrayBuffer();
+  if (globalThis.GH?.ready) return;
+  boot.operators = decodeOperators(buffer, version);
+  boot.grips = boot.operators.grips;
+  boot.actorMaterialPack = boot.operators.materials;
+}).catch(() => { stats.operators = "fallback"; });
 if (!baking) {
   await Promise.allSettled([
-    Promise.race([
-      policy.cacheMaterials ? readCache(key) : Promise.resolve(null),
-      new Promise((resolve) => setTimeout(resolve, 1200)),
-    ]).then((value) => {
+    (policy.cacheMaterials ? readCache(key, policy.materialCacheBytes, { signal: AbortSignal.timeout(1200) })
+      : Promise.resolve(null)).then((value) => {
       boot.materials = value || null;
     }),
     fetch(new URL("assets/armoury.json", base), {
       signal: AbortSignal.timeout(1500),
+      priority: "high",
     }).then(async (response) => {
       if (response.ok) {
         const pack = await response.json();
@@ -155,6 +203,12 @@ if (!baking) {
         stats.swatches = boot.swatches.size;
       }
     }),
+    fetch(new URL("assets/grips.json", base), { signal: AbortSignal.timeout(1200), priority: "high" })
+      .then(async response => {
+        if (!response.ok) return;
+        const pack = await response.json();
+        if (pack.schema === 1 && pack.source === version && Array.isArray(pack.grips)) boot.grips = pack.grips;
+      }),
   ]);
 }
 stats.cacheReadMs = Math.round(performance.now() - start);
@@ -168,16 +222,21 @@ await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
 const desktop = installDesktopInput(globalThis.GH);
+globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
 installWebGLRecovery(globalThis.GH, desktop.suspend);
+// Geometry actually used by the renderer owns its buffers. Release unused
+// optional data (for example, if a slow download arrived after its build stage).
+boot.operators = null;
+boot.actorMaterialPack = null;
 if (!baking && policy.cacheMaterials && boot.pendingMaterials) {
   const save = () => {
     try {
-      const pack = captureMaterials(boot.pendingMaterials);
+      const materials = boot.pendingMaterials;
       boot.pendingMaterials = null;
-      writeCache(key, pack)
-        .then(() => {
-          stats.materialsSaved = pack.textures.length;
-          stats.materialBytes = pack.bytes;
+      writeMaterialsCache(key, materials, policy.materialCacheBytes)
+        .then((saved) => {
+          stats.materialsSaved = saved.textures;
+          stats.materialBytes = saved.bytes;
         })
         .catch(() => {
           stats.cacheWrite = "unavailable";

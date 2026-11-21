@@ -6,18 +6,19 @@ import { parseArgs } from "node:util";
 import { apiOrigin } from "../client/api-config.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-// Temporarily paused; restore this address to enable multiplayer again.
-// export const defaultApiOrigin = "https://114.66.0.56:8008";
-export const defaultApiOrigin = "";
-export const defaultShareURL = "https://www.bilibili.com/toy/golden-hour/index.html";
+export const defaultApiOrigin = "https://cod.apikeygame.top:8008";
 const publicFiles = [
-  "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json",
+  "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
   "client/api-config.js", "client/bootstrap.js", "client/desktop-input.js",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/performance-policy.js",
-  "client/pvp.js", "client/simulation.js", "client/startup-cache.js",
+  "client/pointer-lock.js", "client/locomotion.js",
+  "client/touch-layout.js", "client/touch-settings.js",
+  "client/input-devices.js", "client/input-settings.js", "client/gamepad-controls.js",
+  "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js",
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js",
   "client/toy-account.js", "client/toy-menu.js", "client/training-kills.js",
-  "client/online-kills.js",
+  "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
+  "client/progress-ledger.js", "client/native-progress.js", "client/toy-weapons.js",
   "client/webgl-context.js", "client/webrtc.js",
   "client/pvp.css", "client/touch-controls.css",
 ];
@@ -43,13 +44,9 @@ async function canonicalDestination(destination) {
   }
 }
 
-export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, shareURL = defaultShareURL } = {}) {
+export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin } = {}) {
   root = await fs.realpath(root);
   const origin = configuredOrigin === "" ? "" : apiOrigin(configuredOrigin, "https://www.bilibilitoy.com/");
-  const share = new URL(shareURL);
-  if (share.protocol !== "https:" || share.username || share.password || share.search || share.hash ||
-      share.origin !== "https://www.bilibili.com" || !/^\/toy\/[^/]+\/index\.html$/.test(share.pathname))
-    throw Error("--share-url must be an official https://www.bilibili.com/toy/<slug>/index.html URL without query or fragment.");
   const destination = path.resolve(root, out);
   const canonical = await canonicalDestination(destination);
   const bin = path.join(root, "bin");
@@ -78,7 +75,7 @@ export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigi
   html = html.replace(/<html\b[^>]*>/i, tag => tag
     .replace(/\sdata-(?:api-origin|share-url)=(?:"[^"]*"|'[^']*')/gi, "")
     .replace(/\bdata-bundle="[^"]*"/i, `data-bundle="${bundleHash}"`)
-    .replace(/>$/, ` data-api-origin="${escapeAttribute(origin)}" data-share-url="${escapeAttribute(share.href)}">`));
+    .replace(/>$/, ` data-api-origin="${escapeAttribute(origin)}">`));
   if (html.includes("__GH_BUNDLE_VERSION__")) throw Error("Unresolved bundle hash placeholder.");
 
   await fs.mkdir(path.dirname(destination), { recursive: true });
@@ -96,22 +93,20 @@ export async function packageToy({ root = projectRoot, out = "bin/toy", apiOrigi
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
   }
-  return { out: destination, bundleHash, apiOrigin: origin, shareURL: share.href, files: publicFiles.length };
+  return { out: destination, bundleHash, apiOrigin: origin, files: publicFiles.length };
 }
 
 const help = `Build the public-only Golden Hour Toy package (no upload or review submission).
-Usage: node tools/package-toy.mjs [--api-origin ORIGIN] [--out DIRECTORY] [--share-url URL]
+Usage: node tools/package-toy.mjs [--api-origin ORIGIN] [--out DIRECTORY]
 
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
               Default: disabled (empty Origin); pass an Origin to re-enable.
 --out         Fresh output directory. Default: bin/toy (relative to the repo).
               Inside the repo only bin subdirectories are allowed. Existing output
               is replaced, so stale/private files cannot survive a rebuild.
---share-url   Official Toy link copied alongside the room code, without pretending
-              the wrapper forwards room queries. Default: ${defaultShareURL}
 --help        Show this help.
 
-Only the explicit public entry, renderer, i18n, browser modules/CSS and armoury
+Only the explicit public entry, renderer, i18n, browser modules/CSS and startup assets
 are copied. The existing renderer is not rebuilt or re-baked. Relative resources
 continue to work below /toy/<slug>/<version>/index.html.
 `;
@@ -120,10 +115,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     const { values } = parseArgs({ options: {
       "api-origin": { type: "string" }, out: { type: "string" },
-      "share-url": { type: "string" }, help: { type: "boolean" },
+      help: { type: "boolean" },
     }, allowPositionals: false });
     if (values.help) console.log(help);
-    else console.log(JSON.stringify(await packageToy({ out: values.out, apiOrigin: values["api-origin"], shareURL: values["share-url"] }), null, 2));
+    else console.log(JSON.stringify(await packageToy({ out: values.out, apiOrigin: values["api-origin"] }), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
