@@ -223,6 +223,8 @@ document.body.append(script);
 await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
+const { installHotelWood } = await import('./maps/hotel-wood.js');
+installHotelWood(globalThis.GH);
 const desktop = installDesktopInput(globalThis.GH);
 globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
 installWebGLRecovery(globalThis.GH, desktop.suspend);
