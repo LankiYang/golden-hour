@@ -19,12 +19,12 @@ const publicFiles = [
   "client/touch-layout.js", "client/touch-settings.js",
   "client/input-devices.js", "client/input-settings.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
   "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js",
-  "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js",
+  "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",
   "client/toy-account.js", "client/toy-menu.js", "client/training-kills.js",
   "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
   "client/progress-ledger.js", "client/native-progress.js", "client/toy-weapons.js",
   "client/webgl-context.js", "client/webrtc.js",
-  "client/pvp.css", "client/touch-controls.css",
+  "client/pvp.css", "client/touch-controls.css", "client/menu-layout.css",
 ];
 const inside = (parent, child) => {
   const relative = path.relative(parent, child);

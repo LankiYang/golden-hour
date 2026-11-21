@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { menuLayout, installMenuLayout } from "./menu-layout.js";
+
+test("home reflows from available width and height, including small desktop embeds", () => {
+  for (const [width, height, layout, density] of [
+    [320, 568, "portrait", "tight"], [390, 700, "portrait", "standard"],
+    [667, 375, "wide", "short"], [844, 390, "wide", "short"],
+    [768, 1024, "wide", "standard"], [1024, 768, "wide", "standard"],
+    [1200, 620, "wide", "tight"], [1920, 1080, "desktop", "standard"],
+  ]) {
+    assert.equal(menuLayout({ width, height }).layout, layout);
+    assert.equal(menuLayout({ width, height }).density, density);
+  }
+});
+
+test("phone WebViews and iPad desktop identification still get compact menus", () => {
+  assert.equal(menuLayout({ userAgent: "iPhone AppleWebKit", width: 1200, height: 800 }).device, "phone");
+  assert.equal(menuLayout({ mobile: true, width: 1200, height: 800 }).compact, true);
+  assert.equal(menuLayout({ userAgent: "Android 15; Tablet", width: 1280, height: 800 }).device, "tablet");
+  assert.equal(menuLayout({ platform: "MacIntel", maxTouchPoints: 5, width: 1366, height: 1024 }).layout, "wide");
+  // Touch capability alone must not turn a large Windows laptop into a phone.
+  assert.equal(menuLayout({ platform: "Win32", maxTouchPoints: 10, width: 1920, height: 1080 }).layout, "desktop");
+});
+
+test("viewport observer handles browser bars, coalesces updates and leaves zoom/input alone", () => {
+  const win = new EventTarget(), viewport = new EventTarget(), pointer = new EventTarget();
+  Object.assign(viewport, { width: 390, height: 660, scale: 1 });
+  pointer.matches = false;
+  const frames = new Map(), classes = new Set(), properties = new Map();
+  let serial = 0;
+  Object.assign(win, { innerWidth: 390, innerHeight: 844, visualViewport: viewport,
+    navigator: { userAgent: "iPhone", platform: "iPhone", maxTouchPoints: 5 },
+    matchMedia: () => pointer,
+    getComputedStyle: () => ({ getPropertyValue: () => "0px" }),
+    requestAnimationFrame: fn => { frames.set(++serial, fn); return serial; },
+    cancelAnimationFrame: id => frames.delete(id) });
+  const doc = { body: { dataset: { inputMode: "keyboard" },
+    classList: { toggle: (key, on) => on ? classes.add(key) : classes.delete(key) },
+    style: { setProperty: (key, value) => properties.set(key, value) } } };
+  const flush = () => { const jobs = [...frames.values()]; frames.clear(); jobs.forEach(fn => fn()); };
+  const stop = installMenuLayout(win, doc);
+  assert.equal(properties.get("--menu-height"), "660px");
+  assert.equal(doc.body.dataset.menuLayout, "portrait");
+  assert.equal(doc.body.dataset.inputMode, "keyboard");
+  assert.ok(classes.has("compact-menu"));
+  Object.assign(win, { innerWidth: 844, innerHeight: 390 });
+  Object.assign(viewport, { width: 844, height: 320 });
+  win.dispatchEvent(new Event("orientationchange"));
+  viewport.dispatchEvent(new Event("resize"));
+  assert.equal(frames.size, 1);
+  flush();
+  assert.equal(doc.body.dataset.menuLayout, "wide");
+  assert.equal(properties.get("--menu-height"), "320px");
+  Object.assign(viewport, { scale: 2, width: 422, height: 160 });
+  viewport.dispatchEvent(new Event("resize")); flush();
+  assert.equal(properties.get("--menu-width"), "844px");
+  viewport.scale = 1; viewport.width = 390; viewport.height = 700;
+  win.innerWidth = 390; win.innerHeight = 700;
+  win.getComputedStyle = () => ({ getPropertyValue: key => key.endsWith("top") ? "47px" : key.endsWith("bottom") ? "34px" : "0px" });
+  win.dispatchEvent(new Event("resize")); flush();
+  assert.equal(doc.body.dataset.menuDensity, "tight");
+  assert.equal(properties.get("--menu-height"), "700px");
+  stop();
+  win.dispatchEvent(new Event("resize"));
+  assert.equal(frames.size, 0);
+});

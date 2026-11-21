@@ -1,4 +1,5 @@
 import "./touch-controls.js";
+import { installMenuLayout } from "./menu-layout.js";
 import { installDesktopInput } from "./desktop-input.js";
 import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
 import {
@@ -18,6 +19,7 @@ import { decodeOperators, restoreOperator, hydrateGrips } from "./startup-geomet
 const base = new URL("../", import.meta.url);
 const version = document.documentElement.dataset.bundle || "development";
 const baking = new URLSearchParams(location.search).has("bake");
+installMenuLayout();
 const policy = startupPolicy({
   coarse: matchMedia("(pointer: coarse)").matches,
   mobile: navigator.userAgentData?.mobile,

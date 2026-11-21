@@ -1,5 +1,6 @@
 import { Connection } from "./net.js";
 import { Engine } from "./engine.js";
+import { installMenuPages } from "./menu-layout.js";
 import { loadApiConfig } from "./api-config.js";
 import { RoomDirectory, joinHello } from "./lobby.js";
 import { loadCatalog, loadMapData } from "./catalog.js";
@@ -268,6 +269,7 @@ const access = new ToyWeaponAccess(account);
 onlineKills.progression = progression;
 const toyMenus = installToyMenus({ account, engine, progression, access });
 installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize });
+installMenuPages(menus);
 const trainingKills = installTrainingKills({ gh: engine.gh, account, isOnline: () => engine.active });
 function saveKills() {
   trainingKills.sample();
