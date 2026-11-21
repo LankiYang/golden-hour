@@ -64,6 +64,11 @@ test("Toy package serves complete public resources below a versioned path with a
   }
   assert.deepEqual(await fs.readFile(path.join(out, "dist/game.js")), bundle);
   assert.deepEqual(await fs.readFile(path.join(out, "assets/armoury.json")), await fs.readFile(path.join(root, "assets/armoury.json")));
+  for (const name of ["hotel-operator.glb", "hotel-carbine.glb"]) {
+    const model = await fetch(new URL("./assets/models/" + name, pageURL));
+    assert.equal(model.status, 200, name);
+    assert.equal(Buffer.from(await model.arrayBuffer()).toString("ascii", 0, 4), "glTF", name);
+  }
   const names = await files(out);
   assert.equal(names.length, result.files);
   // Every relative module dependency must ship too; otherwise the menu can
@@ -77,7 +82,7 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/hotel-(?:operator|carbine)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
