@@ -83,6 +83,43 @@ function account(service, options = {}) {
   return new ToyAccount({ sdk: service, storage: storage(), locks: locks(), ...options });
 }
 
+test("online identity uses the UID returned by the Toy SDK", async () => {
+  const toy = platform(), service = toy.sdk();
+  service.getUserProfile = async () => ({ nickname: "相同昵称", uid: 8848 });
+  const ledger = account(service);
+  await ledger.authorize();
+  assert.equal(ledger.identityKey, "8848");
+  assert.equal(ledger.uid, "8848");
+  assert.equal(ledger.state.uid, "8848");
+  assert.equal(ledger.onlineIdentityKey, "8848");
+});
+
+test("SDK Toy OpenID is accepted as the online UID when no numeric UID is exposed", async () => {
+  const toy = platform(), ledger = account(toy.sdk("toy-open-id-only"));
+  await ledger.authorize();
+  assert.equal(ledger.state.authenticated, true);
+  assert.equal(ledger.identityKey, "toy-open-id-only");
+  assert.equal(ledger.uid, "toy-open-id-only");
+  assert.equal(ledger.onlineIdentityKey, "toy-open-id-only");
+});
+
+test("an empty optional UID field falls back to the SDK Toy OpenID", async () => {
+  const toy = platform(), service = toy.sdk("toy-open-id-fallback");
+  service.getUserProfile = async () => ({ nickname: "相同昵称", uid: "", toyOpenId: service.id });
+  const ledger = account(service);
+  await ledger.authorize();
+  assert.equal(ledger.onlineIdentityKey, "toy-open-id-fallback");
+});
+
+test("standalone pages have no online identity and never trust URL values", () => {
+  const first = new ToyAccount({
+    window: { location: { href: "https://example.test/?uid=attacker&name=spoof" } },
+    document: { referrer: "" },
+  });
+  assert.equal(first.onlineIdentityKey, null);
+  assert.equal(first.playerName, "干员");
+});
+
 test("native growth, loadout, explicit legacy import and leaderboard kills share one verified cloud batch", async () => {
   const toy = platform(), ledger = account(toy.sdk());
   await ledger.authorize();

@@ -23,6 +23,7 @@ type Peer interface {
 type Hello struct {
 	Type       string `json:"type"`
 	Name       string `json:"name"`
+	UID        string `json:"uid"`
 	Room       string `json:"room"`
 	Resume     string `json:"resume"`
 	Create     bool   `json:"create"`
@@ -69,6 +70,7 @@ type History struct {
 type Player struct {
 	ID                                                           uint32
 	Name                                                         string
+	UID                                                          string
 	Team                                                         int
 	Token                                                        string
 	Peer                                                         Peer
@@ -111,23 +113,28 @@ type Binding struct {
 	Room       string
 	ID         uint32
 	Generation uint64
+	UID        string
 }
 type Hub struct {
 	sync.Mutex
-	World    *World
-	Catalog  *Catalog
-	Rooms    map[string]*Room
-	nextID   uint32
-	TickID   uint32
-	Started  time.Time
-	Now      float64
-	MaxRooms int
-	lobby    map[string]RoomSummary
-	watchers map[chan struct{}]struct{}
+	World       *World
+	Catalog     *Catalog
+	Rooms       map[string]*Room
+	nextID      uint32
+	TickID      uint32
+	Started     time.Time
+	Now         float64
+	MaxRooms    int
+	RequireUID  bool
+	lobby       map[string]RoomSummary
+	watchers    map[chan struct{}]struct{}
+	bans        map[string]BanEntry
+	uidSessions map[string]int
+	banFile     string
 }
 
 func NewHub(w *World) *Hub {
-	h := &Hub{World: w, Catalog: DefaultCatalog(w), Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{})}
+	h := &Hub{World: w, Catalog: DefaultCatalog(w), Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{}), bans: make(map[string]BanEntry), uidSessions: make(map[string]int)}
 	return h
 }
 func NewHubWithCatalog(catalog *Catalog) (*Hub, error) {
@@ -145,7 +152,7 @@ func NewHubWithCatalog(catalog *Catalog) (*Hub, error) {
 	if err := mode.ValidateMap(mapDefinition); err != nil {
 		return nil, fmt.Errorf("default map and mode are incompatible: %w", err)
 	}
-	return &Hub{World: mapDefinition.World, Catalog: catalog, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{})}, nil
+	return &Hub{World: mapDefinition.World, Catalog: catalog, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{}), bans: make(map[string]BanEntry), uidSessions: make(map[string]int)}, nil
 }
 func (h *Hub) world(r *Room) *World {
 	if r != nil && r.Map != nil && h.Catalog != nil && r.Map.ID == h.Catalog.DefaultMap && h.World != nil {
@@ -201,6 +208,20 @@ func cleanName(s string) string {
 func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	h.Lock()
 	defer h.Unlock()
+	uid, err := normalizeUID(hello.UID)
+	if err != nil {
+		return Binding{}, err
+	}
+	h.ensureIdentityState()
+	if h.RequireUID && uid == "" {
+		return Binding{}, errors.New("未读取到 B站 Toy SDK UID，请在 B站 Toy 页面登录后重试")
+	}
+	if uid != "" && h.banActiveLocked(uid, time.Now()) {
+		return Binding{}, errors.New("该账号已被封禁")
+	}
+	if hello.Resume == "" && uid != "" && h.uidSessions[uid] > 0 {
+		return Binding{}, errors.New("该账号已有连接，请先恢复或退出原有会话")
+	}
 	id := strings.ToUpper(strings.TrimSpace(hello.Room))
 	room := h.Rooms[id]
 	if hello.Resume != "" {
@@ -222,7 +243,13 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				if p.Bot || p.Token != hello.Resume || (p.Peer == nil && time.Since(p.Disconnected) > 20*time.Second) {
 					continue
 				}
+				if p.UID != uid || (h.RequireUID && uid == "") {
+					return Binding{}, errors.New("会话身份不匹配，请重新加入房间")
+				}
 				old := p.Peer
+				if old == nil && uid != "" {
+					h.uidSessions[uid]++
+				}
 				p.Generation++
 				p.Peer = peer
 				p.Disconnected = time.Time{}
@@ -235,7 +262,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				h.migrate(room)
 				h.welcome(room, p)
 				h.broadcastRoom(room)
-				return Binding{room.ID, p.ID, p.Generation}, nil
+				return Binding{Room: room.ID, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 			}
 		}
 		return Binding{}, errors.New("会话已过期，请重新加入房间")
@@ -309,8 +336,11 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 	}
 	h.nextID++
-	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
+	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
 	room.Players[p.ID] = p
+	if uid != "" {
+		h.uidSessions[uid]++
+	}
 	if room.Host == 0 {
 		room.Host = p.ID
 	}
@@ -325,7 +355,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		h.startRound(room)
 	}
 	h.broadcastRoom(room)
-	return Binding{id, p.ID, p.Generation}, nil
+	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
 	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": Weapons})
@@ -376,6 +406,7 @@ func (h *Hub) Disconnect(b Binding) {
 		return
 	}
 	p.Peer = nil
+	h.releaseUIDSessionLocked(p)
 	p.Disconnected = time.Now()
 	p.Input = Input{}
 	h.migrate(r)
@@ -400,6 +431,7 @@ func (h *Hub) Leave(b Binding) {
 		return
 	}
 	delete(r.Players, p.ID)
+	h.releaseUIDSessionLocked(p)
 	h.fillBots(r)
 	h.migrate(r)
 	h.broadcastRoom(r)
@@ -580,6 +612,7 @@ func (h *Hub) Tick(now time.Time) {
 		for pid, p := range r.Players {
 			if !p.Bot && p.Peer == nil && now.Sub(p.Disconnected) > 20*time.Second {
 				delete(r.Players, pid)
+				h.releaseUIDSessionLocked(p)
 				changed = true
 			}
 		}

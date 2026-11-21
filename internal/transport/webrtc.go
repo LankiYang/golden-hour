@@ -99,7 +99,7 @@ func (s *rtcServer) offer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &rtcPeer{pc: pc, owner: s, ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
+	p := &rtcPeer{pc: pc, owner: s, remoteAddr: r.RemoteAddr, ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -172,6 +172,7 @@ type rtcMessage struct {
 type rtcPeer struct {
 	pc              *webrtc.PeerConnection
 	owner           *rtcServer
+	remoteAddr      string
 	ctx             context.Context
 	cancel          context.CancelFunc
 	once            sync.Once
@@ -321,6 +322,16 @@ func (p *rtcPeer) run() {
 	if first.state || len(first.data) > 2048 || json.Unmarshal(first.data, &hello) != nil || hello.Type != "hello" {
 		return
 	}
+	releaseAdmission, err := p.owner.server.admitHello(hello, p.remoteAddr)
+	if err != nil {
+		p.Send(game.Event{"type": "error", "message": err.Error()})
+		select {
+		case <-p.ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
+		return
+	}
+	defer releaseAdmission()
 	hub := p.owner.server.Hub
 	binding, err := hub.Join(hello, p)
 	if err != nil {

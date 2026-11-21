@@ -494,6 +494,10 @@ async function join(mode, roomID) {
     if (mode === "quick" && (!account.isToy || account.state.authenticated)) engine.prepareDeployment();
     await toyMenus.authorize();
     if (generation !== joinGeneration) return;
+    // Online identity must be an account identifier returned by the B站 Toy SDK.
+    // Current Toy SDK builds expose it as toyOpenId when no uid/mid is present.
+    const uid = account.onlineIdentityKey;
+    if (!uid) throw Error("B站 Toy SDK 未返回 UID，暂不能联机；请在 B站 Toy 页面登录并授权后重试。单人训练仍可使用。");
     matchLoading.begin(mode === 'listed' ? '正在获取房间地图' : $('online-map').selectedOptions[0]?.textContent,
       mode === 'listed' ? '' : $('online-mode-select').selectedOptions[0]?.textContent);
     if (mode === "quick" && !engine.deploymentRequested) engine.prepareDeployment();
@@ -518,7 +522,7 @@ async function join(mode, roomID) {
     });
     roomSetupPromise.catch(() => {});
     const name = account.playerName;
-    const hello = joinHello(mode, name, roomID, selection);
+    const hello = joinHello(mode, name, roomID, selection, { uid });
     if (mode !== "listed") hello.difficulty = ctx.settings.difficulty;
     await net.connect(hello, config);
     if (generation !== joinGeneration) return;

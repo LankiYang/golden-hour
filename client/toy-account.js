@@ -76,22 +76,43 @@ function cloudComponents(data) {
 }
 function errorText(stage, error) {
   if (error?.type === "not_logged_in" || error?.code === -101)
-    return "请先登录 B站，再同步 Toy 身份；仍可继续匿名试玩。";
+    return "请先登录 B站，再同步 Toy 身份；仍可继续单人训练。";
   if (error?.type === "http_error" && String(error?.message || "").includes("getUserProfile is unauthorized"))
-    return "Toy 身份未获授权，请登录 B站并确认平台授权；仍可继续匿名试玩。";
+    return "Toy 身份未获授权，请登录 B站并确认平台授权；仍可继续单人训练。";
   if (error?.type === "user_denied")
-    return "未授权 Toy 身份，可继续匿名试玩；匿名击杀不计入排行榜。";
+    return "未授权 Toy 身份，可继续单人训练；匿名击杀不计入排行榜。";
   if (String(error?.message || "").includes("toy id not available"))
-    return "Toy 平台未提供当前作品上下文，身份和云档暂不可用；可继续匿名试玩，正式 Toy 页面登录后重试。";
+    return "Toy 平台未提供当前作品上下文，身份和云档暂不可用；可继续单人训练，正式 Toy 页面登录后重试。";
   // SDK errors can contain account or cloud payloads. Only expose the numeric code.
   const raw = error?.code ?? error?.errorCode;
   const code = /^\d{1,9}$/.test(String(raw)) ? `（错误码 ${raw}）` : "";
   return `${stage}失败${code}，可稍后手动重试；未同步进度仍保留。`;
 }
 
+// The online server identity must come from the Toy SDK profile. Current Toy
+// builds expose the stable account value as toyOpenId; it is accepted as the
+// protocol UID only because it came directly from the SDK profile, never from
+// input, URL parameters, or browser storage.
+function profileUID(user) {
+  for (const value of [user?.uid, user?.UID, user?.mid, user?.toyOpenId]) {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+    if (typeof value === "string") {
+      const uid = value.trim();
+      if (uid && uid.length <= 128 && !/[\u0000-\u001f\u007f]/.test(uid)) return uid;
+    }
+  }
+  return null;
+}
+function profileOpenID(user) {
+  const value = user?.toyOpenId;
+  if (typeof value !== "string") return null;
+  const openId = value.trim();
+  return openId && openId.length <= 128 && !/[\u0000-\u001f\u007f]/.test(openId) ? openId : null;
+}
+
 /**
  * Per-browser grow-only cloud components; the board receives their absolute sum.
- * Only ready identities accept records. Without toyOpenId, unsynced records are
+ * Only ready identities accept records. Without a Toy-scoped profile identity, unsynced records are
  * page-local and a new authorization is an identity boundary, never a nickname match.
  * All methods are asynchronous; flush failures resolve with an error state, while
  * ranks rejects so consumers cannot mistake an unavailable board for an empty one.
@@ -107,7 +128,7 @@ export class ToyAccount extends EventTarget {
     this._locks = locks;
     this._window = window;
     this._document = document;
-    this._state = Object.freeze({ status: "anonymous", authenticated: false, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "匿名游玩不计入排行榜。" });
+    this._state = Object.freeze({ status: "anonymous", authenticated: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "匿名游玩不计入排行榜。" });
     this._queue = Promise.resolve();
     this._prepare = null;
     this._authorization = null;
@@ -130,7 +151,11 @@ export class ToyAccount extends EventTarget {
   get isToy() { return this._injected || inToy(this._window, this._document); }
   get playerName() { return this.state.authenticated ? this.state.nickname : this.isToy ? "匿名干员" : DEFAULT_PLAYER_NAME; }
   get sdk() { return this._sdk; }
-  get identityKey() { return this._identity?.openId ?? null; }
+  get identityKey() { return this._identity?.uid ?? null; }
+  // A standalone page, an unauthenticated Toy session, or a profile without
+  // an SDK account identifier has no online identity and cannot join a room.
+  get onlineIdentityKey() { return this.state.authenticated ? this.identityKey : null; }
+  get uid() { return this._identity?.uid ?? null; }
   _change(patch) {
     this._state = Object.freeze({ ...this._state, ...patch });
     this.dispatchEvent(new Event("change"));
@@ -239,25 +264,27 @@ export class ToyAccount extends EventTarget {
         if (!this._prepared) throw Error("SDK unavailable");
         const user = await (profile ?? this._sdk.getUserProfile());
         if (!user || typeof user.nickname !== "string" || !user.nickname.trim()) throw Error("invalid profile");
-        const openId = typeof user.toyOpenId === "string" && user.toyOpenId ? user.toyOpenId : null;
+        const uid = profileUID(user);
+        const openId = profileOpenID(user);
         const previous = this._identity;
-        const retained = openId && previous?.openId === openId ? this._own : { online: 0, training: 0 };
-        this._identity = { openId };
+        const cloudIdentity = openId ?? uid;
+        const retained = cloudIdentity && previous?.openId === cloudIdentity ? this._own : { online: 0, training: 0 };
+        this._identity = { uid, openId: cloudIdentity };
         this._own = retained;
         this._cloud = new Map();
         this._score = null;
         this._needsScore = true;
         this._rankCache = null;
         this._warning = !this._storage ? "浏览器存储不可用，未同步击杀仅在当前页面保留。"
-          : !openId ? "平台未提供稳定用户标识，未同步击杀仅在当前页面保留。" : "";
+          : !cloudIdentity ? "平台未提供稳定用户标识，未同步击杀仅在当前页面保留。" : "";
         this._retryAfter = 0;
-        this._change({ authenticated: true, nickname: user.nickname, online: 0, training: 0, total: 0 });
+        this._change({ authenticated: true, uid, nickname: user.nickname, online: 0, training: 0, total: 0 });
         await this._componentID();
         stage = "云档读取";
         await this._accountLock(async () => {
           const data = await this._sdk.getCloudStorage();
           this._cloud = cloudComponents(data);
-          this.progress.open({ identity: openId, component: this._component, data });
+          this.progress.open({ identity: cloudIdentity, component: this._component, data });
           this._own = merge(this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }, this._readLocal());
           this._totals();
           try { this._persist(); } catch { this._warning = "本地保存失败，未同步击杀仅在当前页面保留。"; }

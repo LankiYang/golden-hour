@@ -215,6 +215,7 @@ test("entry creates public rooms and joins only the room selected in the hall", 
   assert.deepEqual(joinHello("quick", "干员", undefined, { mapId: "warehouse", modeId: "demolition" }),
     { name: "干员", quick: true, mapId: "warehouse", modeId: "demolition" });
   assert.deepEqual(joinHello("listed", "干员", summary.room), { name: "干员", room: summary.room });
+  assert.deepEqual(joinHello("listed", "干员", summary.room, {}, { uid: "1001" }), { name: "干员", room: summary.room, uid: "1001" });
   assert.throws(() => joinHello("listed", "干员"), /大厅/);
   assert.throws(() => joinHello("code", "干员", summary.room), /大厅/);
 });
