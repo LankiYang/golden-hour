@@ -4,7 +4,7 @@ Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1
 
 ## Lifecycle and authority
 
-1. Fetch `/api/config` for the endpoint and, in development only, its pinned SHA-256 certificate hash.
+1. Fetch `/api/config` for the endpoint and, in development only, its pinned SHA-256 certificate hash. Before an online join, the browser must call the official B 站 Toy SDK `getUserProfile()` and obtain the SDK account identifier from the returned profile. Prefer an explicit `uid` / `mid` field; current Toy SDK builds expose the stable account value as `toyOpenId`, which is accepted as the SDK UID because it came directly from that profile. No URL parameter, local-storage value, nickname or manually typed UID is accepted.
 2. Open a WebTransport session and one client-created bidirectional stream, or the two WebRTC channels described below. Immediately write `hello` so the stream is visible to the server.
 3. Reliable frames are UTF-8 JSON lines, capped at 16 KiB. The initial hello is capped at 2 KiB and must arrive within 10 seconds.
 4. `welcome` contains the server-assigned player ID, room identifier, unpredictable resume credential, and canonical weapon configuration. Never include the resume credential in an invitation URL.
@@ -63,16 +63,22 @@ Real transport tests cover a WT/RTC mixed match, binary input acknowledgements a
 
 Manual RTC verification on macOS Safari 27.0 at `http://localhost:8080/?transport=webrtc`: native room status showed WebRTC and one human / nine bots; readied, started, moved, fired (magazine 30 → 25) and observed changing scores. Leaving returned to the original menu and `/api/health` showed zero players / zero rooms. Public NAT/TURN paths require deployment-specific verification.
 
+## HTTPS fallback
+
+The client tries WebSocket only after the available UDP transport attempts fail, or when resuming a room already joined over WebSocket. An application error such as an expired room still ends the attempt. The client requires `websocket: true` in `/api/config` and builds `/api/socket` from the same approved backend. The endpoint checks the usual Origin allowlist and uses subprotocol `gh-pvp-v1`.
+
+The socket carries JSON command and event messages as text, and the existing input and snapshot packets as binary frames. All transports share the game hub and room credentials. The server keeps one unsent snapshot per socket and bounds reliable messages and writes. TCP retransmission can still delay snapshots on lossy connections, so the public client keeps WebRTC first.
+
 ## Reliable messages
 
 Client → server examples:
 
 ```json
-{"type":"hello","name":"Alpha","create":true,"difficulty":"regular"}
-{"type":"hello","name":"Alpha","create":true,"public":true}
-{"type":"hello","name":"Bravo","quick":true}
-{"type":"hello","name":"Bravo","room":"A1B2C3D4"}
-{"type":"hello","room":"A1B2C3D4","resume":"<private credential>"}
+{"type":"hello","name":"Alpha","uid":"<SDK UID>","create":true,"difficulty":"regular"}
+{"type":"hello","name":"Alpha","uid":"<SDK UID>","create":true,"public":true}
+{"type":"hello","name":"Bravo","uid":"<SDK UID>","quick":true}
+{"type":"hello","name":"Bravo","uid":"<SDK UID>","room":"A1B2C3D4"}
+{"type":"hello","uid":"<SDK UID>","room":"A1B2C3D4","resume":"<private credential>"}
 {"type":"ready","ready":true}
 {"type":"team","team":1}
 {"type":"start"}
@@ -100,6 +106,8 @@ Server event types: `welcome`, `room`, `round-start`, `live`, `spawn`, `shot`, `
 `hello.quick:true` atomically selects and occupies a joinable public room while holding the hub lock. Candidates must have a connected human and fewer than ten reserved human seats; fuller rooms take priority, then older creation time and room identifier. If no candidate exists, quick join creates one public room and immediately starts its countdown with filler bots. `create:true` always creates a listed public room and starts its countdown. The server no longer stores a public/private flag. Clients still send constant `public:true` for compatibility with older deployed servers, and room events retain constant `public:true` for older clients. Explicit directory-selected joins never fall back to another room. Public rooms in lobby/over also start a countdown when joined.
 
 Resume credentials take precedence over quick/create flags. An expired or unknown credential returns a session error, never a fresh match. After welcome, the browser caches the assigned room and resume credential with `quick:false, create:false`. Disconnected human seats remain reserved for 20 seconds, including for directory capacity and matchmaking.
+
+The `hello.uid` field is populated only from the B 站 Toy SDK profile and is the account key used for one active seat, resume checks, kicks, bans and admission limits. The browser never falls back to nickname, URL data, local storage or player input. If the profile has no SDK account identifier, the hello is rejected when the server runs with its default `-require-uid=true`; clients outside the official Toy host must use single-player training. The server can verify presence, format and consistency of the field, but a custom client can still forge an arbitrary value because the current protocol has no signed B 站 ticket. A cryptographically trusted account requires a B 站-issued ticket or a backend verification endpoint.
 
 `GET /api/rooms` returns the current directory:
 

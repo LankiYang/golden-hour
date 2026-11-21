@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readSceneBuffer } from './maps/scene-download.js';
+import { createServer } from 'node:http';
+import { downloadSceneBuffer, readSceneBuffer } from './maps/scene-download.js';
 
 function response(chunks) {
   return new Response(new ReadableStream({ start(controller) {
@@ -32,4 +33,27 @@ test('cancelled scene downloads stop reporting progress and release the reader',
   }), { name: 'AbortError' });
   assert.equal(count, 1);
   assert.equal(res.body.locked, false);
+});
+
+test('a stalled map body times out, closes the request, and can be downloaded again', async () => {
+  let requests = 0, disconnected;
+  const closed = new Promise(resolve => { disconnected = resolve; });
+  const server = createServer((request, reply) => {
+    if (++requests === 1) {
+      reply.on('close', disconnected);
+      reply.write(Uint8Array.of(1));
+    } else {
+      reply.end(Uint8Array.of(1, 2));
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = 'http://127.0.0.1:' + server.address().port;
+    await assert.rejects(downloadSceneBuffer(url, 2, undefined, undefined, { idleMs: 100 }), /长时间没有进度/);
+    await closed;
+    assert.deepEqual([...new Uint8Array(await downloadSceneBuffer(url, 2))], [1, 2]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

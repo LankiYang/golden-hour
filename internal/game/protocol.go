@@ -8,15 +8,21 @@ import (
 
 const SnapshotHeader = 24
 const SnapshotPlayer = 64
+const snapshotZombie = 14
 
-// Binary snapshots fit ten players in 664 bytes, below QUIC's 1200-byte MTU.
+// Both ten-player PvP and four-player co-op frames fit under 1200 bytes.
 func (h *Hub) snapshot(r *Room) []byte {
 	ids := make([]int, 0, len(r.Players))
 	for id := range r.Players {
 		ids = append(ids, int(id))
 	}
 	sort.Ints(ids)
-	b := make([]byte, SnapshotHeader+len(ids)*SnapshotPlayer)
+	var zombies []zombieActor
+	if mode, ok := r.Mode.(*zombieCoop); ok && r.Phase == "live" {
+		zombies = mode.actors
+	}
+	playerEnd := SnapshotHeader + len(ids)*SnapshotPlayer
+	b := make([]byte, playerEnd+len(zombies)*snapshotZombie)
 	u16 := func(i int, v int) { binary.LittleEndian.PutUint16(b[i:], uint16(clamp(float64(v), 0, 65535))) }
 	u32 := func(i int, v uint32) { binary.LittleEndian.PutUint32(b[i:], v) }
 	f32 := func(i int, v float64) { u32(i, math.Float32bits(float32(v))) }
@@ -31,6 +37,7 @@ func (h *Hub) snapshot(r *Room) []byte {
 	u16(16, r.Scores[1])
 	u32(18, uint32(math.Max(0, r.EndAt-h.Now)*1000))
 	b[22] = byte(int8(r.Winner))
+	b[23] = byte(len(zombies))
 	for i, id := range ids {
 		p := r.Players[uint32(id)]
 		off := SnapshotHeader + i*SnapshotPlayer
@@ -76,6 +83,24 @@ func (h *Hub) snapshot(r *Room) []byte {
 		b[off+59] = byte(clamp(p.Motion.SlideCooldown*100, 0, 255))
 		u16(off+60, int(math.Max(0, p.FireAt-h.Now)*1000))
 		u16(off+62, int(p.Motion.SlideTime*1000))
+	}
+	signed := func(i int, v float64) {
+		binary.LittleEndian.PutUint16(b[i:], uint16(int16(math.Round(clamp(v, -32768, 32767)))))
+	}
+	for i, a := range zombies {
+		off := playerEnd + i*snapshotZombie
+		u32(off, a.ID)
+		signed(off+4, a.pos.X*100)
+		signed(off+6, a.pos.Y*100)
+		signed(off+8, a.pos.Z*100)
+		signed(off+10, a.yaw*(32767/math.Pi))
+		b[off+12] = byte(a.kind)
+		if a.moving {
+			b[off+13] |= 1
+		}
+		if h.Now < a.attackEnds {
+			b[off+13] |= 2
+		}
 	}
 	return b
 }

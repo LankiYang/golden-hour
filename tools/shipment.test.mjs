@@ -2,21 +2,24 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {World,motion,SPRINT} from '../client/simulation.js';
-const dir='assets/maps/shipment/1/';
+const dir='assets/maps/shipment/2/';
 const world=JSON.parse(fs.readFileSync(dir+'world.json')),build=JSON.parse(fs.readFileSync(dir+'build.json')),gameplay=JSON.parse(fs.readFileSync(dir+'gameplay.json'));
 const w=new World(world.colliders,world.bounds);
 const local=(b,x,y,z)=>({x:b.pos[0]+Math.cos(b.yaw)*x+Math.sin(b.yaw)*z,y:y+b.pos[1],z:b.pos[2]-Math.sin(b.yaw)*x+Math.cos(b.yaw)*z});
-test('Shipment through containers admit capsules, bullets and walking from both ends',()=>{
+const localYaw=(b,yaw,x,y,z)=>({x:b.pos[0]+Math.cos(yaw)*x+Math.sin(yaw)*z,y:y+b.pos[1],z:b.pos[2]-Math.sin(yaw)*x+Math.cos(yaw)*z});
+test('User-corrected containers keep the marked door closed and one opposite door open',()=>{
  for(const id of ['W1','E1','C-SW-1']){
-  const b=build.layout.find(b=>b.id===id),from=local(b,-3.8,.19,0),dir={x:Math.cos(b.yaw),y:0,z:-Math.sin(b.yaw)};
-  for(let x=-3.6;x<=3.6;x+=.06){const p=local(b,x,.19,0);assert.equal(w.blockedAt(p.x,p.y,p.z,1.8),false,`${id} obstructed at ${x}`);}
-  assert.equal(w.raycast({...from,y:1.6},dir,7.6),null,`${id} rear wall blocks bullets`);
-  for(const side of [-1,1]){
-   const p=local(b,side*-3.7,.19,0),m=motion({...p,ground:true});
-   for(let tick=0;tick<100;tick++)w.move(m,{forward:1,right:0,yaw:b.yaw-Math.PI/2+(side<0?Math.PI:0),buttons:SPRINT});
-   const progress=(m.x-p.x)*dir.x*side+(m.z-p.z)*dir.z*side;
-   assert.ok(progress>6.5,`${id} walking stalled ${progress}`);
-  }
+  const b=build.layout.find(b=>b.id===id),openYaw=b.yaw+(b.singleYawOffset||0),openDir={x:Math.cos(openYaw),y:0,z:-Math.sin(openYaw)};
+  assert.equal(b.state,'single',id+' must be single-entry');
+  const openOutside=localYaw(b,openYaw,3.8,.19,0),into={x:-openDir.x,y:0,z:-openDir.z};
+  assert.equal(w.raycast({...openOutside,y:1.6},into,1.5),null,id+' open end is blocked');
+  const closedInside=localYaw(b,openYaw,-2.45,1.6,0);
+  assert.ok(w.raycast(closedInside,into,1.5),id+' marked door is still open');
+  const from=openOutside;
+  const m=motion({...from,ground:true});
+  for(let tick=0;tick<100;tick++)w.move(m,{forward:1,right:0,yaw:Math.atan2(openDir.x,openDir.z),buttons:SPRINT});
+  const progress=(m.x-from.x)*into.x+(m.z-from.z)*into.z;
+  assert.ok(progress>5.8,id+' open side walking stalled '+progress);
  }
 });
 test('single-entry containers admit the entry but preserve rear and side walls',()=>{

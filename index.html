@@ -184,6 +184,8 @@
   /* --- name tags / grenade / hints / toast --- */
   #tags i { position: absolute; left: 0; top: 0; font-size: var(--f1); letter-spacing: .08em; color: var(--fr); white-space: nowrap; text-transform: none; font-weight: 600; will-change: transform; display: flex; flex-direction: column; align-items: center; text-shadow: var(--ts); }
   #tags i::after { content: ''; margin-top: .25rem; width: 0; height: 0; border: .45rem solid transparent; border-top-color: var(--fr); border-bottom-width: 0; filter: var(--ds); }
+  #tags i:not(.foe)::after { width: 1.35rem; height: .72rem; border: 0; background: #b7efff; clip-path: polygon(0 0, 50% 45%, 100% 0, 100% 47%, 50% 100%, 0 47%); }
+  #tags i:not(.foe) { filter: drop-shadow(0 1px 1px #071724); }
   #tags i.foe { color: #ff5236; } #tags i.foe::after { border: 0; width: 5.2rem; height: .45rem; background: linear-gradient(90deg, #ff4326 var(--hp, 100%), rgba(0, 0, 0, .55) var(--hp, 100%)); box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
   #nade { position: absolute; left: 0; top: 0; width: 5.2rem; height: 5.2rem; margin: -2.6rem 0 0 -2.6rem; display: none; will-change: transform; }
   #nade::before { content: ''; position: absolute; inset: .5rem; border: max(2px, .2rem) solid var(--en); transform: rotate(45deg); background: rgba(120, 20, 8, .55); animation: nadep .28s infinite alternate; }

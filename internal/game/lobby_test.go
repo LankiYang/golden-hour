@@ -47,6 +47,43 @@ func TestConcurrentQuickJoinCapacityAndResume(t *testing.T) {
 	}
 }
 
+func TestQuickJoinRespectsSelectedBotDifficulty(t *testing.T) {
+	for _, test := range []struct {
+		name, selected, existing string
+		wantSame                 bool
+	}{
+		{"recruit-cannot-join-veteran", "recruit", "veteran", false},
+		{"regular-cannot-join-hardened", "regular", "hardened", false},
+		{"veteran-cannot-join-recruit", "veteran", "recruit", false},
+		{"recruit-matches-recruit", "recruit", "recruit", true},
+		{"default-is-regular", "", "regular", true},
+		{"invalid-is-regular", "unknown", "regular", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := NewHub(floorWorld())
+			host, err := h.Join(Hello{Quick: true, Difficulty: test.existing}, &testPeer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined, err := h.Join(Hello{Quick: true, Difficulty: test.selected}, &testPeer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if same := host.Room == joined.Room; same != test.wantSame {
+				t.Fatalf("selected %q matched %q: same=%v", test.selected, test.existing, same)
+			}
+			if actual := roomDifficulty(h.Rooms[joined.Room]); actual != botDifficultyName(test.selected) {
+				t.Fatalf("quick join difficulty = %q, requested %q", actual, test.selected)
+			}
+			// Explicit room selection still joins the room the player chose.
+			listed, err := h.Join(Hello{Room: host.Room, Difficulty: test.selected}, &testPeer{})
+			if err != nil || listed.Room != host.Room {
+				t.Fatalf("explicit join changed room: %+v, %v", listed, err)
+			}
+		})
+	}
+}
+
 func TestCreatedRoomsAppearInHallAndQuickJoinKeepsLiveRound(t *testing.T) {
 	h := NewHub(floorWorld())
 	pub, err := h.Join(Hello{Create: true, Name: "Public host"}, &testPeer{})

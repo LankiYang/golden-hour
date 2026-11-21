@@ -133,7 +133,7 @@ export class World {
         const contact = rayBoxContact(origin, dir, box.min, box.max, limit);
         if (contact && contact.distance < limit) {
           limit = contact.distance;
-          hit = { ...contact, surface: box.surf || 'concrete' };
+          hit = { ...contact, surface: box.surf || 'concrete', collider: box };
         }
       }
       if (tx <= tz) { travelled = tx; tx += dx; x += sx; }
@@ -142,6 +142,7 @@ export class World {
     return hit;
   }
   move(m, input) {
+    let stepped = 0;
     const crouch = !!(input.buttons & CROUCH),
       slideInput = !!(input.buttons & SLIDE),
       slidePressed = (slideInput && !m.slideHeld) || (crouch && !m.crouchHeld),
@@ -213,9 +214,18 @@ export class World {
         m.x = x;
         m.z = z;
       } else if (m.ground) {
-        if (!this.blockedAt(x, m.y + 0.42, z, height)) {
+        // Climb onto the actual tread, rather than launching 42 cm into the
+        // air and falling back onto every stair. Keep the same step limit.
+        let top = m.y;
+        for (const c of this.nearby(x, z))
+          if (!c.noMove && x + .32 > c.min[0] + .001 && x - .32 < c.max[0] - .001 &&
+              z + .32 > c.min[2] + .001 && z - .32 < c.max[2] - .001 &&
+              c.max[1] > top && c.max[1] <= m.y + .42)
+            top = c.max[1];
+        if (top > m.y && !this.blockedAt(x, top, z, height)) {
           m.x = x;
-          m.y += 0.42;
+          stepped += top - m.y;
+          m.y = top;
           m.z = z;
         }
       }
@@ -254,6 +264,7 @@ export class World {
     }
     m.x = clamp(m.x, this.bounds.minX, this.bounds.maxX);
     m.z = clamp(m.z, this.bounds.minZ, this.bounds.maxZ);
+    return stepped;
   }
 }
 

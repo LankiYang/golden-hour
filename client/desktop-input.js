@@ -14,6 +14,7 @@ function browserEscape(event) {
 // Clear edges as well as holds: a down edge surviving a pause can fire on resume.
 export function clearInputState(input) {
   input.boundInput?.reset();
+  input.aim?.reset();
   for (const field of ["keys", "down", "up", "touchKeys", "touchDown", "touchUp"])
     input[field]?.clear();
   for (const field of ["mx", "my", "wheel", "touchForward", "touchRight", "touchMx", "touchMy"])
@@ -42,7 +43,10 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
   input.handleWheel = (event) => {
     if (playing() && !bindings.capturing && event.deltaY) bound.pulse(event.deltaY < 0 ? "WheelUp" : "WheelDown");
   };
-  input.finishBindings = () => bound.endFrame();
+  input.finishBindings = () => {
+    bound.endFrame();
+    input.aim?.endFrame();
+  };
   const refreshHints = () => {
     const { hud, match } = gh.debug.ctx;
     if (hud.c) hud.c.cue = "";

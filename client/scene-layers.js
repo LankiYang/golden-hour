@@ -17,7 +17,10 @@ export class SceneLayers {
   }
   forget(object) { this.owners.delete(object); }
   hideMap() {
+    const { scene } = this;
     const saved = [...this.owners].filter(([, owner]) => owner === 'map').map(([object]) => [object, object.visible]);
+    const previous = scene.ghHiddenMapRoots;
+    scene.ghHiddenMapRoots = new Set(saved.map(([object]) => object));
     const enforce = () => { for (const [object] of saved) object.visible = false; };
     const show = () => { for (const [object, visible] of saved) object.visible = visible; };
     enforce();
@@ -26,6 +29,7 @@ export class SceneLayers {
       if (restored) return;
       restored = true;
       show();
+      scene.ghHiddenMapRoots = previous;
     } };
   }
 }

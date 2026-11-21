@@ -1,4 +1,5 @@
 import { apiOrigin } from "./api-config.js";
+import { validGlass, glassCollider } from './glass.js';
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -55,9 +56,10 @@ export function validateMapData(value, mapId, version) {
       !value.colliders.every((collider) => collider && vector3(collider.min) && vector3(collider.max) &&
         collider.min.every((entry, axis) => entry <= collider.max[axis] && Math.abs(entry) <= 10000 && Math.abs(collider.max[axis]) <= 10000) &&
         typeof collider.noMove === "boolean" && typeof collider.noRay === "boolean") ||
-      !Array.isArray(value.nodes) || value.nodes.length > 10000)
+      !validGlass(value.glass ?? []) || !Array.isArray(value.nodes) || value.nodes.length > 10000)
     throw Error("地图碰撞数据无效。");
-  const gridCells = value.colliders.reduce((sum, box) => sum + (Math.floor(box.max[0] / 4) - Math.floor(box.min[0] / 4) + 1) * (Math.floor(box.max[2] / 4) - Math.floor(box.min[2] / 4) + 1), 0);
+  const geometry = [...value.colliders, ...(value.glass || []).map(glassCollider)];
+  const gridCells = geometry.reduce((sum, box) => sum + (Math.floor(box.max[0] / 4) - Math.floor(box.min[0] / 4) + 1) * (Math.floor(box.max[2] / 4) - Math.floor(box.min[2] / 4) + 1), 0);
   if (gridCells > 1000000) throw Error('地图碰撞网格超过资源预算。');
   if (!value.nodes.every((node, index) => node && vector3(node.pos) && Array.isArray(node.links) &&
       node.links.every((link) => Number.isInteger(link) && link >= 0 && link < value.nodes.length && link !== index)))

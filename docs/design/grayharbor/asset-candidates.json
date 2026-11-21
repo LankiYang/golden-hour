@@ -1,0 +1,1494 @@
+{
+  "schema": 1,
+  "status": "design-candidate-inventory-not-a-runtime-bundle",
+  "date": "2026-11-19",
+  "uniqueCordonFiles": 45,
+  "cordonGLBBytes": 15550484,
+  "cordonGLBMiB": 14.83,
+  "excludes": [
+    "metadata JSON",
+    "textures baked from procedural materials",
+    "shared game renderer",
+    "ground/wall modules",
+    "container extraction",
+    "source license clearance"
+  ],
+  "assets": [
+    {
+      "key": "prop:field:hall1",
+      "file": "models/props/sportsHall-s1-dde5f753b1e88994.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 1807100,
+      "rawBytes": 9366900,
+      "triangles": 78298,
+      "vertices": 175989,
+      "meshes": 23,
+      "sha256": "a4286be06008675b1cbadf1e3631cde4c6ac9bb2702578377a823338b556b9cc",
+      "label": "sportsHall / seed 1",
+      "metadata": "metadata/sportsHall-s1-dde5f753b1e88994.asset.json",
+      "usage": "sportsHall",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:ftent1{\"atlas\":0,\"w\":10,\"d\":6,\"h\":3.1,\"sides\":{\"e\":[[0,1.6,\"c\"],[1.6,4.4,\"d\"],[4.4,6,\"c\"]],\"w\":[[0,1.6,\"c\"],[1.6,4.4,\"d\"],[4.4,6,\"c\"]],\"n\":[[0,2.5,\"c\"],[2.5,5,\"w\"],[5,7.5,\"o\"],[7.5,10,\"c\"]],\"s\":[[0,2.5,\"w\"],[2.5,5,\"o\"],[5,7.5,\"c\"],[7.5,10,\"w\"]]},\"sign\":{\"side\":\"e\",\"name\":\"triage\",\"w\":2},\"lamps\":[[-2.6,0,1],[2.4,0,2]]}",
+      "file": "models/props/fieldTent-s1-1e4d9d79414056b6.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 395612,
+      "rawBytes": 1058772,
+      "triangles": 18640,
+      "vertices": 17833,
+      "meshes": 12,
+      "sha256": "1b0246409842ba4c9d293c415a0f4658a60c9e6b5dd9c62f1b4797681dda6a02",
+      "label": "fieldTent / seed 1",
+      "metadata": "metadata/fieldTent-s1-1e4d9d79414056b6.asset.json",
+      "usage": "fieldTent",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fcot1{\"state\":\"blood\",\"atlas\":0}",
+      "file": "models/props/cot-s1-f975e41786139ea2.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 56036,
+      "rawBytes": 128492,
+      "triangles": 2112,
+      "vertices": 2098,
+      "meshes": 5,
+      "sha256": "e544379502ea37d058cdadab54311316f7c8302751e29133c75832e09c36cecc",
+      "label": "cot / seed 1",
+      "metadata": "metadata/cot-s1-f975e41786139ea2.asset.json",
+      "usage": "cot",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fscr1{\"blood\":1,\"atlas\":0}",
+      "file": "models/props/wardScreen-s1-d6f6fa5f5d40fe57.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 53192,
+      "rawBytes": 126688,
+      "triangles": 1896,
+      "vertices": 2133,
+      "meshes": 3,
+      "sha256": "d1028eedcf52948a783ef320a822bdc80d60a9f7ba70dc7d1cf397e977d4efdf",
+      "label": "wardScreen / seed 1",
+      "metadata": "metadata/wardScreen-s1-d6f6fa5f5d40fe57.asset.json",
+      "usage": "wardScreen",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fdesk1{\"atlas\":0,\"lamp\":1}",
+      "file": "models/props/triageDesk-s1-cb70e9a6f65390f8.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 83984,
+      "rawBytes": 185908,
+      "triangles": 2916,
+      "vertices": 3084,
+      "meshes": 6,
+      "sha256": "901da02c113ee035c189c1cb58667bfd2fe69205ec05d3e5ea1b858a376e7344",
+      "label": "triageDesk / seed 1",
+      "metadata": "metadata/triageDesk-s1-cb70e9a6f65390f8.asset.json",
+      "usage": "triageDesk",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:ambo1{\"atlas\":0}",
+      "file": "models/props/ambo-s1-a811ffb2fbfe98e3.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 773180,
+      "rawBytes": 2138548,
+      "triangles": 34552,
+      "vertices": 36732,
+      "meshes": 17,
+      "sha256": "e9e5574ee275c2dcc7c2ca106216d8d3a0c0f198da862aed6c00a96fd889dde4",
+      "label": "ambo / seed 1",
+      "metadata": "metadata/ambo-s1-a811ffb2fbfe98e3.asset.json",
+      "usage": "ambo",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:atruck1{\"atlas\":0,\"canvas\":\"full\",\"gate\":1,\"lights\":1,\"cargo\":\"crates\",\"code\":\"stTruckA\"}",
+      "file": "models/props/armyTruck-s1-7750b5d9e6d64790.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 960776,
+      "rawBytes": 2597468,
+      "triangles": 44370,
+      "vertices": 44429,
+      "meshes": 16,
+      "sha256": "155d71351f2a28621ae5ca304cdbef204706fe09280b8303ac683c6f026cb4d4",
+      "label": "armyTruck / seed 1",
+      "metadata": "metadata/armyTruck-s1-7750b5d9e6d64790.asset.json",
+      "usage": "armyTruck",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:sbus1{\"atlas\":0,\"no\":0,\"smash\":0.15,\"door\":true,\"graf\":\"gNoBuses\"}",
+      "file": "models/props/schoolBus-s1-25d47e1c89f4ce5f.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 920624,
+      "rawBytes": 2506560,
+      "triangles": 45610,
+      "vertices": 42592,
+      "meshes": 14,
+      "sha256": "f88023a117a2b5304a3b0e5d83729fa75d784149c800d0c5407727f95c3df67d",
+      "label": "schoolBus / seed 1",
+      "metadata": "metadata/schoolBus-s1-25d47e1c89f4ce5f.asset.json",
+      "usage": "schoolBus",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fsup1{\"atlas\":0,\"kind\":\"aid\",\"h\":4}",
+      "file": "models/props/supplyStack-s1-c62ff938ea6c4f20.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 112580,
+      "rawBytes": 247232,
+      "triangles": 4396,
+      "vertices": 4118,
+      "meshes": 5,
+      "sha256": "fa9280fa4ae9f28c52386e22bb6b497b8e06ff5ea42125dc7b5e4a15f3a426d6",
+      "label": "supplyStack / seed 1",
+      "metadata": "metadata/supplyStack-s1-c62ff938ea6c4f20.asset.json",
+      "usage": "supplyStack",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:crate1{\"atlas\":0,\"w\":1,\"h\":0.7,\"d\":0.7}",
+      "file": "models/props/crate-s1-d1ab861e77ab837d.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 139988,
+      "rawBytes": 328376,
+      "triangles": 5862,
+      "vertices": 5532,
+      "meshes": 4,
+      "sha256": "45ff95227bd9832c69540470f82fc815d2e9325e28c672bc731b7dc1f54bf7f7",
+      "label": "crate / seed 1",
+      "metadata": "metadata/crate-s1-d1ab861e77ab837d.asset.json",
+      "usage": "crate",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:pallet14",
+      "file": "models/props/pallet-s1-98b317ae9ae478d6.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 139184,
+      "rawBytes": 333416,
+      "triangles": 5316,
+      "vertices": 5760,
+      "meshes": 1,
+      "sha256": "c69ab39cabb4362ca0e22e98fc2c31c2e44bf79ca6a17ec6c3e34b615f229b08",
+      "label": "pallet / seed 1",
+      "metadata": "metadata/pallet-s1-98b317ae9ae478d6.asset.json",
+      "usage": "pallet",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:weld1{\"len\":2.617,\"end\":false,\"lean\":0}",
+      "file": "models/props/weldPanel-s1-d3997769b98dd284.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 35152,
+      "rawBytes": 64412,
+      "triangles": 952,
+      "vertices": 1000,
+      "meshes": 5,
+      "sha256": "5dddd4a2b046b482dd63147ccf3a3eb20314c67e75c7b711d640b239e3f168a1",
+      "label": "weldPanel / seed 1",
+      "metadata": "metadata/weldPanel-s1-d3997769b98dd284.asset.json",
+      "usage": "weldPanel",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:library:weldgate1{}",
+      "file": "models/props/weldGate-s1-e0e2d1a757c7eff1.glb",
+      "category": "props",
+      "maps": [
+        "library"
+      ],
+      "bytes": 72624,
+      "rawBytes": 181708,
+      "triangles": 2944,
+      "vertices": 3016,
+      "meshes": 5,
+      "sha256": "9458a7d1d7a23949890e91ffc56066f64d6224123ac4fcf9b0e321b16621e609",
+      "label": "weldGate / seed 1",
+      "metadata": "metadata/weldGate-s1-e0e2d1a757c7eff1.asset.json",
+      "usage": "weldGate",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:jersey2",
+      "file": "models/props/jersey-s2-dd5b71dec47ac51b.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 56068,
+      "rawBytes": 144436,
+      "triangles": 1972,
+      "vertices": 2446,
+      "meshes": 4,
+      "sha256": "681c9678ae279198c63784358e9f2f537cb1986dcb1dab8c19585bc1131fb783",
+      "label": "jersey / seed 2",
+      "metadata": "metadata/jersey-s2-dd5b71dec47ac51b.asset.json",
+      "usage": "jersey",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fbagw1{\"len\":2.6,\"rows\":5}",
+      "file": "models/props/bagWall-s1-8d0b7e60d33d266a.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 79788,
+      "rawBytes": 176604,
+      "triangles": 5376,
+      "vertices": 2736,
+      "meshes": 1,
+      "sha256": "8fc195a10001fcb11b11bb15a2e71133341515293027a577eb264ffd3c59c3ed",
+      "label": "bagWall / seed 1",
+      "metadata": "metadata/bagWall-s1-8d0b7e60d33d266a.asset.json",
+      "usage": "bagWall",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fgen1{\"atlas\":0,\"on\":1}",
+      "file": "models/props/generator-s1-fb76dc9f6430524c.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 156920,
+      "rawBytes": 381784,
+      "triangles": 5952,
+      "vertices": 6366,
+      "meshes": 12,
+      "sha256": "9866868f1db2084dcaacf85e21caeaa7a2e8c281cf81d39724911f32fbbda2e4",
+      "label": "generator / seed 1",
+      "metadata": "metadata/generator-s1-fb76dc9f6430524c.asset.json",
+      "usage": "generator",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fdist1{\"atlas\":0,\"on\":1}",
+      "file": "models/props/distBoard-s1-e5d482dd7286ba75.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 64544,
+      "rawBytes": 135992,
+      "triangles": 2360,
+      "vertices": 2170,
+      "meshes": 7,
+      "sha256": "912e5f0d5660baee3853bbe683a56b198ecf93a235d29a55d8b15e69025eabcf",
+      "label": "distBoard / seed 1",
+      "metadata": "metadata/distBoard-s1-e5d482dd7286ba75.asset.json",
+      "usage": "distBoard",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fcable1{\"pts\":[[-29.95,26.25],[-29.2,27],[-28.75,27.5]],\"n\":3}",
+      "file": "models/props/cableRun-s1-7998af79254f6796.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 6304,
+      "rawBytes": 12196,
+      "triangles": 138,
+      "vertices": 180,
+      "meshes": 1,
+      "sha256": "9dd1e78dd82f955c9128c298a97f90155ffefbb66dc9fb7edba4867fba128a94",
+      "label": "cableRun / seed 1",
+      "metadata": "metadata/cableRun-s1-7998af79254f6796.asset.json",
+      "usage": "cableRun",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fbowser1{\"atlas\":0}",
+      "file": "models/props/waterBowser-s1-b8616b841b6b6119.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 261236,
+      "rawBytes": 680024,
+      "triangles": 10546,
+      "vertices": 11620,
+      "meshes": 10,
+      "sha256": "df4b6d3a4d569b648d2d429c9c486137aa97e685e24f25893303adedfcba5dfe",
+      "label": "waterBowser / seed 1",
+      "metadata": "metadata/waterBowser-s1-b8616b841b6b6119.asset.json",
+      "usage": "waterBowser",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:heli1",
+      "file": "models/props/helicopter-s1-1934669ca1c05696.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 1082968,
+      "rawBytes": 3004888,
+      "triangles": 49814,
+      "vertices": 51381,
+      "meshes": 23,
+      "sha256": "aad61b9c3255415b292b638997cabf5a90dbe33e083e4eeb4f51ec55eb0822dc",
+      "label": "helicopter / seed 1",
+      "metadata": "metadata/helicopter-s1-1934669ca1c05696.asset.json",
+      "usage": "helicopter",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:ftower1{\"atlas\":0,\"on\":1,\"h\":7.4,\"tilt\":0.7}",
+      "file": "models/props/lightTower-s1-9b14ecf9a98d1527.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 328152,
+      "rawBytes": 804240,
+      "triangles": 12886,
+      "vertices": 13570,
+      "meshes": 17,
+      "sha256": "6606b0401dd85a1ad1be4c3b0eaf275e5dff0a20275969f1825773c76de40b4b",
+      "label": "lightTower / seed 1",
+      "metadata": "metadata/lightTower-s1-9b14ecf9a98d1527.asset.json",
+      "usage": "lightTower",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:dleaf1{\"w\":1.3299999999999998,\"open\":1.75}",
+      "file": "models/props/doorLeaf-s1-61094f28743f8f6a.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 47928,
+      "rawBytes": 91260,
+      "triangles": 1396,
+      "vertices": 1464,
+      "meshes": 5,
+      "sha256": "8e019ea98b7ae0761700368f3c4c3b1659dc76898d5179620185d4c14f24c50c",
+      "label": "doorLeaf / seed 1",
+      "metadata": "metadata/doorLeaf-s1-61094f28743f8f6a.asset.json",
+      "usage": "doorLeaf",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:ftripod2{\"on\":2}",
+      "file": "models/props/tripodLamp-s2-c741c52da0a82335.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 57672,
+      "rawBytes": 115920,
+      "triangles": 1632,
+      "vertices": 1866,
+      "meshes": 7,
+      "sha256": "940ed2674a77de55e3a55bdd25a0361594056d578297ccfd81d458d26acad146",
+      "label": "tripodLamp / seed 2",
+      "metadata": "metadata/tripodLamp-s2-c741c52da0a82335.asset.json",
+      "usage": "tripodLamp",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fway1{\"atlas\":0,\"name\":\"register\",\"name2\":\"wristband\"}",
+      "file": "models/props/waySign-s1-519725c58421720a.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 35380,
+      "rawBytes": 67984,
+      "triangles": 1548,
+      "vertices": 1040,
+      "meshes": 3,
+      "sha256": "3c9c0d1260162b5f6a78710df3f5a8976b098db95475a3a83de00becbfd343ff",
+      "label": "waySign / seed 1",
+      "metadata": "metadata/waySign-s1-519725c58421720a.asset.json",
+      "usage": "waySign",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:booth1",
+      "file": "models/props/booth-s1-1cec8abcb96492de.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 422420,
+      "rawBytes": 1014032,
+      "triangles": 16656,
+      "vertices": 17198,
+      "meshes": 16,
+      "sha256": "57fc1c0fcdf89d6d480b733f731e7366f8d39ad307fce1356d48045fd91fcccc",
+      "label": "booth / seed 1",
+      "metadata": "metadata/booth-s1-1cec8abcb96492de.asset.json",
+      "usage": "booth",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:fboom1{\"atlas\":0,\"len\":6.5,\"up\":1.25,\"lamp\":1}",
+      "file": "models/props/boomGate-s1-bdac75b5fd5055c2.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 77108,
+      "rawBytes": 167272,
+      "triangles": 2252,
+      "vertices": 2778,
+      "meshes": 7,
+      "sha256": "31dd657f7c3e99f5b4a87e0f50840e9d89f1a3970aa277eb30a643c6920759e0",
+      "label": "boomGate / seed 1",
+      "metadata": "metadata/boomGate-s1-bdac75b5fd5055c2.asset.json",
+      "usage": "boomGate",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:cabinet1",
+      "file": "models/props/cabinet-s1-5388962ecd55e5f4.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 60524,
+      "rawBytes": 129396,
+      "triangles": 2260,
+      "vertices": 2100,
+      "meshes": 5,
+      "sha256": "1b39f82424f5da4d2bb3c60f686beae514ccb2c32fa139afce801f07b2ad59a2",
+      "label": "cabinet / seed 1",
+      "metadata": "metadata/cabinet-s1-5388962ecd55e5f4.asset.json",
+      "usage": "cabinet",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:field:chblock1",
+      "file": "models/props/changingBlock-s1-1ae1315072b99aee.glb",
+      "category": "props",
+      "maps": [
+        "field"
+      ],
+      "bytes": 367164,
+      "rawBytes": 898144,
+      "triangles": 14768,
+      "vertices": 15164,
+      "meshes": 17,
+      "sha256": "8aa2b8260ed6a17d183cfefc40338514158bcd45043c10880905dda0f2a45b15",
+      "label": "changingBlock / seed 1",
+      "metadata": "metadata/changingBlock-s1-1ae1315072b99aee.asset.json",
+      "usage": "changingBlock",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:tower1{\"atlas\":0,\"h\":7.4,\"lightCol\":[0.8,0.9,1]}",
+      "file": "models/props/tower-s1-4a40efc8093f5d78.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 731736,
+      "rawBytes": 1943500,
+      "triangles": 31510,
+      "vertices": 33434,
+      "meshes": 12,
+      "sha256": "744a335247ea055be790092ae482263bfa06e3ea68674d0b222b5df3b184ca43",
+      "label": "tower / seed 1",
+      "metadata": "metadata/tower-s1-4a40efc8093f5d78.asset.json",
+      "usage": "tower",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:ammocan1",
+      "file": "models/props/ammocan-s1-e2fe512f3f672b0d.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 23676,
+      "rawBytes": 47112,
+      "triangles": 862,
+      "vertices": 722,
+      "meshes": 3,
+      "sha256": "3b12f9b573c52952250641d77c33928bdd1c4b71cf2bf48b65efa2204e96f0c4",
+      "label": "ammocan / seed 1",
+      "metadata": "metadata/ammocan-s1-e2fe512f3f672b0d.asset.json",
+      "usage": "ammocan",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "prop:halsey:medkit1",
+      "file": "models/props/medkit-s1-de658f239ba2dc22.glb",
+      "category": "props",
+      "maps": [
+        "halsey"
+      ],
+      "bytes": 23680,
+      "rawBytes": 43872,
+      "triangles": 752,
+      "vertices": 650,
+      "meshes": 4,
+      "sha256": "9b741fa5a04b4783f8af6bd59b93bd1f3c3a7db9dfd7ce4c143774db81209cec",
+      "label": "medkit / seed 1",
+      "metadata": "metadata/medkit-s1-de658f239ba2dc22.asset.json",
+      "usage": "medkit",
+      "sourceRoot": "cordon-local/assets",
+      "selection": "candidate representative; source dimensions and material fit pending"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",1,2]",
+      "file": "models/characters/zombie-walker-1-2-52df43d7d7e2e215.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 714656,
+      "rawBytes": 2499920,
+      "triangles": 52116,
+      "vertices": 28513,
+      "meshes": 10,
+      "sha256": "a1778d77fcff9c5de76256c24e12284f96a2e44d57cfc05c06793a6badd152ad",
+      "label": "zombie-walker-1-2",
+      "metadata": "metadata/zombie-walker-1-2-52df43d7d7e2e215.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",1,3]",
+      "file": "models/characters/zombie-walker-1-3-249951d5f4a591a8.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 161128,
+      "rawBytes": 439316,
+      "triangles": 8427,
+      "vertices": 4887,
+      "meshes": 8,
+      "sha256": "2e1b88181a58d6026dd9e7ea5222fd6a84bf879d2fed780899c280864b3c5f4e",
+      "label": "zombie-walker-1-3",
+      "metadata": "metadata/zombie-walker-1-3-249951d5f4a591a8.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",2,2]",
+      "file": "models/characters/zombie-walker-2-2-80202a6b899f9761.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 742924,
+      "rawBytes": 2600008,
+      "triangles": 53634,
+      "vertices": 29710,
+      "meshes": 10,
+      "sha256": "ea513361ce41a68bb58c9dee14b834041e2c465e255022ebbbe615966b62f060",
+      "label": "zombie-walker-2-2",
+      "metadata": "metadata/zombie-walker-2-2-80202a6b899f9761.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",2,3]",
+      "file": "models/characters/zombie-walker-2-3-49ad91f5e63ca009.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 167676,
+      "rawBytes": 461332,
+      "triangles": 8725,
+      "vertices": 5153,
+      "meshes": 8,
+      "sha256": "6fcc121bd55cdd052c617a6e11b75ddf2009646e2790de17b84f7e46304bc00f",
+      "label": "zombie-walker-2-3",
+      "metadata": "metadata/zombie-walker-2-3-49ad91f5e63ca009.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",3,2]",
+      "file": "models/characters/zombie-walker-3-2-327ff8732348bf3c.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 721200,
+      "rawBytes": 2495692,
+      "triangles": 52058,
+      "vertices": 28462,
+      "meshes": 10,
+      "sha256": "3b36af6e2efa7557cf55f572ea749b132f2ed49582c4e29a3092585bb3223e6f",
+      "label": "zombie-walker-3-2",
+      "metadata": "metadata/zombie-walker-3-2-327ff8732348bf3c.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"walker\",3,3]",
+      "file": "models/characters/zombie-walker-3-3-7c04ac5d60b1444d.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 162448,
+      "rawBytes": 444236,
+      "triangles": 8537,
+      "vertices": 4943,
+      "meshes": 8,
+      "sha256": "3d5bc69cb89d796ccd911793b0a03a303953ed82110c4a42c4d1e76ffb283e4a",
+      "label": "zombie-walker-3-3",
+      "metadata": "metadata/zombie-walker-3-3-7c04ac5d60b1444d.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"runner\",4,2]",
+      "file": "models/characters/zombie-runner-4-2-13a52250495c67c3.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 593368,
+      "rawBytes": 2077080,
+      "triangles": 42742,
+      "vertices": 23725,
+      "meshes": 8,
+      "sha256": "4f10f6533f9ded0a7ea5cf2e6532d137f237452e15e1af48345b0d4e0cee3c23",
+      "label": "zombie-runner-4-2",
+      "metadata": "metadata/zombie-runner-4-2-13a52250495c67c3.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"runner\",4,3]",
+      "file": "models/characters/zombie-runner-4-3-22fb94a58e09a9c8.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 144508,
+      "rawBytes": 394876,
+      "triangles": 7457,
+      "vertices": 4414,
+      "meshes": 6,
+      "sha256": "e0dc2b2b3ef46c1133530d543e4771bfacd8fd9e8f686adb6ccab326b0c7a611",
+      "label": "zombie-runner-4-3",
+      "metadata": "metadata/zombie-runner-4-3-22fb94a58e09a9c8.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"runner\",5,2]",
+      "file": "models/characters/zombie-runner-5-2-e431b59721cd77b6.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 576052,
+      "rawBytes": 2017024,
+      "triangles": 42004,
+      "vertices": 22993,
+      "meshes": 8,
+      "sha256": "cfe1d216e5fe0c571d234f08c49cad3d0cb94c904b90e16643c473a06b9e97c4",
+      "label": "zombie-runner-5-2",
+      "metadata": "metadata/zombie-runner-5-2-e431b59721cd77b6.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"runner\",5,3]",
+      "file": "models/characters/zombie-runner-5-3-337467d39baa81d7.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 142768,
+      "rawBytes": 389616,
+      "triangles": 7518,
+      "vertices": 4340,
+      "meshes": 6,
+      "sha256": "2bef119532aee2885b3e1427cd2a1e63410d31a95764519fe271dc22cfbdc8c1",
+      "label": "zombie-runner-5-3",
+      "metadata": "metadata/zombie-runner-5-3-337467d39baa81d7.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"brute\",6,2]",
+      "file": "models/characters/zombie-brute-6-2-c9efe122b590e79f.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 815040,
+      "rawBytes": 2866324,
+      "triangles": 59911,
+      "vertices": 32717,
+      "meshes": 10,
+      "sha256": "0808a42d71907c670c05fc7fa919c3744d42e26957c9b8e99f6e71d9459029c0",
+      "label": "zombie-brute-6-2",
+      "metadata": "metadata/zombie-brute-6-2-c9efe122b590e79f.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"brute\",6,3]",
+      "file": "models/characters/zombie-brute-6-3-0e24e096fc7b5699.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 176264,
+      "rawBytes": 484032,
+      "triangles": 9399,
+      "vertices": 5397,
+      "meshes": 8,
+      "sha256": "4e7723c90ca34c2d8fbd7cf32901c6a3faddeaab954eb44ef1da206cd22d5eba",
+      "label": "zombie-brute-6-3",
+      "metadata": "metadata/zombie-brute-6-3-0e24e096fc7b5699.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"brute\",7,2]",
+      "file": "models/characters/zombie-brute-7-2-a2ff80fe5dafcff6.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 825576,
+      "rawBytes": 2903972,
+      "triangles": 60840,
+      "vertices": 33139,
+      "meshes": 10,
+      "sha256": "742571d1e7200d4e92cbfb2222bc95158b4ddd3e8271dd42b666433da3fe9053",
+      "label": "zombie-brute-7-2",
+      "metadata": "metadata/zombie-brute-7-2-a2ff80fe5dafcff6.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    },
+    {
+      "key": "zombieGeometry:[\"brute\",7,3]",
+      "file": "models/characters/zombie-brute-7-3-d796fcf824c0e0eb.glb",
+      "category": "characters",
+      "maps": [
+        "halsey",
+        "field"
+      ],
+      "bytes": 173576,
+      "rawBytes": 474988,
+      "triangles": 9171,
+      "vertices": 5296,
+      "meshes": 8,
+      "sha256": "52d33419debd790d495b7d4b55ac466bfa6924f734e239e2a6271d421c007805",
+      "label": "zombie-brute-7-3",
+      "metadata": "metadata/zombie-brute-7-3-d796fcf824c0e0eb.asset.json",
+      "usage": "zombie-lod2-3",
+      "sourceRoot": "cordon-local/assets"
+    }
+  ],
+  "existingGoldenHour": [
+    {
+      "source": "golden-hour/tools/map-source/port-prefabs/library.glb",
+      "sourceManifest": "golden-hour/tools/map-source/port-prefabs/source.json",
+      "bytes": 8017208,
+      "sha256": "5f9733b877590d1eb2958fd42b050365342f87e1c7ebabf06f5bc3dc13f4280e",
+      "items": [
+        {
+          "name": "container-red",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-blue",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-green",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-white",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-grey",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-orange",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-open-grey",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                2.934,
+                0.175,
+                1.131
+              ],
+              "max": [
+                3.351583906577924,
+                2.4659999999999997,
+                1.3354732761940702
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.2915839065779244,
+                0.175,
+                1.2754732761940701
+              ],
+              "max": [
+                3.7091678131558483,
+                2.4659999999999997,
+                1.4799465523881403
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.6491678131558487,
+                0.175,
+                1.4199465523881403
+              ],
+              "max": [
+                4.066751719733773,
+                2.4659999999999997,
+                1.6244198285822102
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                2.934,
+                0.175,
+                -1.191
+              ],
+              "max": [
+                3.3794317289536977,
+                2.4659999999999997,
+                -1.117540427438402
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.319431728953698,
+                0.175,
+                -1.177540427438402
+              ],
+              "max": [
+                3.7648634579073956,
+                2.4659999999999997,
+                -1.1040808548768042
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.704863457907396,
+                0.175,
+                -1.1640808548768042
+              ],
+              "max": [
+                4.150295186861094,
+                2.4659999999999997,
+                -1.0906212823152062
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                0.172,
+                1.219
+              ],
+              "surface": "wood"
+            },
+            {
+              "min": [
+                -3.03,
+                2.5,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                -1.149
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                1.149
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                -2.96,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-open-blue",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                2.934,
+                0.175,
+                1.131
+              ],
+              "max": [
+                3.351583906577924,
+                2.4659999999999997,
+                1.3354732761940702
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.2915839065779244,
+                0.175,
+                1.2754732761940701
+              ],
+              "max": [
+                3.7091678131558483,
+                2.4659999999999997,
+                1.4799465523881403
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.6491678131558487,
+                0.175,
+                1.4199465523881403
+              ],
+              "max": [
+                4.066751719733773,
+                2.4659999999999997,
+                1.6244198285822102
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                2.934,
+                0.175,
+                -1.191
+              ],
+              "max": [
+                3.3794317289536977,
+                2.4659999999999997,
+                -1.117540427438402
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.319431728953698,
+                0.175,
+                -1.177540427438402
+              ],
+              "max": [
+                3.7648634579073956,
+                2.4659999999999997,
+                -1.1040808548768042
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.704863457907396,
+                0.175,
+                -1.1640808548768042
+              ],
+              "max": [
+                4.150295186861094,
+                2.4659999999999997,
+                -1.0906212823152062
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                0.172,
+                1.219
+              ],
+              "surface": "wood"
+            },
+            {
+              "min": [
+                -3.03,
+                2.5,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                -1.149
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                1.149
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                -2.96,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        },
+        {
+          "name": "container-open-red",
+          "assetKind": "container20",
+          "colliders": [
+            {
+              "min": [
+                2.934,
+                0.175,
+                1.131
+              ],
+              "max": [
+                3.351583906577924,
+                2.4659999999999997,
+                1.3354732761940702
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.2915839065779244,
+                0.175,
+                1.2754732761940701
+              ],
+              "max": [
+                3.7091678131558483,
+                2.4659999999999997,
+                1.4799465523881403
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.6491678131558487,
+                0.175,
+                1.4199465523881403
+              ],
+              "max": [
+                4.066751719733773,
+                2.4659999999999997,
+                1.6244198285822102
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                2.934,
+                0.175,
+                -1.191
+              ],
+              "max": [
+                3.3794317289536977,
+                2.4659999999999997,
+                -1.117540427438402
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.319431728953698,
+                0.175,
+                -1.177540427438402
+              ],
+              "max": [
+                3.7648634579073956,
+                2.4659999999999997,
+                -1.1040808548768042
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                3.704863457907396,
+                0.175,
+                -1.1640808548768042
+              ],
+              "max": [
+                4.150295186861094,
+                2.4659999999999997,
+                -1.0906212823152062
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                0.172,
+                1.219
+              ],
+              "surface": "wood"
+            },
+            {
+              "min": [
+                -3.03,
+                2.5,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                3.03,
+                2.59,
+                -1.149
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                1.149
+              ],
+              "max": [
+                3.03,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            },
+            {
+              "min": [
+                -3.03,
+                0,
+                -1.219
+              ],
+              "max": [
+                -2.96,
+                2.59,
+                1.219
+              ],
+              "surface": "metal"
+            }
+          ],
+          "size": [
+            6.06,
+            2.59,
+            2.44
+          ]
+        }
+      ],
+      "usage": "Extract container modules; a pass-through scene needs openings and matching collision data."
+    },
+    {
+      "source": "golden-hour/tools/map-source/sublevel-07-tdm.mjs",
+      "usage": "Re-author reusable industrial cover modules from existing baked scene; not counted in source bytes."
+    }
+  ]
+}

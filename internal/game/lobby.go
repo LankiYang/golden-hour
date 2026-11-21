@@ -41,7 +41,7 @@ func roomSummary(r *Room) (RoomSummary, bool) {
 	if capacity < 1 {
 		capacity = 10
 	}
-	summary := RoomSummary{Room: r.ID, Phase: r.Phase, StartPolicy: r.StartPolicy, Capacity: capacity, Difficulty: botDifficultyName(r.Difficulty)}
+	summary := RoomSummary{Room: r.ID, Phase: r.Phase, StartPolicy: r.StartPolicy, Capacity: capacity, Difficulty: roomDifficulty(r)}
 	if r.Map != nil {
 		summary.MapID, summary.MapName = r.Map.ID, r.Map.Name
 	}
@@ -65,7 +65,7 @@ func roomSummary(r *Room) (RoomSummary, bool) {
 }
 
 // quickRoom is called only while Join holds the hub lock, including room creation.
-func (h *Hub) quickRoom(mapID, modeID string) *Room {
+func (h *Hub) quickRoom(mapID, modeID, difficulty string) *Room {
 	var best *Room
 	bestHumans := 0
 	for _, r := range h.Rooms {
@@ -79,6 +79,11 @@ func (h *Hub) quickRoom(mapID, modeID string) *Room {
 			continue
 		}
 		if mapID != "" && summary.MapID != mapID || modeID != "" && summary.ModeID != modeID {
+			continue
+		}
+		// Normalize the selection with this mode's rules, just as a new room
+		// would. A populated harder room must not override a novice's selection.
+		if summary.Difficulty != roomDifficulty(&Room{Mode: r.Mode, Difficulty: difficulty}) {
 			continue
 		}
 		if best == nil || summary.Humans > bestHumans || (summary.Humans == bestHumans && (r.Created.Before(best.Created) || (r.Created.Equal(best.Created) && r.ID < best.ID))) {

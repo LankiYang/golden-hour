@@ -17,6 +17,9 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 		return
 	}
 	p.MeleeAt = h.Now + meleeInterval
+	if z, coop := r.Mode.(*zombieCoop); coop {
+		p.MeleeAt = h.Now + z.rules.Combat.PlayerMelee.IntervalSeconds
+	}
 	// Native melee interrupts a reload and works with an empty magazine.
 	if p.ReloadAt > 0 {
 		p.ReloadAt = 0
@@ -34,6 +37,10 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 	}
 	origin := p.Motion.Pos.Add(Vec{0, eye, 0})
 	dir := Vec{-math.Sin(p.Yaw) * math.Cos(p.Pitch), math.Sin(p.Pitch), -math.Cos(p.Yaw) * math.Cos(p.Pitch)}
+	if z, coop := r.Mode.(*zombieCoop); coop {
+		z.melee(h, r, p, origin, dir)
+		return
+	}
 	tick := h.rewindTick(c.Tick)
 	limit := meleeRange
 	var victim *Player
@@ -60,6 +67,11 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 	}
 	if victim != nil {
 		h.damage(r, victim, p, meleeDamage, false, "melee")
+	} else {
+		w := h.world(r)
+		if pane, _, a, y := w.glassRay(origin, dir, math.Min(2, w.Ray(origin, dir, 2))); pane != nil {
+			w.shatterGlass(pane, a, y, dir, 1.1)
+		}
 	}
 }
 

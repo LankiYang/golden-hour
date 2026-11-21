@@ -1,4 +1,6 @@
 import { RTCTransport } from "./webrtc.js";
+import { SocketTransport } from "./socket-transport.js";
+import { socketURL } from "./api-config.js";
 
 const PHASES = ["lobby", "countdown", "live", "over"];
 export const WEAPONS = ["ar", "smg", "shotgun", "pistol"];
@@ -66,7 +68,10 @@ export function decodeSnapshot(bytes) {
   )
     return null;
   const count = v.getUint8(13);
-  if (count > 10 || bytes.byteLength !== 24 + 64 * count || v.getUint8(12) > 3)
+  const zombieCount = v.getUint8(23);
+  const playerEnd = 24 + 64 * count;
+  if (count > 10 || zombieCount > 16 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
+      bytes.byteLength !== playerEnd + 14 * zombieCount || v.getUint8(12) > 3)
     return null;
   const out = {
     tick: v.getUint32(4, true),
@@ -104,6 +109,21 @@ export function decodeSnapshot(bytes) {
     if (p.team > 1 || !p.weapon) return null;
     out.players.push(p);
   }
+  if (zombieCount) {
+    out.zombies = [];
+    const ids = new Set();
+    for (let i = 0; i < zombieCount; i++) {
+      const o = playerEnd + i * 14;
+      const id = v.getUint32(o, true), kind = v.getUint8(o + 12), flags = v.getUint8(o + 13);
+      if (id < 0x80000000 || ids.has(id) || kind > 2 || flags > 3) return null;
+      ids.add(id);
+      out.zombies.push({
+        id, kind, x: v.getInt16(o + 4, true) / 100, y: v.getInt16(o + 6, true) / 100,
+        z: v.getInt16(o + 8, true) / 100, yaw: v.getInt16(o + 10, true) * Math.PI / 32767,
+        moving: !!(flags & 1), attacking: !!(flags & 2),
+      });
+    }
+  }
   return out;
 }
 
@@ -140,9 +160,9 @@ export class Connection extends EventTarget {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
   checkSupport() {
-    if (typeof globalThis.WebTransport !== "function" && typeof globalThis.RTCPeerConnection !== "function")
+    if (![globalThis.WebTransport, globalThis.RTCPeerConnection, globalThis.WebSocket].some(transport => typeof transport === "function"))
       throw Error(
-        "当前浏览器不支持 WebTransport 或 WebRTC，请更新浏览器后重试。",
+        "当前浏览器不支持联机连接，请更新浏览器后重试。",
       );
     if (!globalThis.isSecureContext)
       throw Error("联机需要 HTTPS。开发时请使用本机 localhost 地址。");
@@ -150,17 +170,25 @@ export class Connection extends EventTarget {
   async connect(hello, config) {
     this.checkSupport();
     const rtc = config.rtc && typeof globalThis.RTCPeerConnection === "function";
-    const kind = config.preferredTransport === "webrtc" || typeof globalThis.WebTransport !== "function" ? "webrtc" : "webtransport";
-    if (kind === "webrtc" && !rtc) throw Error("服务器或浏览器未提供 WebRTC 连接支持。");
-    const attempt = this.generation + 1;
-    try {
-      await this.connectAttempt(hello, config, kind);
-    } catch (error) {
-      if (this.generation !== attempt + 1 || kind !== "webtransport" || !rtc || error.application || this.intentional) throw error;
-      this.emit("status", "正在切换备用连接…");
-      // A late welcome may already have assigned a room. Resume it so a
-      // transport change cannot create a second player or an abandoned room.
-      await this.connectAttempt(this.hello?.resume ? this.hello : hello, config, "webrtc");
+    const socket = typeof globalThis.WebSocket === "function" && socketURL(config);
+    const preferRTC = rtc && config.preferredTransport === "webrtc";
+    const kinds = [];
+    const resumeSocket = hello.resume && this.metrics.transport === "websocket" && socket;
+    if (resumeSocket) kinds.push("websocket");
+    if (typeof globalThis.WebTransport === "function" && !preferRTC) kinds.push("webtransport");
+    if (rtc) kinds.push("webrtc");
+    if (socket && !resumeSocket) kinds.push("websocket");
+    if (!kinds.length) throw Error("当前服务器和浏览器没有可用的联机协议。");
+    for (const [index, kind] of kinds.entries()) {
+      const attempt = this.generation + 1;
+      const joining = this.hello?.resume && index ? this.hello : hello;
+      try {
+        await this.connectAttempt(joining, config, kind);
+        return;
+      } catch (error) {
+        if (index === kinds.length - 1 || this.generation !== attempt + 1 || error.application || this.intentional) throw error;
+        this.emit("status", "正在切换备用连接…");
+      }
     }
   }
   async connectAttempt(hello, config, kind) {
@@ -187,7 +215,9 @@ export class Connection extends EventTarget {
       if (generation !== this.generation) throw Error("连接已取消。");
     };
     try {
-      wt = kind === "webrtc" ? new RTCTransport(config.rtc) : new WebTransport(config.url, options);
+      if (kind === "webrtc") wt = new RTCTransport(config.rtc);
+      else if (kind === "websocket") wt = new SocketTransport(socketURL(config));
+      else wt = new WebTransport(config.url, options);
       this.transport = wt;
       wt.closed.catch(() => {});
       // One deadline covers TLS, stream creation, the hello write and welcome.
@@ -221,7 +251,7 @@ export class Connection extends EventTarget {
         await this.send({ ...hello, type: "hello" });
         await accepted;
         current();
-      }, this.connectTimeoutMs, "连接超时：请重试，并检查服务器 UDP 端口与证书配置。");
+      }, this.connectTimeoutMs, "连接超时，请稍后重试。");
       this.handshake = null;
       this.retry = 0;
       this.metrics.transport = kind;

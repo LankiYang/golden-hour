@@ -58,17 +58,24 @@ export class RTCTransport {
     this.ready = this.connect(config).catch(error => { this.close(); throw error; });
     this.ready.catch(() => {});
   }
-  async until(target, event, test) {
+  async until(target, event, test, partial) {
     if (this.abort.signal.aborted) throw Error("连接已取消。");
     if (test()) return;
     await new Promise((resolve, reject) => {
-      const done = () => { if (test()) { cleanup(); resolve(); } };
+      let allowPartial = false;
+      const done = () => {
+        if (test() || (allowPartial && partial.usable())) { cleanup(); resolve(); }
+      };
       const aborted = () => { cleanup(); reject(Error("连接已取消。")); };
       const cleanup = () => {
+        clearTimeout(timer);
         target.removeEventListener(event, done);
+        if (partial) target.removeEventListener(partial.event, done);
         this.abort.signal.removeEventListener("abort", aborted);
       };
+      const timer = partial ? setTimeout(() => { allowPartial = true; done(); }, partial.afterMs) : null;
       target.addEventListener(event, done);
+      if (partial) target.addEventListener(partial.event, done);
       this.abort.signal.addEventListener("abort", aborted, { once: true });
       done();
     });
@@ -77,7 +84,13 @@ export class RTCTransport {
     const url = rtcSignalingURL(config, location.href);
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
-    await this.until(this.pc, "icegatheringstatechange", () => this.pc.iceGatheringState === "complete");
+    // Some WebKit builds wait for the answer before reporting ICE complete,
+    // even after STUN has discovered an address usable with the game server.
+    await this.until(this.pc, "icegatheringstatechange", () => this.pc.iceGatheringState === "complete", {
+      event: "icecandidate",
+      afterMs: 2000,
+      usable: () => /^a=candidate:.*\btyp (?:srflx|relay)\b/m.test(this.pc.localDescription?.sdp || ""),
+    });
     // Approval is bound by the config loader, never read from remote JSON.
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json" },

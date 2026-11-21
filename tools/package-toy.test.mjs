@@ -77,7 +77,7 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-operator|hotel-carbine)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment)\.webp|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
@@ -103,9 +103,9 @@ test("default Toy package points at the live multiplayer backend", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
   const result = await packageToy({ root, out });
-  assert.equal(result.apiOrigin, "https://cod.apikeygame.top:8008");
+  assert.equal(result.apiOrigin, "https://156.225.18.250");
   const html = await fs.readFile(path.join(out, "index.html"), "utf8");
-  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://cod.apikeygame.top:8008");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://156.225.18.250");
 });
 
 test("rebuilding replaces the whole output and removes stale private files", async t => {

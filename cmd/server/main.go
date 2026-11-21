@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,10 +31,28 @@ func main() {
 	rtcAddr := flag.String("rtc-addr", ":8444", "UDP WebRTC ICE listen address")
 	rtcPublicIP := flag.String("rtc-public-ip", "", "public IP advertised by WebRTC when behind NAT")
 	iceJSON := flag.String("ice-servers", os.Getenv("GH_ICE_SERVERS"), "WebRTC ICE servers as JSON (or GH_ICE_SERVERS), including optional TURN credentials")
+	grayharbor := flag.Bool("grayharbor", false, "local Grayharbor cooperative preview")
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID bans")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
+	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
 	flag.Parse()
+	var trustedProxies []netip.Prefix
+	for _, value := range strings.Split(*trustedProxyFlag, ",") {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			ip, ipErr := netip.ParseAddr(value)
+			if ipErr != nil {
+				log.Fatal("-trusted-proxies must contain valid IP addresses or CIDRs")
+			}
+			prefix = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		trustedProxies = append(trustedProxies, prefix)
+	}
 	if *rtcPublicIP != "" && net.ParseIP(*rtcPublicIP) == nil {
 		log.Fatal("-rtc-public-ip must be an IP address")
 	}
@@ -69,19 +88,33 @@ func main() {
 			allowed = append(allowed, o)
 		}
 	}
-	hub := game.NewHub(game.Hotel())
+	var hub *game.Hub
+	if *grayharbor {
+		for _, address := range []string{*addr, *httpAddr, *rtcAddr} {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+				log.Fatal("Grayharbor preview listeners must bind to a loopback IP")
+			}
+		}
+		hub, err = game.NewGrayharborHub(abs)
+		if err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		hub = game.NewHub(game.Hotel())
+	}
 	hub.RequireUID = *requireUID
 	if *banFile != "" {
 		if err := hub.LoadBans(*banFile); err != nil {
 			log.Fatal(err)
 		}
 	}
-	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, Root: abs, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, CertHash: hash, Dev: dev, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
+	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, Root: abs, Grayharbor: *grayharbor, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("Golden Hour PvP: %s; authoritative 60 Hz / snapshots 30 Hz / %d static colliders", server, len(hub.World.Colliders))
 	if dev {
-		log.Printf("Open http://localhost:8080 (development certificate pinned by WebTransport)")
+		log.Printf("Local HTTP preview: %s", *httpAddr)
 	}
 	if err = server.Run(ctx); err != nil {
 		log.Fatal(err)

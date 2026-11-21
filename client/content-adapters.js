@@ -2,6 +2,8 @@ import { prepareGltfScene } from "./maps/gltf-scene.js";
 import { prepareMapHud } from "./maps/map-hud.js";
 import { prepareTeamHud, teamLobby } from './modes/teams.js';
 
+import { prepareZombies, zombieLobby } from './modes/zombies.js';
+
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const mapScenes = new Map();
 const modes = new Map();
@@ -46,3 +48,4 @@ registerMapScene("gltf", { async prepare(context) {
   } catch (failure) { sceneCleanup(); throw failure; }
 } });
 registerModeAdapter("teams", { async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
+registerModeAdapter('zombies', { prepare: prepareZombies, lobby: zombieLobby });

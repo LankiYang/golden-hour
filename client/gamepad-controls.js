@@ -105,13 +105,14 @@ export class GamepadControls {
         const held = i => buttons[i] && !this.blocked.has(i);
         const press = i => edge(i) && held(i);
         if (press(10)) this.sprinting = !this.sprinting;
-        if (Math.hypot(left.x, left.y) < .1 || held(6) || held(7)) this.sprinting = false;
         const wanted = new Set();
         for (const [i, code] of [[0, "Space"], [1, "KeyC"], [2, "KeyR"], [5, "KeyV"], [6, "Mouse1"], [7, "Mouse0"], [8, "Tab"], [11, "KeyV"]])
           if (held(i)) wanted.add(code);
-        if (this.sprinting) wanted.add("ShiftLeft");
-        for (const code of [...input.touchKeys]) if (!wanted.has(code)) this.input.release(code);
+        for (const code of [...input.touchKeys]) if (code !== "ShiftLeft" && !wanted.has(code)) this.input.release(code);
         for (const code of wanted) this.input.press(code);
+        if (Math.hypot(left.x, left.y) < .1 || (input.aim?.requested() ?? held(6)) || held(7)) this.sprinting = false;
+        if (this.sprinting) this.input.press("ShiftLeft");
+        else this.input.release("ShiftLeft");
         const online = this.doc?.body?.classList.contains("online-session");
         if (press(3) || press(15)) this.input.pulse(this.gh.debug.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
         if (press(12)) this.input.pulse("KeyT");

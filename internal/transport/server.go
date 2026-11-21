@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -28,26 +29,30 @@ import (
 
 type Config struct {
 	Addr, HTTPAddr, PublicURL, Root, CertHash string
-	Dev                                       bool
+	Dev, Grayharbor                           bool
 	AdminToken, BanFile                       string
 	RequireUID                                bool
+	TrustedProxies                            []netip.Prefix
 	TLS                                       *tls.Config
 	Origins                                   []string
 	RTCAddr, RTCPublicIP                      string
 	ICEServers                                []webrtc.ICEServer
 }
 type Server struct {
-	Hub       *game.Hub
-	config    Config
-	WT        *webtransport.Server
-	HTTP, TCP *http.Server
-	sessions  atomic.Int32
-	rtc       *rtcServer
-	admission *admissionControl
+	Hub           *game.Hub
+	config        Config
+	WT            *webtransport.Server
+	HTTP, TCP     *http.Server
+	sessions      atomic.Int32
+	rtc           *rtcServer
+	admission     *admissionControl
+	socketContext context.Context
+	closeSockets  context.CancelFunc
 }
 
 func New(hub *game.Hub, c Config) *Server {
 	s := &Server{Hub: hub, config: c, admission: newAdmissionControl()}
+	s.socketContext, s.closeSockets = context.WithCancel(context.Background())
 	s.rtc = newRTCServer(s)
 	mux := http.NewServeMux()
 	h3 := &http3.Server{Addr: c.Addr, TLSConfig: http3.ConfigureTLSConfig(c.TLS), Handler: mux, QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIdleTimeout: 25 * time.Second, KeepAlivePeriod: 5 * time.Second, InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 128 << 10, MaxConnectionReceiveWindow: 512 << 10}}
@@ -58,15 +63,16 @@ func New(hub *game.Hub, c Config) *Server {
 		MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIncomingData: 256 << 10,
 	}}
 	mux.HandleFunc("/connect", s.connect)
+	mux.HandleFunc("/api/socket", s.connectSocket)
 	mux.HandleFunc("/api/rtc/offer", s.api(http.MethodPost, s.rtc.offer))
 	mux.HandleFunc("/api/config", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate,
-			"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers}})
+			"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers}, "websocket": true})
 	}))
 	mux.HandleFunc("/api/health", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		info := hub.Info()
-		info["transports"] = []string{"webtransport", "webrtc"}
+		info["transports"] = []string{"webtransport", "webrtc", "websocket"}
 		s.json(w, info)
 	}))
 	mux.HandleFunc("/api/rooms", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +105,7 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/ban", s.admin(http.MethodPost, s.adminBan))
 	mux.HandleFunc("/api/admin/unban", s.admin(http.MethodPost, s.adminUnban))
 	mux.HandleFunc("/api/admin/bans", s.admin(http.MethodGet, s.adminBans))
-	assets, err := loadStatic(c.Root)
+	assets, err := loadStatic(c.Root, c.Grayharbor)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
 	}
@@ -119,16 +125,16 @@ func New(hub *game.Hub, c Config) *Server {
 	}
 	return s
 }
+func (s *Server) json(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
 
 func (s *Server) admitHello(hello game.Hello, remote string) (func(), error) {
 	if s.admission == nil {
 		s.admission = newAdmissionControl()
 	}
 	return s.admission.admit(hello.UID, remote)
-}
-func (s *Server) json(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
 }
 
 // Only these API handlers grant CORS access; static assets and transport
@@ -200,6 +206,7 @@ func (s *Server) admin(method string, next http.HandlerFunc) http.HandlerFunc {
 type adminUIDRequest struct {
 	UID string `json:"uid"`
 }
+
 type adminBanRequest struct {
 	UID             string `json:"uid"`
 	DurationSeconds int64  `json:"durationSeconds"`
@@ -211,8 +218,13 @@ func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		return errors.New("JSON required")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	return json.NewDecoder(r.Body).Decode(dst)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	return nil
 }
+
 func (s *Server) adminKick(w http.ResponseWriter, r *http.Request) {
 	var req adminUIDRequest
 	if err := decodeAdminJSON(w, r, &req); err != nil {
@@ -225,6 +237,7 @@ func (s *Server) adminKick(w http.ResponseWriter, r *http.Request) {
 	}
 	s.json(w, game.Event{"ok": true})
 }
+
 func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
 	var req adminBanRequest
 	if err := decodeAdminJSON(w, r, &req); err != nil {
@@ -241,6 +254,7 @@ func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.json(w, game.Event{"ok": true})
 }
+
 func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) {
 	var req adminUIDRequest
 	if err := decodeAdminJSON(w, r, &req); err != nil {
@@ -253,7 +267,10 @@ func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) {
 	}
 	s.json(w, game.Event{"ok": true})
 }
-func (s *Server) adminBans(w http.ResponseWriter, r *http.Request) { s.json(w, s.Hub.Bans()) }
+
+func (s *Server) adminBans(w http.ResponseWriter, r *http.Request) {
+	s.json(w, s.Hub.Bans())
+}
 func (s *Server) originOK(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -355,6 +372,7 @@ func (s *Server) roomsEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Close() {
+	s.closeSockets()
 	s.rtc.close()
 	s.WT.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -514,7 +532,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	if len(scanner.Bytes()) > 2048 || json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Type != "hello" {
 		return
 	}
-	releaseAdmission, err := s.admitHello(hello, r.RemoteAddr)
+	releaseAdmission, err := s.admitHello(hello, s.clientAddress(r))
 	if err != nil {
 		stream.SetWriteDeadline(time.Now().Add(time.Second))
 		json.NewEncoder(stream).Encode(game.Event{"type": "error", "message": err.Error()})

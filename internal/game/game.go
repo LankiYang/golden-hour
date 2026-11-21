@@ -91,23 +91,24 @@ type Player struct {
 	History                                                      []History
 }
 type Room struct {
-	ID           string
-	Map          *MapDefinition
-	Mode         ModeRuntime
-	Capacity     int
-	Host         uint32
-	StartPolicy  RoomStartPolicy
-	Players      map[uint32]*Player
-	Phase        string
-	Round        uint64
-	Scores       [2]int
-	Winner       int
-	WinnerPlayer uint32
-	EndAt        float64
-	TimeLimit    float64
-	ScoreLimit   int
-	Difficulty   string
-	Created      time.Time
+	world, baseWorld *World
+	ID               string
+	Map              *MapDefinition
+	Mode             ModeRuntime
+	Capacity         int
+	Host             uint32
+	StartPolicy      RoomStartPolicy
+	Players          map[uint32]*Player
+	Phase            string
+	Round            uint64
+	Scores           [2]int
+	Winner           int
+	WinnerPlayer     uint32
+	EndAt            float64
+	TimeLimit        float64
+	ScoreLimit       int
+	Difficulty       string
+	Created          time.Time
 }
 type Binding struct {
 	Room       string
@@ -155,6 +156,20 @@ func NewHubWithCatalog(catalog *Catalog) (*Hub, error) {
 	return &Hub{World: mapDefinition.World, Catalog: catalog, Rooms: make(map[string]*Room), Started: time.Now(), MaxRooms: 64, lobby: make(map[string]RoomSummary), watchers: make(map[chan struct{}]struct{}), bans: make(map[string]BanEntry), uidSessions: make(map[string]int)}, nil
 }
 func (h *Hub) world(r *Room) *World {
+	base := h.baseWorld(r)
+	if r == nil || len(base.Glass) == 0 {
+		return base
+	}
+	if r.world == nil || r.baseWorld != base {
+		r.baseWorld = base
+		r.world = base.withGlass(func(change Event) {
+			change["type"], change["round"] = "glass", r.Round
+			h.broadcast(r, change)
+		})
+	}
+	return r.world
+}
+func (h *Hub) baseWorld(r *Room) *World {
 	if r != nil && r.Map != nil && h.Catalog != nil && r.Map.ID == h.Catalog.DefaultMap && h.World != nil {
 		return h.World
 	}
@@ -268,7 +283,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		return Binding{}, errors.New("会话已过期，请重新加入房间")
 	}
 	if hello.Quick {
-		room = h.quickRoom(hello.MapID, hello.ModeID)
+		room = h.quickRoom(hello.MapID, hello.ModeID, hello.Difficulty)
 		if room != nil {
 			id = room.ID
 		}
@@ -309,7 +324,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		if hello.Quick {
 			policy = StartAutomatic
 		}
-		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, StartPolicy: policy, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: botDifficultyName(hello.Difficulty)}
+		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, StartPolicy: policy, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: hello.Difficulty}
 		h.Rooms[id] = room
 	}
 	if room == nil {
@@ -348,6 +363,10 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		// The first datagram snapshot is the joiner's authoritative initial
 		// state. Do not broadcast spawn before welcome assigns the client ID.
 		h.spawnState(room, p)
+		if _, coop := room.Mode.(*zombieCoop); coop {
+			p.Alive, p.HP = false, 0
+			p.Ammo, p.Reserve = [4]int{}, [4]int{}
+		}
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
@@ -374,7 +393,7 @@ func (h *Hub) roomEvent(r *Room) Event {
 	}
 	mode := h.mode(r)
 	state := mode.Snapshot(r)
-	return Event{"type": "room", "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": botDifficultyName(r.Difficulty)}
+	return Event{"type": "room", "glass": h.world(r).glassState(), "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": roomDifficulty(r)}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
 	for _, p := range r.Players {
@@ -513,6 +532,9 @@ func (h *Hub) Handle(b Binding, c Command) {
 	case "equip":
 		for i, w := range Weapons {
 			if w.ID == c.Weapon && i != p.Weapon {
+				if z, coop := r.Mode.(*zombieCoop); coop && !z.equip(h, p, i) {
+					return
+				}
 				p.Weapon = i
 				p.ReloadAt = 0
 				p.FireAt = math.Max(p.FireAt, h.Now+.35)
@@ -545,6 +567,9 @@ func (h *Hub) Handle(b Binding, c Command) {
 func (h *Hub) startRound(r *Room) {
 	h.fillBots(r)
 	r.Round++
+	// Recreate only this room's destructible state; map geometry is shared.
+	r.world = nil
+	h.world(r)
 	r.Scores = [2]int{}
 	r.Winner = -1
 	r.Phase = "countdown"
@@ -608,9 +633,14 @@ func (h *Hub) Tick(now time.Time) {
 	h.Now = now.Sub(h.Started).Seconds()
 	h.TickID++
 	for id, r := range h.Rooms {
+		z, coop := r.Mode.(*zombieCoop)
+		grace := 20 * time.Second
+		if coop {
+			grace = time.Duration(z.rules.Room.ReconnectGraceSeconds) * time.Second
+		}
 		changed := false
 		for pid, p := range r.Players {
-			if !p.Bot && p.Peer == nil && now.Sub(p.Disconnected) > 20*time.Second {
+			if !p.Bot && p.Peer == nil && now.Sub(p.Disconnected) > grace {
 				delete(r.Players, pid)
 				h.releaseUIDSessionLocked(p)
 				changed = true
@@ -627,6 +657,11 @@ func (h *Hub) Tick(now time.Time) {
 			h.broadcastRoom(r)
 		}
 		h.mode(r).Tick(h, r)
+		if coop && z.emptySince > 0 && h.Now-z.emptySince >= z.rules.Room.EmptyRoomGraceSeconds {
+			delete(h.Rooms, id)
+			h.publishRoom(r)
+			continue
+		}
 		if r.Phase == "countdown" && h.Now >= r.EndAt {
 			r.Phase = "live"
 			r.EndAt = h.Now + r.TimeLimit
@@ -644,6 +679,9 @@ func (h *Hub) Tick(now time.Time) {
 					}
 					continue
 				}
+				if coop && p.Peer == nil {
+					continue
+				}
 				if p.Bot || p.Peer == nil {
 					h.botInput(r, p)
 				}
@@ -658,7 +696,7 @@ func (h *Hub) Tick(now time.Time) {
 					h.kill(r, p, nil, false)
 					continue
 				}
-				if p.HP < 100 && h.Now-p.HurtAt > 5 {
+				if !coop && p.HP < 100 && h.Now-p.HurtAt > 5 {
 					p.HP = math.Min(100, p.HP+22*Step)
 				}
 				if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
@@ -774,12 +812,21 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 				head = true
 			}
 		}
+		glassPower := 1.0
+		if w.Pellets > 1 {
+			glassPower = .8
+		}
+		glassScale := h.world(r).shootGlass(origin, d, limit, glassPower)
+		if z, coop := r.Mode.(*zombieCoop); coop {
+			z.shot(h, r, p, w, origin, d, limit, glassScale, tick)
+			continue
+		}
 		if victim != nil {
 			damage := w.Damage
 			if native != nil {
 				damage = native.Damage[0] + (native.Damage[1]-native.Damage[0])*clamp((limit-native.Range[0])/(native.Range[1]-native.Range[0]), 0, 1)
 			}
-			damage *= damageScale
+			damage *= damageScale * glassScale
 			if head {
 				damage *= w.Head
 			}
@@ -828,6 +875,9 @@ func (h *Hub) end(r *Room) {
 		return
 	}
 	r.Phase = "over"
+	if z, coop := r.Mode.(*zombieCoop); coop && z.result == "" {
+		z.result = "任务超时"
+	}
 	outcome := h.mode(r).Outcome(r)
 	r.Winner, r.WinnerPlayer = outcome.WinnerTeam, outcome.WinnerPlayer
 	for _, p := range r.Players {

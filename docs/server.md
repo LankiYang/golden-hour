@@ -1,5 +1,45 @@
 # 服务器部署与运维
 
+443 WebSocket 备用通道需要在 `156.225.18.250` 当前游戏站点加上下面的精确路由，再发布带 `/api/socket` 的 Go 服务和 Toy 客户端。沿用现有游戏回源 TLS 验证与 Origin 设置。上线验证时，同时检查 WebRTC 直连和禁用 UDP 后的 WebSocket 建房、开局及退房。
+
+```nginx
+location = /api/socket {
+    proxy_http_version 1.1;
+    proxy_set_header Host 156.225.18.250;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_ssl_name cod.apikeygame.top;
+    proxy_ssl_server_name off;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 3;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_hide_header Alt-Svc;
+    proxy_buffering off;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 75s;
+    proxy_pass https://114.66.0.56:8008;
+}
+```
+
+**当前发布（2026-11-19 21:34:09 +08:00）**：Toy 正式版本 `54263300497408-v54422` 已过审，公开资源校验与送审包一致。按用户授权，宁波服务随即切换至 `/opt/golden-hour/releases/gameplay-20261119-regression`。切换前 14 名玩家 / 7 个房间。切换后通过正式页验收三图公网 WebRTC 对局、酒店中途加入和退出。回退目录为 `/opt/golden-hour/backups/production-gameplay-20261119-v54422`。见 [本次发布记录](releases/2026-11-19-regression.md)。
+
+**手机流量备用入口（2026-11-19）**：<https://156.225.18.250/cod/> 已接入同一个宁波正式进程。备用机只代理 HTTPS 页面、房间目录和 WebRTC 信令，对局由客户端通过 UDP 直连宁波 `114.66.0.56:8009`。IP 入口使用受信任的 IP 证书及现有续期 timer，回源也验证正式域名证书。宁波未重启，DNS 未改。B 站已发布版本仍指向旧地址。
+
+金华、深圳移动，桂林电信和武汉联通的同一批探针访问备用首页与联机配置均返回 200。旧正式域名在这些探针上出现 DNS 超时或连接重置。公网 Chromium 和 iPhone 尺寸的 WebKit 已验证建房、开局和退出，实测 UDP 直连往返约 55–59 毫秒。探针测的是 HTTPS，WebRTC 覆盖范围以实机对局结果为准。
+
+备用机的 `golden-hour-stun.service` 在 UDP 443 提供地址发现。备用 API 的配置给客户端下发 STUN 地址，游戏数据不经过这个服务。已部署的独立页在 `/cod/rtc2/assets/` 下为当前服务版本补发修复后的 `webrtc.js`。它会在已取得公网候选的情况下结束等待，避免部分 WebKit 卡在 ICE 收集阶段。宁波发布包含该修复的客户端后可移除专用模块覆盖路径。
+
+B 站网络修复预览为 <https://www.bilibili.com/toy/preview/author_fT576s92/index.html>。Chromium 和 iPhone 尺寸的 WebKit 在实际嵌入页均完成建房、开局与退出。独立手机浏览器只能单人训练；B 站 Toy 页面联机必须先由 SDK 读取 UID 并完成授权。此次只生成预览。
+
+备用机改动限于 IP 站点的两个游戏配置文件 `/etc/nginx/snippets/golden-hour-ip-443.conf`、`/etc/nginx/snippets/golden-hour-ip-origin.conf`，由 `/etc/nginx/sites-available/freeship26-ip` 的 HTTPS 站点引用。回退时只移除该站点的游戏 include 及上述两个文件，保留同机站点和证书配置，执行 `nginx -t` 后平滑 reload。修改前的站点备份位于备用机 `/root/golden-hour-ip-entry.nkXkYB/`。
+
+**连接故障排查（2026-11-18 19:45–19:56 +08:00）**：用户反馈 B 站正式页面大厅离线。正式进程仍为 PID `690166`、`active/running`、`NRestarts=0`，初次排查 16 名玩家 / 4 个房间，内存约 172 MiB；后续仍有玩家在线。维护 Mac 与昆明服务器请求正式域名均在 TLS 阶段被重置。对同一宁波 IP/端口进行诊断时，携带 `apikeygame.top` 下的 SNI 被重置，无 SNI 或无关 SNI 可握手；后二者仅为关闭证书验证的诊断，不能作为玩家方案或受信任 HTTPS 证明。宁波本机域名证书验证正常，有效期至 2027-02-12。Cloudflare 只读记录确认 `cod.apikeygame.top` 是直接指向 `114.66.0.56` 的灰云 A 记录，2026-11-14 创建后未修改，当前没有经过香港。证据指向公网链路中的域名相关 TLS 拦截，具体拦截设备尚未确认。正在核对用户之前使用的香港转发服务器；排查期间未重启游戏、修改 DNS 或切换版本。不得将 SSH 转发下的验收成功当作公网入口已恢复。
+
+**当前发布（2026-11-18 18:52:46 +08:00）**：经用户明确授权立即更新并接受中断对局，正式服已切换并重启。实际切换前为 6 名玩家 / 2 个房间；运行源码提交 `4f5c4d90888389b6c3a88770ca80f0bb3538e050`，应用目录指向 `/opt/golden-hour/releases/three-maps-keybindings-retry-20261118/source`，二进制为同 release 下的 `server`，启动 PID 为 `690166`。目录已验证仅有暮色酒店、地下变电站、装卸货场；健康接口为 `ok`、60Hz，TCP/UDP 8008 与 UDP 8009 正常监听。受信任域名 TLS 验证通过，证书指纹未变，续期 timer 保持启用，独立预览服务保持运行。回退备份为 `/opt/golden-hour/backups/production-three-maps-keybindings-retry-20261118-185240/`，新增版本选择配置为 `/etc/systemd/system/golden-hour.service.d/zzzz-three-maps-keybindings-retry.conf`。本次 Toy 提交后已审核上线，平台状态为 `published`，实际公开版本 `54263300497408-v52926` 的资源指纹及大厅模块已与提交包核对一致。双客户端完成三图 WebRTC 对局验收；HTTPS 信令经维护机 SSH 转发，未据此证明本机公网直连 HTTPS 或 WebTransport 恢复。详情见 [本次发布记录](releases/2026-11-18-three-maps.md)。
+
+以下 2026-11-14、2026-11-15 的发布时间与测试数据保留为历史记录，当前版本以本段和部署位置表为准。
+
 发布时间：**2026-11-14 17:00 +08:00**，公网验收及服务复核完成于 **17:05 +08:00**。本次已实际更新并重启宁波游戏服务；运行源码提交为 `d7efdce7a00e135073b1d591553eb5b7af8184ab`，后续部署文档提交不属于该运行二进制。项目入口见 [README](../README.md)，发布分工见 [HANDOFF](../HANDOFF.md) 和 [Toy 说明](toy.md)。
 
 本次发布包含公开大厅 / 触屏布局、桌面输入 / 动画、启动缓存与预烘焙、原版人机核心交火对齐、Toy 成长云档与互动解锁，以及非 Toy 默认名「干员」。已通过用户授权的密码登录并严格核验主机，确认 0 玩家 / 0 房间后原子切换。仅更新独立服务器；没有上传或提审 Toy，真实 Toy 账号云写仍待正式宿主验收。
@@ -12,11 +52,11 @@
 | --- | --- |
 | 现行游戏服务器 | 宁波 `114.66.0.56`，SSH `root@114.66.0.56:22`；本机未安装全局 `ningbo` 别名 |
 | 系统 | Ubuntu 24.04.4 LTS，主机 `ser039721921423` |
-| 独立游戏入口 | <https://114.66.0.56:8008/> |
+| 独立游戏入口 | <https://cod.apikeygame.top:8008/>；受信任证书针对域名 |
 | 服务账号 / 单元 | `golden-hour` / `golden-hour.service` |
-| 页面根目录 | `/opt/golden-hour/app`，当前指向 `/opt/golden-hour/releases/toy-review-5c5c112-20261115` |
-| 正在使用的二进制 | `/opt/golden-hour/bin/golden-hour-server-toy-review-5c5c112-20261115` |
-| 运维文件 | `/opt/golden-hour/ops/`；基础单元 `/etc/systemd/system/golden-hour.service`；`golden-hour.service.d/zz-toy-review-release.conf` 选择当前版本并保留域名 TLS 参数 |
+| 页面根目录 | `/opt/golden-hour/app`，当前指向 `/opt/golden-hour/releases/gameplay-20261119-regression/source` |
+| 正在使用的二进制 | `/opt/golden-hour/releases/gameplay-20261119-regression/server` |
+| 运维文件 | `/opt/golden-hour/ops/`；基础单元 `/etc/systemd/system/golden-hour.service`；`golden-hour.service.d/zzzzz-gameplay-20261119.conf` 选择当前版本并保留域名 TLS 参数 |
 | TLS 状态 | `/var/lib/golden-hour/tls/current`；发布目录的 `.local` 链接到此处 |
 | 编译工具链 | `/opt/golden-hour/toolchain/go/bin/go`，实测 Go 1.27.4 linux/amd64；模块要求 Go 1.26+ |
 | Node | 服务器实测 v24.19.0；不是 Go 游戏服务的运行时依赖 |
@@ -42,6 +82,23 @@
 二进制    b9888bcd146292fc3506af6120bfcedb78d4c96663ca0a52a9e9be363af5adc9
 渲染器    5c5c112f76f1017784126e6912e239ad779110ce9c2b0c3a91c54f8f386d2af3
 ```
+
+## UID 入场与反作弊管理
+
+生产服务默认使用 `-require-uid=true`。联机客户端必须先由 B 站 Toy SDK `getUserProfile()` 读取 SDK 账号标识，再把它作为 `hello.uid` 发送；当前 SDK 若没有单独的 `uid` / `mid` 字段，就使用同一 profile 返回的 `toyOpenId`。缺少 SDK 账号标识的握手会被拒绝。Go 服务不会把昵称当账号，也不接受玩家输入框、URL 或本地存储里的 UID。当前协议仍是客户端携带字段，服务端只能校验格式、会话一致性和封禁状态；要阻止自写客户端伪造 UID，需要接入 B 站签发票据或后端验证接口。
+
+管理员接口仅在设置 `-admin-token`（或 `GH_ADMIN_TOKEN`）时启用，均使用 `Authorization: Bearer <token>`：
+
+```text
+POST /api/admin/kick   {"uid":"123"}
+POST /api/admin/ban    {"uid":"123","durationSeconds":3600,"reason":"作弊"}
+POST /api/admin/unban  {"uid":"123"}
+GET  /api/admin/bans
+```
+
+`ban` 会立即关闭该 UID 的连接、移出房间并持久化到 `-ban-file /path/bans.json`；`durationSeconds: 0` 表示永久封禁。管理员接口不开放 CORS，令牌不能写入 Toy 前端。握手边缘还按 IP 限制活跃连接数（当前每 IP 32 条），并对 IP 与 UID 的入场请求限速；这只能降低灌满房间的成本，不能代替 UID 票据校验。
+
+正式备用入口 156.225.18.250 必须覆盖 X-Forwarded-For 为 remote_addr，Go 以 -trusted-proxies=156.225.18.250/32 仅信任这一台代理。直连转发头忽略；可信链从右向左解析，畸形或超长头回退 socket 地址。WT、RTC、WebSocket 统一处理，避免备用入口所有玩家共享限流桶，同时阻止终端伪造来源。
 
 ## 日常只读检查
 

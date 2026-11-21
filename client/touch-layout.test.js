@@ -70,6 +70,7 @@ function harness() {
   const controls = Object.create(TouchControls.prototype);
   Object.assign(controls, { enabled: true, portrait: false, interactive: true, online: false,
     pointers: new Map(), owners: new Map(), vector: {}, lookVector: {}, lookOwner: null,
+    gyro: { reset() {} },
     layout: defaultLayout(), stick: element(), look: element(), buttons: new Map(),
     update() {}, viewport: () => ({ left: 0, width: 844, height: 390 }),
     gh: { debug: { player: { adsK: 0 }, ctx: { settings: { sens: 1, adsSens: 1 } } } },

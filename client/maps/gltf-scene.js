@@ -1,5 +1,5 @@
 import { SceneLayers } from '../scene-layers.js';
-import { readSceneBuffer } from './scene-download.js';
+import { downloadSceneBuffer } from './scene-download.js';
 
 const assetBase = new URL('../../', import.meta.url);
 
@@ -102,7 +102,10 @@ export function prepareMapLighting(root, engine, THREE) {
     scene.environment = view.environment = target.texture;
     scene.environmentIntensity = spec.environmentIntensity;
     view.environmentIntensity = spec.viewIntensity;
-    sky.position.copy(gfx.camera.position);
+    if (!sky.position.equals(gfx.camera.position)) {
+      sky.position.copy(gfx.camera.position);
+      sky.updateMatrixWorld();
+    }
     gfx.rayK = 0; // Hotel sunset rays use another sun direction and occlusion.
     // Native render() has already populated post-effect uniforms this frame.
     // Correct them before the world/effect passes, without wrapping render().
@@ -159,9 +162,7 @@ export async function prepareGltfScene(context) {
   ]);
   const url = new URL(mapData.sceneAsset, assetBase);
   onProgress?.({ stage: 'download', loaded: 0, total: mapData.sceneBytes });
-  const response = await fetch(url, { credentials: 'omit', cache: 'force-cache', signal });
-  if (!response.ok) throw Error('地图模型下载失败。');
-  const buffer = await readSceneBuffer(response, mapData.sceneBytes, signal,
+  const buffer = await downloadSceneBuffer(url, mapData.sceneBytes, signal,
     (loaded, total) => onProgress?.({ stage: 'download', loaded, total }));
   onProgress?.({ stage: 'verify' });
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -272,6 +273,7 @@ export async function prepareGltfSceneWith({ engine, mapData, signal }, loadScen
   const preRender = gfx.preRender;
   const onQuality = gfx.onQuality;
   const restoreEnvironment = gfx.restoreEnvironment;
+  const mapFrame = gfx.mapFrame;
   let disposed = false;
   const restore = () => {
     visibility?.restore();
@@ -281,6 +283,7 @@ export async function prepareGltfSceneWith({ engine, mapData, signal }, loadScen
     scene.onBeforeRender = onBeforeRender;
     gfx.preRender = preRender;
     gfx.onQuality = onQuality;
+    gfx.mapFrame = mapFrame;
     if (gfx.restoreEnvironment === recoverEnvironment) gfx.restoreEnvironment = restoreEnvironment;
     if (clearColor) renderer.setClearColor(clearColor, clearAlpha);
   };
@@ -340,9 +343,10 @@ export async function prepareGltfSceneWith({ engine, mapData, signal }, loadScen
     gfx.preRender = null;
     gfx.onQuality = function(...args) { onQuality?.apply(this, args); visibility.enforce(); environmentFactory.quality?.(); };
     environmentFactory.quality?.();
+    if (environmentFactory.update) gfx.mapFrame = () => environmentFactory.update();
     scene.onBeforeRender = function(...args) {
       onBeforeRender?.apply(this, args);
-      visibility.enforce(); environmentFactory.beforeRender?.(); environmentFactory.update?.();
+      visibility.enforce(); environmentFactory.beforeRender?.();
     };
     gfx.restoreEnvironment = recoverEnvironment;
   } catch (failure) {

@@ -42,6 +42,73 @@ function fixture() {
   return { engine, p, ars, snapshot };
 }
 
+test('online empty reload waits for a refill and suppresses repeated reload requests', () => {
+  const { engine } = fixture(), commands = [];
+  const slot = { def: { id: 'pistol' }, ammo: 0, reserve: 90 };
+  const arsenal = engine.ctx.arsenal = { slot, slots: [slot], state: 'ready', clip: {} };
+  engine.ctx.vm = { release() {} };
+  engine.original = { reload() { this.state = 'reload'; } };
+  engine.net.send = async command => { commands.push(command.type); };
+  const frame = (reload, ammo, reserve) => engine.reconcileAmmo({ weapon: 'pistol', alive: true, reload, ammo, reserve });
+
+  engine.startReload();
+  frame(0, 0, 90); // Snapshot sent before the reload command arrived.
+  frame(10, 0, 90);
+  frame(0, 0, 90); // A rounded timer can reach zero before the reserve is spent.
+  engine.startReload();
+  assert.deepEqual(commands, ['reload']);
+  assert.equal(arsenal.state, 'reload');
+  assert.equal(slot.ammo, 0);
+
+  frame(0, 15, 75);
+  assert.equal(arsenal.state, 'ready');
+  assert.equal(engine.reloadRequest, null);
+  assert.equal(slot.ammo, 15);
+});
+
+test('a refilled magazine confirms reload when the in-progress snapshots never arrived', () => {
+  const { engine } = fixture();
+  const oldSlot = { def: { id: 'ar' }, ammo: 0, reserve: 30 };
+  const newSlot = { def: { id: 'pistol' }, ammo: 0, reserve: 90 };
+  const arsenal = engine.ctx.arsenal = { slot: newSlot, slots: [oldSlot, newSlot], state: 'ready' };
+  engine.ctx.vm = { release() {} };
+  engine.original = { reload() { this.state = 'reload'; } };
+  engine.net.send = async () => {};
+
+  engine.startReload();
+  engine.reconcileAmmo({ weapon: 'ar', alive: true, reload: 0, ammo: 30, reserve: 0 });
+  assert.equal(arsenal.state, 'reload', 'a snapshot for a different weapon cannot end this reload');
+  engine.reconcileAmmo({ weapon: 'pistol', alive: true, reload: 0, ammo: 15, reserve: 75 });
+  assert.equal(arsenal.state, 'ready');
+  assert.equal(newSlot.reserve, 75);
+});
+
+test('online countdown plays native 3/2/1 and go once, with no false go on a live late join', () => {
+  const { engine } = fixture(), calls = [];
+  engine.ctx.audio.ui = sound => calls.push(sound);
+  engine.ctx.hud.count = () => {};
+  engine.count = -1;
+  const frame = (phase, remaining) => engine.snapshot({ phase, remaining, scores: [0, 0], time: 100,
+    players: [{ ...engine.predicted, id: 1, alive: true, hp: 100, team: 0, ack: engine.seq, weapon: 'ar', reload: 0 }] });
+  frame('countdown', 3000); frame('countdown', 2950); frame('countdown', 2000);
+  frame('countdown', 1000); frame('live', 240000); frame('live', 239900);
+  assert.deepEqual(calls, ['countdown', 'countdown', 'countdown', 'go']);
+  calls.length = 0; engine.count = -1; frame('live', 120000);
+  assert.deepEqual(calls, [], 'joining a live game must not replay go');
+});
+
+test('touch and gamepad deployments unlock audio during the click before async loading', () => {
+  const engine = new Engine({}), calls = [];
+  engine.ctx = { audio: { init: () => calls.push('unlock') } };
+  const oldTouch = globalThis.GHTouch, oldInput = globalThis.GHInput;
+  engine.input = {};
+  try {
+    globalThis.GHTouch = { enabled: true }; engine.prepareDeployment();
+    globalThis.GHTouch.enabled = false; globalThis.GHInput = { effective: 'gamepad' }; engine.prepareDeployment();
+    assert.deepEqual(calls, ['unlock', 'unlock']);
+  } finally { globalThis.GHTouch = oldTouch; globalThis.GHInput = oldInput; }
+});
+
 test('online traces stop at cover and never predict damage or hit markers', () => {
   const engine = new Engine({ id: 1 });
   const calls = [];
@@ -84,19 +151,105 @@ test('authoritative damage restores native flesh/body feedback and keeps confirm
   assert.equal(calls.length, 0, 'invalid/unknown contacts cannot send NaNs into particles');
 });
 
-test("round-end marks the game over before unlocking the pointer", () => {
+test('bot shots inside collision proxies or ending on actors never make wall marks', () => {
   const engine = new Engine({ id: 1 });
-  engine.active = true;
-  engine.gh = { G: { state: "playing" } };
-  engine.input = {
-    keys: new Set(["KeyW"]),
-    unlock() { assert.equal(engine.gh.G.state, "over"); },
+  const bot = { id: 2, team: 1, alive: true, pos: new Vector3() };
+  const player = engine.player = { id: 1, team: 0, alive: true, pos: new Vector3(0, 0, -2) };
+  let impacts = 0, traces = 0, resets = 0;
+  engine.ctx = { match: { actors: [player, bot] }, fx: { tracer() { traces++; }, impact() { impacts++; }, reset() { resets++; } }, audio: {} };
+  engine.world = new World([{ min: [-1, 0, -1], max: [1, 3, 1] }]);
+  engine.shotFeedback(bot, new Vector3(0, 1.6, 0), new Vector3(0, 0, -1));
+  assert.equal(impacts, 0);
+  engine.world = new World([{ min: [-1, 0, -6], max: [1, 3, -5] }]);
+  engine.shotFeedback(bot, new Vector3(0, 1.6, 0), new Vector3(0, 0, -1));
+  assert.equal(impacts, 0); assert.equal(traces, 2);
+  engine.applyEvent({ type: 'round-start' });
+  assert.equal(resets, 1, 'new rounds clear old particles and pooled wall marks');
+});
+
+function endingFixture() {
+  const { engine, p, ars } = fixture();
+  const timers = new Map(), calls = [];
+  let nextTimer = 0;
+  engine.setTimer = (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; };
+  engine.clearTimer = id => timers.delete(id);
+  engine.gh = { G: { state: "playing", timeScale: 1 } };
+  engine.ctx.setTimeScale = value => { engine.gh.G.timeScale = value; calls.push(["scale", value]); };
+  engine.ctx.hud.matchEnd = (...args) => calls.push(["report", ...args]);
+  engine.ctx.audio.ui = sound => calls.push(["sound", sound]);
+  engine.input.keys = new Set(["KeyW"]);
+  engine.input.unlock = () => {
+    assert.equal(engine.gh.G.state, "over", "unlock cannot reopen Pause");
+    calls.push(["unlock"]);
   };
+  const elapse = () => { const timer = [...timers.values()][0]; timers.clear(); timer.fn(); };
+  return { engine, p, ars, timers, calls, elapse };
+}
 
+test("round-end plays the native 2.6 second outro before unlocking and showing the awarded result once", () => {
+  const { engine, ars, timers, calls, elapse } = endingFixture();
   engine.event({ type: "round-end" });
-
-  assert.equal(engine.gh.G.state, "over");
+  const award = { xp: 123 };
+  engine.finishRound(0, award);
+  engine.finishRound(0, award);
+  engine.pause(); // Pointer loss / Escape cannot interrupt the outro.
+  for (let i = 0; i < 10; i++) engine.update(STEP * .22, ars);
+  assert.equal(engine.phase, "over");
+  assert.equal(engine.gh.G.state, "playing");
+  assert.equal(engine.gh.G.timeScale, .22);
+  assert.equal(engine.ctx.match.state, "ending");
   assert.equal(engine.input.keys.size, 0);
+  assert.equal(engine.input.enabled, false);
+  assert.equal(engine.pending.length, 0, "the cosmetic outro sends no simulation input");
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].ms, 2600);
+  assert.deepEqual(calls, [["scale", .22]]);
+  elapse();
+  assert.equal(engine.gh.G.state, "over");
+  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(engine.ctx.match.state, "over");
+  assert.deepEqual(calls.slice(1), [["scale", 1], ["unlock"], ["sound", "victory"], ["report", 0, engine.ctx.match, award]]);
+  engine.finishRound(0, award);
+  assert.equal(calls.filter(c => c[0] === "report").length, 1);
+});
+
+test("delayed results wait for the reliable settlement without extending slow motion", () => {
+  const { engine, calls, elapse } = endingFixture();
+  engine.event({ type: "round-end" });
+  elapse();
+  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(calls.some(c => c[0] === "report"), false);
+  engine.finishRound(1, { xp: 10 });
+  assert.equal(calls.filter(c => c[0] === "report").length, 1);
+});
+
+test("already finished late joins and paused players go directly to the result", () => {
+  for (const state of ["menu", "paused"]) {
+    const { engine, calls, timers } = endingFixture();
+    engine.gh.G.state = state;
+    engine.finishRound(-1);
+    assert.equal(engine.gh.G.state, "over");
+    assert.equal(engine.gh.G.timeScale, 1);
+    assert.equal(timers.size, 0);
+    assert.equal(calls.filter(c => c[0] === "report").length, 1);
+  }
+});
+
+test("a newer round cancels the old outro and late live packets cannot reopen an ended round", () => {
+  const { engine, calls, timers } = endingFixture();
+  engine.event({ type: "round-end" });
+  engine.finishRound(0);
+  const staleTimer = [...timers.values()][0].fn;
+  const predicted = engine.predicted;
+  engine.snapshot({ phase: "live", players: [{ id: 1, x: 200 }] });
+  assert.equal(engine.phase, "over");
+  assert.equal(engine.predicted, predicted);
+  engine.event({ type: "round-start" });
+  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(engine.ending, null);
+  assert.equal(timers.size, 0);
+  staleTimer();
+  assert.equal(calls.some(c => c[0] === "report" || c[0] === "unlock"), false);
 });
 
 test("deploy preserves the server countdown and does not unlock gameplay early", () => {
@@ -104,7 +257,9 @@ test("deploy preserves the server countdown and does not unlock gameplay early",
   engine.active = true;
   engine.phase = "countdown";
   engine.gh = { G: { state: "menu" } };
-  engine.ctx = { audio: { init() {}, music: { menu() {} } }, hud: { show() {} }, match: {} };
+  const calls = [];
+  engine.ctx = { audio: { init() {}, music: { menu() {} }, setVolumes: v => calls.push(v), ui: s => calls.push(s) },
+    settings: { master: 0, sfx: .4, music: .2 }, hud: { show() {} }, match: {} };
   engine.input = { locked: true };
 
   engine.deploy();
@@ -112,6 +267,7 @@ test("deploy preserves the server countdown and does not unlock gameplay early",
   assert.equal(engine.gh.G.state, "playing");
   assert.equal(engine.ctx.match.state, "countdown");
   assert.equal(engine.ctx.match.live, false);
+  assert.deepEqual(calls, [{ master: 0, sfx: .4, music: .2 }, 'deploy'], 'native audio honors the saved mute/mix settings');
 });
 
 test("combat events wait for the first snapshot to create remote actors", () => {
@@ -249,9 +405,13 @@ test("teleports discard old correction, interpolation endpoints and partial simu
   const { engine, p, ars, snapshot } = fixture();
   engine.update(STEP * 1.5, ars);
   engine.error = { x: .3, y: -.2, z: .4 };
+  engine.stairRise = 4;
+  p.stepOff = -.25;
   snapshot(15);
   assert.deepEqual(engine.error, { x: 0, y: 0, z: 0 });
   assert.equal(engine.accumulator, 0);
+  assert.equal(p.stepOff, 0);
+  assert.equal(engine.stairRise, 0);
   engine.update(0, ars);
   assert.equal(p.pos.x, 15);
   assert.equal(p.pos.y, 0);
@@ -294,6 +454,9 @@ test("late snapshots cannot retain removed rigs and native disposal preserves sh
 
 test("room map metadata replaces the client prediction collision world by version", () => {
   const { engine } = fixture();
+  let resets = 0, disposed = 0;
+  engine.ctx.fx = { reset() { resets++; } };
+  engine.impactSurfaces = { dispose() { disposed++; } };
   engine.world = { bounds: { minX: -31, maxX: 31, minZ: -24, maxZ: 25 } };
   const mapData = {
     mapId: "warehouse", version: "2", bounds: { minX: -12, maxX: 12, minZ: -8, maxZ: 8 },
@@ -304,6 +467,11 @@ test("room map metadata replaces the client prediction collision world by versio
   assert.equal(engine.mapVersion, "2");
   assert.deepEqual(engine.world.bounds, mapData.bounds);
   assert.equal(engine.world.colliders.length, 1);
+  assert.equal(resets, 1); assert.equal(disposed, 1);
+  engine.setRoom({ phase: 'lobby', mapId: 'warehouse', mapVersion: '2', players: [] }, mapData);
+  assert.equal(resets, 1, 'roster refreshes on the same map retain its surface index and effects');
+  engine.setRoom({ phase: 'lobby', mapId: 'warehouse', mapVersion: '3', players: [] }, { ...mapData, version: '3' });
+  assert.equal(resets, 2, 'changing map versions clears old marks');
 });
 
 test("snapshot team changes replace and dispose the old team rig", () => {
@@ -382,6 +550,27 @@ test("a delayed newer snapshot never rewinds remote rendering time", () => {
   assert.ok(engine.remoteRenderTime >= first);
 });
 
+test("shot and melee rewind to the server tick currently shown to the player", () => {
+  let now = 1000;
+  const sent = [];
+  const engine = new Engine({
+    id: 1, latestTick: 120, writer: {},
+    send: command => { sent.push(command); return Promise.resolve(); },
+  }, { now: () => now });
+  engine.active = true;
+  engine.phase = "live";
+  engine.gh = { G: { state: "playing" } };
+  engine.player = { alive: true };
+  engine.snapshots = [{ tick: 120, time: 2000, received: now, players: [] }];
+
+  assert.equal(engine.serverViewTick(), 114, "the 100 ms remote interpolation offset is included");
+  engine.melee(engine.player, { x: 0, y: 0, z: -1 });
+  assert.equal(sent[0].tick, 114);
+
+  now += 50;
+  assert.equal(engine.serverViewTick(), 117, "the rewind timeline advances with the rendered frame");
+});
+
 test("native melee contact sends only aim/tick and waits for authoritative confirmation", () => {
   const { engine, p } = fixture();
   const commands = [], effects = [];
@@ -442,4 +631,34 @@ test("a local team change rebuilds unchanged remote teams with their new allegia
     players: [{ ...engine.predicted, id: 1, alive: true, hp: 100, team: 1, ack: 0, weapon: "ar", reload: 0 },
       { id: 2, team: 0 }] });
   assert.deepEqual(steps, ["dispose", "enemy"]);
+});
+
+test('minimap slots discard departed actors and same-team replacements before drawing new identities', () => {
+  const { engine } = fixture();
+  const removed = [];
+  const blip = id => ({ el: { remove() { removed.push(id); } },
+    anim: { cancel() {} }, ring: { cancel() {} } });
+  const map = engine.ctx.hud.map = { blips: [null, blip('training')] };
+  const state = id => ({ id, team: 0, weapon: 'ar', hp: 100, alive: true, x: 0, y: 0, z: 0 });
+  for (const id of [2, 3, 4]) engine.remotes.set(id, {
+    actor: { def: {}, e: {}, pos: { set() {} } },
+  });
+  engine.syncActors({ players: [state(1), state(2), state(3)] });
+  assert.deepEqual(removed, ['training'], 'old training/room markers must not survive entry');
+  map.blips[1] = blip(2); map.blips[2] = blip(3);
+  engine.syncActors({ players: [state(1), state(2), state(3)] });
+  assert.deepEqual(removed, ['training'], 'unchanged identities keep their radar history');
+  engine.syncActors({ players: [state(1), state(4)] });
+  assert.deepEqual(removed, ['training', 2, 3]);
+  assert.equal(map.blips[1], undefined);
+  assert.equal(map.blips.length, 2, 'removed actors cannot leave visible extra markers');
+});
+
+test('a reliable lobby team change retires rigs whose viewer palette became incorrect', () => {
+  const { engine } = fixture();
+  engine.player.team = 0;
+  engine.remotes.set(2, { team: 0, visualTeam: 0, rig: { root: { removeFromParent() {} } } });
+  engine.setRoom({ phase: 'lobby', players: [{ id: 1, team: 1 }, { id: 2, team: 0 }] });
+  assert.equal(engine.player.team, 1);
+  assert.equal(engine.remotes.size, 0, 'do not keep the previous blue model until the next datagram');
 });
