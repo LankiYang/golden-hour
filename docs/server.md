@@ -1,6 +1,6 @@
 # 服务器部署与运维
 
-443 WebSocket 备用通道需要在 `156.225.18.250` 当前游戏站点加上下面的精确路由，再发布带 `/api/socket` 的 Go 服务和 Toy 客户端。沿用现有游戏回源 TLS 验证与 Origin 设置。上线验证时，同时检查 WebRTC 直连和禁用 UDP 后的 WebSocket 建房、开局及退房。
+443 WebSocket 备用通道已于 2026-11-22 上线。156.225.18.250 仅代理游戏 HTTPS 信令和 WebSocket；WebRTC 对局仍通过 UDP 直连宁波。备用入口覆盖来源头，Go 仅信任该代理 IP。下面为已生效的游戏精确路由：
 
 ```nginx
 location = /api/socket {
@@ -22,7 +22,11 @@ location = /api/socket {
 }
 ```
 
-**当前发布（2026-11-19 21:34:09 +08:00）**：Toy 正式版本 `54263300497408-v54422` 已过审，公开资源校验与送审包一致。按用户授权，宁波服务随即切换至 `/opt/golden-hour/releases/gameplay-20261119-regression`。切换前 14 名玩家 / 7 个房间。切换后通过正式页验收三图公网 WebRTC 对局、酒店中途加入和退出。回退目录为 `/opt/golden-hour/backups/production-gameplay-20261119-v54422`。见 [本次发布记录](releases/2026-11-19-regression.md)。
+**当前发布（2026-11-22 02:32:14 +08:00）**：Toy v57485 已通过审核且正式 iframe 资源与送审包一致。随后切换宁波至 gameplay-20261122-eff37bb，源码 eff37bb548fb46337dc5d704c520f384228b023a（GitHub PR #7 已合并，main a5ba8a71dd966896b2111db21f91f81d90bbbe37，代码树一致）。切换前 36 玩家 / 5 房间，按用户明确授权中断；新进程 PID 809016、NRestarts=0，TLS 指纹未变。持久封禁目录 /var/lib/golden-hour/moderation，管理令牌仅存服务器受限环境文件；可信代理仅 156.225.18.250/32。回退目录 /opt/golden-hour/backups/production-20261122-eff37bb。详见 [本次发布记录](releases/2026-11-22-regression.md)。
+
+公网三图 WebRTC 开局退出、WebKit 触屏尺寸强制 WebSocket 中途加入通过；另外十个协议客户端（5 RTC + 5 WS）同房各 300 轮输入全部确认、发送队列归零，测试点 RTC RTT 37–48ms、WS RTT 97–112ms。测试仅使用独立合成身份、不写真实云档，房间清理通过。这不是全网延迟保证，也不是手机 App 实机测试。旧页面需刷新载入新版后再联机。
+
+**历史发布（2026-11-19 21:34:09 +08:00）**：Toy 正式版本 `54263300497408-v54422` 已过审，公开资源校验与送审包一致。按用户授权，宁波服务随即切换至 `/opt/golden-hour/releases/gameplay-20261119-regression`。切换前 14 名玩家 / 7 个房间。切换后通过正式页验收三图公网 WebRTC 对局、酒店中途加入和退出。回退目录为 `/opt/golden-hour/backups/production-gameplay-20261119-v54422`。见 [本次发布记录](releases/2026-11-19-regression.md)。
 
 **手机流量备用入口（2026-11-19）**：<https://156.225.18.250/cod/> 已接入同一个宁波正式进程。备用机只代理 HTTPS 页面、房间目录和 WebRTC 信令，对局由客户端通过 UDP 直连宁波 `114.66.0.56:8009`。IP 入口使用受信任的 IP 证书及现有续期 timer，回源也验证正式域名证书。宁波未重启，DNS 未改。B 站已发布版本仍指向旧地址。
 
@@ -54,9 +58,9 @@ B 站网络修复预览为 <https://www.bilibili.com/toy/preview/author_fT576s92
 | 系统 | Ubuntu 24.04.4 LTS，主机 `ser039721921423` |
 | 独立游戏入口 | <https://cod.apikeygame.top:8008/>；受信任证书针对域名 |
 | 服务账号 / 单元 | `golden-hour` / `golden-hour.service` |
-| 页面根目录 | `/opt/golden-hour/app`，当前指向 `/opt/golden-hour/releases/gameplay-20261119-regression/source` |
-| 正在使用的二进制 | `/opt/golden-hour/releases/gameplay-20261119-regression/server` |
-| 运维文件 | `/opt/golden-hour/ops/`；基础单元 `/etc/systemd/system/golden-hour.service`；`golden-hour.service.d/zzzzz-gameplay-20261119.conf` 选择当前版本并保留域名 TLS 参数 |
+| 页面根目录 | /opt/golden-hour/app → /opt/golden-hour/releases/gameplay-20261122-eff37bb/source |
+| 正在使用的二进制 | /opt/golden-hour/releases/gameplay-20261122-eff37bb/server |
+| 运维文件 | /opt/golden-hour/ops；当前版本由 golden-hour.service.d/zzzzzz-release-20261122.conf 选择，受限 EnvironmentFile 为 /etc/golden-hour/admin.env |
 | TLS 状态 | `/var/lib/golden-hour/tls/current`；发布目录的 `.local` 链接到此处 |
 | 编译工具链 | `/opt/golden-hour/toolchain/go/bin/go`，实测 Go 1.27.4 linux/amd64；模块要求 Go 1.26+ |
 | Node | 服务器实测 v24.19.0；不是 Go 游戏服务的运行时依赖 |

@@ -24,4 +24,15 @@
 
 UID 由客户端携带 SDK profile 标识，Go 校验格式、会话一致性和封禁；尚非服务端可验签票据，不能宣称杜绝自写客户端伪造 UID。
 
-审核和部署回执在实际完成后补记。
+## 审核与部署回执
+
+- 提审回执 auditing，预览 https://www.bilibili.com/toy/preview/author_W3LyWtE1/index.html 。随后作品状态 published；正式版本 54263300497408-v57485，公开 index 的配置指纹及下载器、大厅、渲染器均与送审包一致。
+- GitHub PR #7 已合并：https://github.com/LankiYang/golden-hour/pull/7 。发布源码 eff37bb548fb46337dc5d704c520f384228b023a；main 合并提交 a5ba8a71dd966896b2111db21f91f81d90bbbe37。
+- 2026-11-22 02:32:14 +08:00 切换 /opt/golden-hour/releases/gameplay-20261122-eff37bb。切换前 36 玩家 / 5 房间，按用户授权立即中断并更新。新进程 PID 809016、NRestarts=0，60Hz 与三个协议、原端口监听正常，TLS 指纹未变。
+- 远端 Go 全量与 vet 通过，服务器重建二进制与本地 Linux 产物逐字一致。源码包 SHA256 05f9c00c39941fce25a61e75a2d4e9b140333e0c9059a66f3162ebc7bedf58d4；二进制 SHA256 0ff0248c22f9184c72c92f0eea2e672d83bfe681f3c09f36b35d2b1372c19f60。
+- 备用 IP 入口增加游戏精确 WebSocket 路由和覆盖来源头，经 nginx -t 后平滑 reload；宁波只信任 156.225.18.250/32。其他站点、DNS 与证书未更改。管理 API 授权只读通过，备用公网入口不转发管理路由。
+- 公网正式页三图建房/房主开战/枪模/弹药显示/退出通过；WebKit 844×390 触屏尺寸强制 WebSocket 加入 RTC 对局，正确显示 2 真人 / 8 人机。真实 CDN WebKit 三图训练也通过；为避开平台“请在 App 中使用”的手机浏览器弹窗，宿主采用桌面 Safari UA，未冒充 App 真机结果。
+- 额外十个真实协议客户端：5 WebRTC + 5 WebSocket 同房，各 300 轮输入全确认，发送队列均归零；测试点 RTC RTT 37–48ms、WS RTT 97–112ms。缺少 UID 的连接明确拒绝。测试使用合成身份，不读写玩家云档，全部测试房间退出后已清理。
+- 服务回退：/opt/golden-hour/backups/production-20261122-eff37bb。入口回退：备用机 /root/golden-hour-ingress-20261122。原应用、二进制、单元和证书指纹记录均保留。
+
+正式入口：https://www.bilibili.com/toy/golden-hour/index.html 。旧页面需刷新一次以载入 UID 入场与新的联机模块。
