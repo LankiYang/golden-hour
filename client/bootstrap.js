@@ -1,4 +1,5 @@
 import "./touch-controls.js";
+import { installCombatModels } from "./combat-models.js";
 import { installDesktopInput } from "./desktop-input.js";
 import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
 import {
@@ -221,6 +222,7 @@ document.body.append(script);
 await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
+if (!baking) installCombatModels(globalThis.GH);
 const { installHotelWood } = await import('./maps/hotel-wood.js');
 installHotelWood(globalThis.GH);
 const desktop = installDesktopInput(globalThis.GH);
