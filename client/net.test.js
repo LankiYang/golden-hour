@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Connection, decodeSnapshot } from "./net.js";
+import { Connection, decodeCosmeticEvent, decodeSnapshot } from "./net.js";
 import { World, motion, SPRINT, CROUCH, SLIDE } from "./simulation.js";
 
 test("reject malformed, truncated, future-version and nonfinite snapshots", () => {
@@ -48,6 +48,46 @@ test("decode authoritative flags, sequence, weapons and countdown", () => {
   assert.equal(s.players[0].sliding, true);
   assert.equal(s.players[0].slideCooldown, 0.4);
   assert.equal(s.players[0].slideTime, 0.25);
+});
+test("decode disposable remote shot packets without accepting malformed combat events", () => {
+  const b = new Uint8Array(36), v = new DataView(b.buffer);
+  v.setUint16(0, 0x4748, true);
+  v.setUint8(2, 1); v.setUint8(3, 3); v.setUint32(4, 42, true); v.setUint8(8, 1);
+  [1, 1.62, -3, 0, 0, -1].forEach((value, index) => v.setFloat32(12 + index * 4, value, true));
+  const event = decodeCosmeticEvent(b);
+  assert.deepEqual({ ...event, y: 1.62 }, { type: "shot", id: 42, weapon: "smg",
+    x: 1, y: 1.62, z: -3, dx: 0, dy: 0, dz: -1 });
+  assert.ok(Math.abs(event.y - 1.62) < 1e-6);
+  v.setFloat32(12, NaN, true);
+  assert.equal(decodeCosmeticEvent(b), null);
+  assert.equal(decodeCosmeticEvent(b.subarray(0, 35)), null);
+});
+test("optional shot acknowledgements do not change legacy snapshot decoding", () => {
+  const b = new Uint8Array(92), v = new DataView(b.buffer);
+  v.setUint16(0, 0x4748, true);
+  v.setUint8(2, 1); v.setUint8(3, 4); v.setUint8(13, 1);
+  v.setUint32(88, 0x01234567, true);
+  assert.equal(decodeSnapshot(b).players[0].shotAck, 0x01234567);
+  assert.equal(decodeSnapshot(b.subarray(0, 88)), null);
+  v.setUint8(3, 2);
+  assert.equal(decodeSnapshot(b.subarray(0, 88)).players[0].shotAck, undefined);
+});
+test("disposable shot datagrams reach the event lane without advancing snapshot state", async () => {
+  const b = new Uint8Array(36), v = new DataView(b.buffer);
+  v.setUint16(0, 0x4748, true); v.setUint8(2, 1); v.setUint8(3, 3); v.setUint32(4, 9, true);
+  [0, 1.6, -2, 0, 0, -1].forEach((value, index) => v.setFloat32(12 + index * 4, value, true));
+  const connection = new Connection();
+  connection.generation = 1; connection.intentional = true;
+  const events = [];
+  connection.addEventListener("event", ({ detail }) => events.push(detail));
+  const readable = new ReadableStream({ start(controller) { controller.enqueue(b); controller.close(); } });
+
+  await connection.readSnapshots(readable, 1);
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "shot");
+  assert.equal(events[0].id, 9);
+  assert.equal(connection.latestTick, 0);
 });
 const floor = { min: [-100, -1, -100], max: [100, 0, 100] };
 test("client prediction matches Go fixed-step conformance trace", () => {
@@ -199,8 +239,8 @@ test("quick welcome pins reconnect to the accepted room; expired resume cannot r
   assert.equal(connection.hello.resume, "test-session");
   await assert.rejects(connection.connect(connection.hello, config), error => error.application && /过期/.test(error.message));
   assert.deepEqual(hellos, [
-    { name: "test", quick: true, type: "hello" },
-    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", type: "hello" },
+    { name: "test", quick: true, type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", type: "hello", cosmeticDatagrams: true, shotAcks: true },
   ]);
   assert.equal(transports.length, 2);
   transports[0].close();

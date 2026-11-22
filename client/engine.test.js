@@ -66,6 +66,24 @@ test('online empty reload waits for a refill and suppresses repeated reload requ
   assert.equal(slot.ammo, 15);
 });
 
+test('old snapshots cannot restore ammo for a shot still in flight', async () => {
+  const { engine } = fixture();
+  const [slot] = engine.ctx.arsenal.slots;
+  const commands = [];
+  engine.net.send = async command => commands.push(command);
+  const frame = (ammo, shotAck) => engine.reconcileAmmo({ weapon: 'ar', alive: true, ammo, reserve: 150, shotAck });
+  frame(2, 0);
+  engine.sendShot(new Vector3(0, 0, -1), 'ar');
+  frame(2, 0);
+  assert.equal(slot.ammo, 1);
+  engine.sendShot(new Vector3(0, 0, -1), 'ar');
+  frame(1, 1);
+  assert.equal(slot.ammo, 0, 'first shot is confirmed and the last round is still in flight');
+  frame(1, 2);
+  assert.equal(slot.ammo, 1, 'an acknowledged rejection restores only the rejected round');
+  assert.deepEqual(commands.map(c => c.shotSeq), [1, 2]);
+});
+
 test('a refilled magazine confirms reload when the in-progress snapshots never arrived', () => {
   const { engine } = fixture();
   const oldSlot = { def: { id: 'ar' }, ammo: 0, reserve: 30 };
@@ -141,7 +159,7 @@ test('authoritative damage restores native flesh/body feedback and keeps confirm
   };
   const event = { type: 'damage', id: 2, attacker: 1, weapon: 'ar', hp: 0, head: true, point: [0, 1.63, -5], dir: [0, 0, -1] };
   engine.applyEvent(event);
-  assert.deepEqual(calls, [['impact', 'flesh', event.point], ['body', event.point, event.dir, true, true], ['sound', 'flesh'], ['marker', true, false, false]]);
+  assert.deepEqual(calls, [['marker', true, false, false], ['impact', 'flesh', event.point], ['body', event.point, event.dir, true, true], ['sound', 'flesh']]);
   calls.length = 0;
   engine.applyEvent({ ...event, attacker: 3 });
   assert.equal(calls.some(call => call[0] === 'marker'), false);
@@ -149,6 +167,25 @@ test('authoritative damage restores native flesh/body feedback and keeps confirm
   calls.length = 0;
   engine.applyEvent({ ...event, point: [NaN, 0, 0], dir: [Infinity, 0, 0], attacker: 3 });
   assert.equal(calls.length, 0, 'invalid/unknown contacts cannot send NaNs into particles');
+});
+
+test('hit confirmation survives broken particles, audio and string-shaped player ids', () => {
+  const engine = new Engine({ id: 7 });
+  const calls = [];
+  const brokenEffect = name => () => { calls.push(name); throw Error(name); };
+  engine.player = { pos: new Vector3() };
+  engine.ctx = {
+    fx: { impact: brokenEffect('impact'), bodyHit: brokenEffect('body') },
+    audio: { impact: brokenEffect('audio') },
+    hud: { hit: (...args) => calls.push(args) },
+  };
+
+  engine.applyEvent({ type: 'damage', id: 8, attacker: '7', weapon: 'ar', hp: 20, head: false,
+    point: [0, 1, -2], dir: [0, 0, -1] });
+
+  assert.deepEqual(calls, [[false, false, false], 'impact', 'body', 'audio']);
+  engine.applyEvent({ type: 'kill', victim: 8, killer: '7', head: false });
+  assert.deepEqual(calls.at(-1), [false, true, false], 'missing victim rig cannot hide a confirmed kill');
 });
 
 test('bot shots inside collision proxies or ending on actors never make wall marks', () => {
@@ -304,6 +341,21 @@ test("initial combat event buffering is bounded and drops stale effects", () => 
 
   assert.equal(applied, 63);
   assert.equal(engine.initialEvents.length, 0);
+});
+
+test("initial combat buffering preserves confirmations during a full-auto event burst", () => {
+  const { engine } = fixture();
+  for (let i = 0; i < 64; i++) engine.event({ type: "shot", id: i + 2 });
+  engine.event({ type: "damage", id: 2, attacker: 1, hp: 60 });
+  engine.event({ type: "kill", killer: 1, victim: 2 });
+
+  assert.equal(engine.initialEvents.length, 64);
+  assert.equal(engine.initialEvents.filter(item => item.event.type === "shot").length, 62);
+  assert.deepEqual(engine.initialEvents.slice(-2).map(item => item.event.type), ["damage", "kill"]);
+
+  for (let i = 0; i < 20; i++) engine.event({ type: "shot", id: i + 20 });
+  assert.equal(engine.initialEvents.some(item => item.event.type === "damage"), true);
+  assert.equal(engine.initialEvents.some(item => item.event.type === "kill"), true);
 });
 
 test("an online slide request stays latched until the server reports sliding", () => {

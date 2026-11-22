@@ -10,6 +10,25 @@ const SnapshotHeader = 24
 const SnapshotPlayer = 64
 const snapshotZombie = 14
 
+// Kind 4 appends one shot acknowledgement per player in snapshot order.
+// Legacy peers keep receiving the exact original kind 2 bytes.
+func snapshotWithShotAcks(r *Room, snapshot []byte) []byte {
+	count := int(snapshot[13])
+	data := make([]byte, len(snapshot)+4*count)
+	copy(data, snapshot)
+	data[3] = 4
+	for i := 0; i < count; i++ {
+		offset := SnapshotHeader + i*SnapshotPlayer
+		p := r.Players[binary.LittleEndian.Uint32(snapshot[offset:])]
+		ack := p.shotReceived
+		if pending := p.pendingShot; pending != nil && pending.command.ShotSeq != 0 {
+			ack = pending.command.ShotSeq - 1
+		}
+		binary.LittleEndian.PutUint32(data[len(snapshot)+4*i:], ack)
+	}
+	return data
+}
+
 // Both ten-player PvP and four-player co-op frames fit under 1200 bytes.
 func (h *Hub) snapshot(r *Room) []byte {
 	ids := make([]int, 0, len(r.Players))

@@ -467,26 +467,25 @@ type queuedEvent struct {
 	value game.Event
 	done  chan error
 }
+
 type peer struct {
-	sess      *webtransport.Session
-	stream    *webtransport.Stream
-	events    chan queuedEvent
-	snapshots chan []byte
-	ctx       context.Context
-	cancel    context.CancelFunc
-	once      sync.Once
+	cosmeticDatagrams bool
+	sess              *webtransport.Session
+	stream            *webtransport.Stream
+	events            chan queuedEvent
+	effects           chan queuedEvent
+	snapshots         chan []byte
+	ctx               context.Context
+	cancel            context.CancelFunc
+	once              sync.Once
 }
 
 func (p *peer) Send(e game.Event) bool {
-	select {
-	case <-p.ctx.Done():
-		return false
-	case p.events <- queuedEvent{value: e}:
+	if queuePeerEvent(p.ctx, p.events, p.effects, e) {
 		return true
-	default:
-		p.Close("接收速度过慢")
-		return false
 	}
+	p.Close("接收速度过慢")
+	return false
 }
 func (p *peer) Snapshot(b []byte) {
 	select {
@@ -507,33 +506,43 @@ func (p *peer) Close(message string) {
 }
 func (p *peer) writeEvents() {
 	encoder := json.NewEncoder(p.stream)
+	effects := p.effects
+	if p.cosmeticDatagrams {
+		effects = nil
+	}
 	for {
-		select {
-		case <-p.ctx.Done():
+		event, _, ok := nextOutbound(p.ctx, p.events, nil, effects)
+		if !ok {
 			return
-		case e := <-p.events:
-			p.stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
-			err := encoder.Encode(e.value)
-			if e.done != nil {
-				e.done <- err
-			}
-			if err != nil {
-				p.Close("可靠流已关闭")
-				return
-			}
+		}
+		p.stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		err := encoder.Encode(event.value)
+		if event.done != nil {
+			event.done <- err
+		}
+		if err != nil {
+			p.Close("可靠流已关闭")
+			return
 		}
 	}
 }
+
 func (p *peer) writeSnapshots() {
+	effects := p.effects
+	if !p.cosmeticDatagrams {
+		effects = nil
+	}
 	for {
-		select {
-		case <-p.ctx.Done():
+		event, data, ok := nextOutbound(p.ctx, nil, p.snapshots, effects)
+		if !ok {
 			return
-		case b := <-p.snapshots:
-			if err := p.sess.SendDatagram(b); err != nil {
-				if p.ctx.Err() != nil {
-					return
-				}
+		}
+		if data == nil {
+			data = encodeCosmeticEvent(event.value)
+		}
+		if data != nil {
+			if err := p.sess.SendDatagram(data); err != nil && p.ctx.Err() != nil {
+				return
 			}
 		}
 	}
@@ -625,7 +634,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	defer releaseAdmission()
 	ctx, cancel = context.WithCancel(sess.Context())
 	defer cancel()
-	p := &peer{sess: sess, stream: stream, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1), ctx: ctx, cancel: cancel}
+	p := &peer{sess: sess, stream: stream, cosmeticDatagrams: hello.CosmeticDatagrams, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), snapshots: make(chan []byte, 1), ctx: ctx, cancel: cancel}
 	binding, err := s.Hub.Join(hello, p)
 	if err != nil {
 		stream.SetWriteDeadline(time.Now().Add(time.Second))

@@ -23,6 +23,11 @@ const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
 const INITIAL_EVENT_MAX_AGE = 1500;
 const RELOAD_CONFIRM_TIMEOUT = 2500;
+const playerId = value => {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+const samePlayer = (a, b) => playerId(a) !== null && playerId(a) === playerId(b);
 
 // The bundle is used only for rendering, models, audio and weapon animation.
 // PvP simulation and authority live in the new client modules and Go server.
@@ -42,6 +47,9 @@ export class Engine extends EventTarget {
     this.jumpInputHeld = false;
     this.remotes = new Map();
     this.pending = [];
+    this.pendingShots = [];
+    this.shotSeq = 0;
+    this.shotAcks = false;
     this.seq = 0;
     this.accumulator = 0;
     this.snapshots = [];
@@ -171,6 +179,14 @@ export class Engine extends EventTarget {
         this.modeFrame?.(dt);
       }
       this.original.hudUpdate.call(ctx.hud, dt, state);
+      if (ctx.hud.magRoll) {
+        // Online ammo is already confirmed. Finish the native number roll
+        // before paint so the magazine and reserve change together.
+        ctx.hud.magRoll = null;
+        const counter = ctx.hud.e.mag;
+        counter._v = state.ars.slot.ammo;
+        counter.textContent = counter._v;
+      }
     };
     p.damage = () => {};
     ctx.settings.primary = primary;
@@ -178,15 +194,7 @@ export class Engine extends EventTarget {
     ctx.arsenal.grenades = 0;
     p.update = (dt, ars) => this.update(dt, ars);
     ctx.combat.fire = (actor, eye, dir, weapon, _spread, muzzle) => {
-      if (this.phase === "live" && p.alive)
-        this.net
-          .send({
-            type: "shot",
-            tick: this.serverViewTick(),
-            yaw: Math.atan2(-dir.x, -dir.z),
-            pitch: Math.asin(clamp(dir.y, -1, 1)),
-          })
-          .catch(() => {});
+      if (this.phase === "live" && p.alive) this.sendShot(dir, weapon.id);
       this.shotFeedback(actor, eye, dir, muzzle, this.specs?.find(w => w.id === weapon?.id)?.range || 140);
       return {
         point: eye.clone().addScaledVector(dir, 140),
@@ -460,11 +468,33 @@ export class Engine extends EventTarget {
     };
     this.net.send({ type: "reload" }).catch(() => this.finishReload(request));
   }
+  sendShot(dir, weapon) {
+    const command = {
+      type: "shot", weapon, tick: this.serverViewTick(),
+      yaw: Math.atan2(-dir.x, -dir.z), pitch: Math.asin(clamp(dir.y, -1, 1)),
+    };
+    let shot;
+    if (this.shotAcks) {
+      command.shotSeq = ++this.shotSeq;
+      shot = { seq: command.shotSeq, weapon };
+      this.pendingShots.push(shot);
+      if (this.pendingShots.length > 64) this.pendingShots.shift();
+    }
+    this.net.send(command).catch(() => {
+      if (shot) this.pendingShots = this.pendingShots.filter(pending => pending !== shot);
+    });
+  }
   reconcileAmmo(me) {
     const { arsenal } = this.ctx;
     const slot = arsenal.slots.find(w => w.def.id === me.weapon);
+    this.shotAcks = me.shotAck !== undefined;
+    if (!me.alive || this.phase !== "live" || !this.shotAcks) this.pendingShots.length = 0;
+    else if (this.pendingShots[0]?.seq <= me.shotAck)
+      this.pendingShots = this.pendingShots.filter(shot => shot.seq > me.shotAck);
     if (slot) {
-      slot.ammo = me.ammo;
+      let unconfirmed = 0;
+      for (const shot of this.pendingShots) if (shot.weapon === me.weapon) unconfirmed++;
+      slot.ammo = unconfirmed ? Math.max(0, me.ammo - unconfirmed) : me.ammo;
       slot.reserve = me.reserve;
     }
     const request = this.reloadRequest;
@@ -885,7 +915,7 @@ export class Engine extends EventTarget {
     }
   }
   damageFeedback(e) {
-    if (e.id === this.net.id) return;
+    if (samePlayer(e.id, this.net.id)) return;
     const victim = this.actor(e.id), attacker = this.actor(e.attacker);
     const valid = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
     let point;
@@ -899,9 +929,14 @@ export class Engine extends EventTarget {
     else direction.set(0, 0, -1);
     if (direction.lengthSq() < 1e-9) direction.set(0, 0, -1);
     direction.normalize();
-    this.ctx.fx?.impact?.('flesh', point, direction.clone().negate());
-    this.ctx.fx?.bodyHit?.(point, direction, e.hp <= 0, !!e.head);
-    this.ctx.audio.impact?.('flesh', point);
+    this.feedback(() => this.ctx.fx?.impact?.('flesh', point, direction.clone().negate()));
+    this.feedback(() => this.ctx.fx?.bodyHit?.(point, direction, e.hp <= 0, !!e.head));
+    this.feedback(() => this.ctx.audio.impact?.('flesh', point));
+  }
+  feedback(effect) {
+    try { effect(); } catch {
+      globalThis.GHDiagnostics?.record("online-feedback-error");
+    }
   }
   syncActors(s) {
     const actors = this.ctx.match.actors;
@@ -932,7 +967,8 @@ export class Engine extends EventTarget {
     syncTeamRadar(this.ctx.hud.map, actors);
   }
   actor(id) {
-    return id === this.net.id ? this.player : this.remotes.get(id)?.actor;
+    if (samePlayer(id, this.net.id)) return this.player;
+    return this.remotes.get(id)?.actor ?? this.remotes.get(Number(id))?.actor;
   }
   removeRemote(id) {
     const remote = this.remotes.get(id);
@@ -1080,8 +1116,12 @@ export class Engine extends EventTarget {
     if (!this.active) return;
     this.glass?.receive(e, this.roundStarted && this.gh.G.state === 'playing');
     if (!this.hasInitialSnapshot && INITIAL_EVENT_TYPES.has(e.type)) {
-      if (this.initialEvents.length >= INITIAL_EVENT_LIMIT)
-        this.initialEvents.shift();
+      if (this.initialEvents.length >= INITIAL_EVENT_LIMIT) {
+        const cosmetic = this.initialEvents.findIndex(item => item.event.type === "shot");
+        if (cosmetic >= 0) this.initialEvents.splice(cosmetic, 1);
+        else if (e.type === "shot") return;
+        else this.initialEvents.shift();
+      }
       this.initialEvents.push({ event: e, received: performance.now() });
       return;
     }
@@ -1092,50 +1132,54 @@ export class Engine extends EventTarget {
   }
   applyEvent(e) {
     const p = this.player;
-    if (e.type === "shot" && e.id !== this.net.id) {
+    if (e.type === "shot" && !samePlayer(e.id, this.net.id)) {
       const r = this.remotes.get(e.id);
-      r?.rig.kick();
+      this.feedback(() => r?.rig.kick());
       if (r) r.actor.lastShot = this.ctx.time();
       const pos = p.pos.clone().set(e.x, e.y, e.z),
         dir = p.pos.clone().set(e.dx, e.dy, e.dz);
-      this.ctx.audio.gunshot(e.weapon, pos);
-      this.ctx.fx.muzzle?.(pos, dir, 1, true);
-      if (r) this.shotFeedback(r.actor, pos, dir, pos, this.specs?.find(w => w.id === e.weapon)?.range || 140);
+      this.feedback(() => this.ctx.audio.gunshot(e.weapon, pos));
+      this.feedback(() => this.ctx.fx.muzzle?.(pos, dir, 1, true));
+      if (r) this.feedback(() => this.shotFeedback(r.actor, pos, dir, pos, this.specs?.find(w => w.id === e.weapon)?.range || 140));
     }
-    if (e.type === "damage" && e.id === this.net.id) {
+    if (e.type === "damage" && samePlayer(e.id, this.net.id)) {
       p.health = e.hp;
-      p.addShake(0.25);
-      this.debug.gfx.uniforms.uDamage.value = 0.6;
-      this.ctx.audio.hurt(0.4);
-      this.ctx.fx?.playerHurt?.(e.amount || 20);
+      this.feedback(() => p.addShake(0.25));
+      this.feedback(() => { this.debug.gfx.uniforms.uDamage.value = 0.6; });
+      this.feedback(() => this.ctx.audio.hurt(0.4));
+      this.feedback(() => this.ctx.fx?.playerHurt?.(e.amount || 20));
     }
-    if (e.type === "damage") this.damageFeedback(e);
-    if (e.type === "damage" && e.attacker === this.net.id) {
-      this.ctx.hud.hit(e.head, false, false);
+    if (e.type === "damage" && samePlayer(e.attacker, this.net.id)) {
+      this.feedback(() => this.ctx.hud.hit(e.head, false, false));
       if (e.weapon === "melee") {
-        this.ctx.audio.foley("melee_hit");
-        p.addShake(0.2);
+        this.feedback(() => this.ctx.audio.foley("melee_hit"));
+        this.feedback(() => p.addShake(0.2));
       }
     }
+    if (e.type === "damage") this.damageFeedback(e);
     if (e.type === "kill") {
       const killer = this.actor(e.killer),
         victim = this.actor(e.victim);
+      const localKill = samePlayer(e.killer, this.net.id);
+      // A kill can outrun the snapshot that creates the victim's rig.
+      if (localKill) this.feedback(() => this.ctx.hud.hit(e.head, true, false));
       if (victim) {
         victim.alive = false;
-        this.ctx.hud.killfeed(killer, victim, e.weapon, e.head);
-        if (e.killer === this.net.id) {
-          this.ctx.hud.hit(e.head, true, false);
-          this.ctx.hud.kill(victim, []);
-        }
-        if (e.victim === this.net.id) this.ctx.hud.died(killer, e.weapon);
+        if (localKill) this.feedback(() => this.ctx.hud.kill(victim, []));
+        if (samePlayer(e.victim, this.net.id)) this.feedback(() => this.ctx.hud.died(killer, e.weapon));
+        this.feedback(() => this.ctx.hud.killfeed(killer, victim, e.weapon, e.head));
       }
     }
     if (e.type === "welcome") {
+      this.shotAcks = false;
+      this.shotSeq = 0;
+      this.pendingShots.length = 0;
       this.seq = Math.max(this.seq, e.inputSeq || 0);
       this.specs = e.weapons;
       this.applySpecs();
     }
     if (e.type === "round-start") {
+      this.pendingShots.length = 0;
       this.resetEnding();
       this.resetStairs();
       this.ctx?.fx?.reset?.();
@@ -1147,6 +1191,7 @@ export class Engine extends EventTarget {
       this.beginEnding();
     }
     if (e.type === "spawn" && e.id === this.net.id) {
+      this.pendingShots.length = 0;
       this.player.alive = false;
       this.pending = [];
       this.reloadRequest = null;
@@ -1174,6 +1219,8 @@ export class Engine extends EventTarget {
     for (const id of this.remotes.keys()) this.removeRemote(id);
     this.snapshots = [];
     this.pending = [];
+    this.pendingShots.length = 0;
+    this.shotAcks = false;
     this.initialEvents = [];
     this.lastSnapshot = null;
     this.reloadRequest = null;

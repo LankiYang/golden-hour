@@ -183,7 +183,12 @@ func TestShootingOcclusionFireRateAndScore(t *testing.T) {
 	h.World.Colliders = append(h.World.Colliders, Collider{Min: [3]float64{-2, 0, -6}, Max: [3]float64{2, 3, -5}})
 	h.World.Build()
 	shot := Command{Type: "shot", Yaw: 0, Pitch: 0}
+	shooterEvents := len(p.Peer.(*testPeer).events)
+	targetEvents := len(q.Peer.(*testPeer).events)
 	h.Handle(a, shot)
+	if len(p.Peer.(*testPeer).events) != shooterEvents || len(q.Peer.(*testPeer).events) != targetEvents+1 || q.Peer.(*testPeer).events[targetEvents]["type"] != "shot" {
+		t.Fatal("remote shot feedback must skip the shooter and reach opponents once")
+	}
 	if q.HP != 100 {
 		t.Fatal("shot penetrated solid wall")
 	}

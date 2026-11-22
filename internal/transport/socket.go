@@ -16,19 +16,16 @@ type socketPeer struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	events    chan queuedEvent
+	effects   chan queuedEvent
 	snapshots chan []byte
 }
 
 func (p *socketPeer) Send(event game.Event) bool {
-	select {
-	case <-p.ctx.Done():
-		return false
-	case p.events <- queuedEvent{value: event}:
+	if queuePeerEvent(p.ctx, p.events, p.effects, event) {
 		return true
-	default:
-		p.Close("slow client")
-		return false
 	}
+	p.Close("slow client")
+	return false
 }
 
 func (p *socketPeer) Snapshot(data []byte) {
@@ -52,31 +49,24 @@ func (p *socketPeer) Close(_ string) { p.cancel() }
 func (p *socketPeer) write(conn *websocket.Conn) {
 	defer p.cancel()
 	for {
-		var data []byte
-		var written chan error
-		kind := websocket.MessageText
-		select {
-		case <-p.ctx.Done():
+		event, data, ok := nextOutbound(p.ctx, p.events, p.snapshots, p.effects)
+		if !ok {
 			return
-		case event := <-p.events:
-			var err error
-			data, err = json.Marshal(event.value)
-			if err != nil {
-				if event.done != nil {
-					event.done <- err
-				}
-				return
-			}
-			data = append(data, '\n')
-			written = event.done
-		case data = <-p.snapshots:
-			kind = websocket.MessageBinary
 		}
-		ctx, cancel := context.WithTimeout(p.ctx, 2*time.Second)
-		err := conn.Write(ctx, kind, data)
-		cancel()
-		if written != nil {
-			written <- err
+		kind := websocket.MessageBinary
+		var err error
+		if data == nil {
+			kind = websocket.MessageText
+			data, err = json.Marshal(event.value)
+			data = append(data, '\n')
+		}
+		if err == nil {
+			ctx, cancel := context.WithTimeout(p.ctx, 2*time.Second)
+			err = conn.Write(ctx, kind, data)
+			cancel()
+		}
+		if event.done != nil {
+			event.done <- err
 		}
 		if err != nil {
 			return
@@ -131,7 +121,7 @@ func (s *Server) connectSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseAdmission()
 
-	p := &socketPeer{ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), snapshots: make(chan []byte, 1)}
+	p := &socketPeer{ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), snapshots: make(chan []byte, 1)}
 	binding, err := s.Hub.Join(hello, p)
 	if err != nil {
 		reject, release := context.WithTimeout(ctx, time.Second)
