@@ -77,6 +77,9 @@ func (s *rtcServer) offer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
+	if s.server.rejectBannedIP(w, r) {
+		return
+	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		http.Error(w, "JSON required", http.StatusUnsupportedMediaType)
 		return
@@ -322,7 +325,7 @@ func (p *rtcPeer) run() {
 	if first.state || len(first.data) > 2048 || json.Unmarshal(first.data, &hello) != nil || hello.Type != "hello" {
 		return
 	}
-	releaseAdmission, err := p.owner.server.admitHello(hello, p.remoteAddr)
+	releaseAdmission, err := p.owner.server.admitHello(&hello, p.remoteAddr)
 	if err != nil {
 		p.Send(game.Event{"type": "error", "message": err.Error()})
 		select {

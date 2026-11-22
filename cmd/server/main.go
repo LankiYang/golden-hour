@@ -33,7 +33,7 @@ func main() {
 	iceJSON := flag.String("ice-servers", os.Getenv("GH_ICE_SERVERS"), "WebRTC ICE servers as JSON (or GH_ICE_SERVERS), including optional TURN credentials")
 	grayharbor := flag.Bool("grayharbor", false, "local Grayharbor cooperative preview")
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
-	banFile := flag.String("ban-file", "", "JSON file used to persist UID bans")
+	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
 	flag.Parse()

@@ -1,0 +1,172 @@
+# 玩家封禁操作手册
+
+本手册支持**账号 UID、单个 IP、UID + IP 双重封禁**，以及查询、踢出、限时封禁和解除封禁。日常封禁通过后台即时生效，不需要重启游戏。
+
+> 版本状态（2026-11-22）：配套 IP 封禁、在线玩家查询和快捷工具已在此分支实现；尚未部署正式服。正式服此前只支持 UID 封禁。先发布本分支的 Go 服务和 `ops/moderate.py`，再使用下列快捷命令；旧服务器会被工具拒绝，不能把上传脚本当成后端已升级。
+>
+> 当天已执行的 14 个 HackBot、2 个 HVHRoom 账号封禁是 **16 条永久 UID 封禁**，并不代表已经封了它们的 IP。旧 JSON 数组会兼容读取，无需清空或迁移已有记录。真实 UID/IP 与操作记录仅保留在服务器私密目录。
+
+## 1. 登录与准备（每次连接后一次）
+
+从维护机使用已经核验的 SSH 主机记录登录宁波。沿用 [服务器连接说明](server.md#日常只读检查)；不要把密码、私钥或后台令牌写进命令、文档和 Git。
+
+在**游戏服务器内**执行：
+
+```sh
+# 使用支持 TLS 1.3 的 Python 3，无第三方依赖；凭据仅在服务器读取。
+ghban() {
+  python3 /opt/golden-hour/app/ops/moderate.py --local-insecure "$@"
+}
+
+ghban players
+ghban bans
+```
+
+默认访问 `https://127.0.0.1:8008`，读取 `/etc/golden-hour/admin.env` 中的 `GH_ADMIN_TOKEN`。以该文件的所有者（生产为 root）执行，文件权限须为 `600` 或更严格。工具不执行 env 文件内容，不使用代理、不跟随跳转，也不输出令牌。
+
+后台使用 TLS 1.3；如果本机旧版 Python/LibreSSL 不支持，工具会明确报错。优先 SSH 登录服务器执行；也可换用带 OpenSSL 1.1.1+ 的新版 Python，不要降低后台 TLS 版本。
+
+`--local-insecure` 只允许数字回环地址，用于已经 SSH 登录到正确服务器后的本机 HTTPS 管理请求。远程 HTTPS 默认校验证书；该选项不能用于公网 IP 或域名。不要用前端页面调用这些接口。
+
+`players` 仅列出真人，含仍在断线保留期的席位：
+
+| 字段 | 用途 |
+| --- | --- |
+| `uid` | 封禁所用账号标识；不是昵称，也不是局内编号 |
+| `ip` | 服务端识别的最近一次入场来源地址 |
+| `name` | 昵称，仅用于人工定位，可被玩家修改 |
+| `roomId` / `playerId` | 帮助对应房间与临时席位，不能当账号 UID |
+| `connected` / `host` | 当前是否连接、是否房主 |
+
+## 2. 最常用命令
+
+先从 `ghban players` 复制目标的真实 UID 和 IP，替换示例里的 `ACCOUNT_UID` 和 `203.0.113.10`。示例 IP 是文档专用地址，不是实际玩家。
+
+### UID + IP 双重封禁（推荐用于已确认的作弊账号）
+
+```sh
+# 先展示将执行的操作；不会封禁。
+ghban ban --uid 'ACCOUNT_UID' --ip '203.0.113.10' --reason '确认作弊'
+
+# 永久封禁，同时保存私密回执；回执文件名须未被使用。
+ghban ban --uid 'ACCOUNT_UID' --ip '203.0.113.10' --reason '确认作弊' \
+  --apply --receipt /root/ban-20261122-001.json
+
+ghban bans
+```
+
+双封是**两个独立限制，命中任意一个就拒绝入场**：该 UID 换 IP 仍不能进入；该 IP 换 UID 也不能进入。所有当前匹配连接会立即移出房间，房主自动转移，空位沿用原有补位流程。仅正常玩家被保留的房间会继续运行；无真人房间会清理。
+
+### 只封账号、只封 IP、限时封禁
+
+```sh
+# 只封 UID；改昵称也不能绕过。
+ghban ban --uid 'ACCOUNT_UID' --reason '确认作弊' --apply
+
+# 只封精确 IP。
+ghban ban --ip '203.0.113.10' --reason '此来源持续刷入' --apply
+
+# 双封 24 小时；到期后自动允许，不需要重启或手动清表。
+ghban ban --uid 'ACCOUNT_UID' --ip '203.0.113.10' \
+  --seconds 86400 --reason '确认作弊，封禁一天' --apply
+```
+
+`--seconds 0` 或省略表示永久；`3600` 表示一小时，`86400` 表示一天。重复封同一 UID/IP 会**替换该项的理由与到期时间**；不要无意把永久封禁改成临时封禁。
+
+IP 封禁会影响同一公网出口下的其他账号，包括共享 Wi-Fi、校园网、手机运营商 NAT 或 VPN 出口。先核对 `players` 中同 IP 的玩家；需要控制影响时可先使用临时 IP 封禁。此功能只支持精确 IPv4/IPv6，不支持网段封禁。
+
+### 快速处理 HackBot / HVHRoom 昵称群体
+
+```sh
+# 名称包含匹配，忽略大小写；两个条件为“任一匹配”。
+ghban players --name-contains HackBot --name-contains HVHRoom
+
+# 展示匹配账号及 IP，确认没有误匹配；缺少 UID/IP 时整批停止。
+ghban ban --name-contains HackBot --name-contains HVHRoom \
+  --scope both --reason '确认刷入或作弊'
+
+# 执行本次查询中匹配玩家的双重封禁。
+ghban ban --name-contains HackBot --name-contains HVHRoom \
+  --scope both --reason '确认刷入或作弊' --apply \
+  --receipt /root/ban-20261122-batch-001.json
+```
+
+`--scope both` 为双封；`uid` 为只封账号（昵称批量操作默认值），`ip` 为只封 IP。昵称筛选不能与手填 `--uid/--ip` 混用。预览与执行会分别查询当前玩家，执行前名单可能变化；若要固定目标，请复制 UID/IP 后逐项执行。昵称只用于找到当时在线的标识，不是永久的昵称黑名单，也不会自动封禁未来出现的同名玩家。
+
+### 解除封禁或仅踢出
+
+```sh
+# 解除两个限制。
+ghban unban --uid 'ACCOUNT_UID' --ip '203.0.113.10' --apply
+
+# 只解账号：IP 限制仍在。
+ghban unban --uid 'ACCOUNT_UID' --apply
+
+# 只解 IP：UID 限制仍在。
+ghban unban --ip '203.0.113.10' --apply
+
+# 只踢出，不写入封禁表；玩家可以重新加入。
+ghban kick --uid 'ACCOUNT_UID' --apply
+ghban kick --ip '203.0.113.10' --apply
+```
+
+所有写操作不加 `--apply` 都只展示目标。解除双封时需要明确解除 UID 和 IP 两项；离线账号可直接通过已留存的 UID/IP 操作，不需要等待上线。
+
+## 3. 执行结果与验证
+
+1. 执行输出中 `state: applied` 表示后台已确认；`failed` 表示请求失败；`unknown` 表示连接/响应异常、结果待核对。批量是逐目标执行，不是整批事务，部分成功会返回非零退出码并保留逐项结果。
+2. 用 `ghban bans` 核对 UID 和 IP 各自存在、理由与到期时间正确。永久封禁的 `until` 为零时间 `0001-01-01T00:00:00Z`；查询不列已到期项目。
+3. 用 `ghban players` 核对已无目标连接，正常玩家和房间仍在。双封可能移除同出口其他账号，这是 IP 封禁语义。
+4. 客户端重新加入时，协议应拒绝入场（HTTP 403 或封禁错误事件）。WebTransport、WebRTC、WebSocket 三种入口均受同一规则限制；不需要切换传输或刷新来“激活”封禁。
+5. 请求超时或返回异常时先查 `bans`，工具不会自动重试写请求。回执、玩家列表和封禁表含隐私，保留在服务器私密目录，不上传公共仓库。
+
+## 4. 服务配置与保存位置
+
+配套服务需要：
+
+```text
+GH_ADMIN_TOKEN=<从受限 EnvironmentFile 读取，不写在命令行>
+-ban-file=/var/lib/golden-hour/moderation/bans.json
+-trusted-proxies=156.225.18.250/32
+```
+
+路径以线上 systemd 实际参数为准，不要误用旧示例 `/var/lib/golden-hour/bans.json`。后台令牌为空时管理接口关闭。工具会检查 `capabilities.persistent`；未配置 `-ban-file` 时拒绝执行不能持久保存的封禁和解封。
+
+- 保存采用权限 `600` 临时文件、同步写入和原子替换；一次双封先保存两项，再踢人。保存失败则恢复原有内存状态，并返回 HTTP 500。
+- 使用与旧版相同的 JSON 数组。旧 `uid` 条目保留；新增 `ip` 条目单独存储。双封不是 UID/IP 必须同时命中的组合键。
+- 重启加载封禁表；文件有非法条目时启动报错，避免忽略坏记录后意外放行。不要在服务运行时直接修改或覆盖 JSON，内存不会自动重读。
+- 备份与恢复须保留现有条目、文件所有者和权限。恢复文件需要按发布规程安排重启；日常通过管理接口操作无需重启。包含 IP 的新封禁文件不能交给只支持 UID 的旧二进制使用，回退时需要保留新版本封禁执行能力。
+
+来源 IP 从服务端 socket 或已配置的可信代理链取得，客户端 JSON 中自报的 IP 不生效。代理必须正确覆盖 `X-Forwarded-For`，服务只信任明确配置的代理；不能设为 `0.0.0.0/0` 或 `::/0`。若 `players` 中大家都是代理 IP，先修复来源识别。管理接口禁止封禁已配置代理、游戏公网地址、回环、未指定、组播和广播地址，防止误伤整个入口。IPv4 映射 IPv6（如 `::ffff:203.0.113.10`）会规范为 IPv4，同一 IP 的不同表示不能绕过。
+
+现有 UID 来自客户端协议字段；目前没有 B 站服务端可验证票据。账号/IP 双封是执行工具，不能宣称已解决 UID 伪造；同时换 UID 和 IP 仍可能绕过。
+
+## 5. 管理接口速查
+
+全部接口需要 `Authorization: Bearer <token>`。管理响应不缓存，不开放浏览器跨域；不要把令牌放进 URL、前端包体或分享的请求截图。
+
+| 方法 / 路径 | JSON 内容或返回 |
+| --- | --- |
+| `GET /api/admin/capabilities` | `version: 1`、`targets: ["uid","ip"]`、`dualMatch: "any"`、`persistent` |
+| `GET /api/admin/players` | 私密真人列表；不含断线恢复密钥 |
+| `GET /api/admin/bans` | 当前有效封禁条目数组 |
+| `POST /api/admin/ban` | `{"uid":"ACCOUNT_UID","ip":"203.0.113.10","durationSeconds":0,"reason":"确认作弊"}` |
+| `POST /api/admin/unban` | `{"uid":"ACCOUNT_UID","ip":"203.0.113.10"}` |
+| `POST /api/admin/kick` | `{"uid":"ACCOUNT_UID"}` 或 `{"ip":"203.0.113.10"}`，或同时指定 |
+
+写请求需 `Content-Type: application/json`。`uid/ip` 至少提供一项；未知字段、额外 JSON 对象、非法 IP、负时长或溢出时长均会被拒绝。最大时长为 `9223372036` 秒。成功返回 `{"ok":true}`；解封不存在的条目也可成功（幂等）。
+
+## 6. 本地维护验证
+
+在仓库根目录执行：
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./internal/game ./internal/transport
+python3 -m unittest discover -s ops -p 'test_moderate.py' -v
+```
+
+测试使用虚构 UID 与文档 IP，不连接正式服，也不会修改现有封禁表。
+
+2026-11-22 本地验证：Go 全量测试、vet 和 race 检查通过，工具的 11 项自动测试通过。真实 QUIC、ICE/DTLS/SCTP 与 WebSocket 连接验证了双封踢出、正常玩家保留、房主迁移、重连拒绝及解封后重新加入；快捷工具还对独立 Go 服务实际执行了双封、限时封禁、分别解封和重启持久化验证。代理来源使用本地测试头模拟，全程没有更新或重启正式服。
