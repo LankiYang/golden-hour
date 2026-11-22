@@ -56,7 +56,7 @@ func TestRoomEventsBoundWritesAndReleaseWatcherOnFlushFailure(t *testing.T) {
 	}
 }
 
-func TestProductionEntryRedirectDoesNotBlockGameAPIsOrAssets(t *testing.T) {
+func TestProductionEntryRedirectKeepsOnlyGameAPIsAndTransports(t *testing.T) {
 	const playerURL = "https://www.bilibili.com/toy/golden-hour/index.html"
 	s := New(game.NewHub(nil), Config{Root: "../..", PlayerURL: playerURL, TLS: &tls.Config{}})
 	request := func(method, target string) *httptest.ResponseRecorder {
@@ -64,7 +64,7 @@ func TestProductionEntryRedirectDoesNotBlockGameAPIsOrAssets(t *testing.T) {
 		s.TCP.Handler.ServeHTTP(out, httptest.NewRequest(method, target, nil))
 		return out
 	}
-	for _, target := range []string{"/", "/index.html?from=direct"} {
+	for _, target := range []string{"/", "/index.html?from=direct", "/client/api-config.js", "/assets/maps/catalog.json"} {
 		out := request(http.MethodGet, target)
 		if out.Code != http.StatusTemporaryRedirect || out.Header().Get("Location") != playerURL || out.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("standalone entry was not redirected: %s: %d %q", target, out.Code, out.Header().Get("Location"))
@@ -73,8 +73,24 @@ func TestProductionEntryRedirectDoesNotBlockGameAPIsOrAssets(t *testing.T) {
 	if out := request(http.MethodGet, "/api/health"); out.Code != http.StatusOK {
 		t.Fatalf("health API blocked by entry redirect: %d", out.Code)
 	}
-	if out := request(http.MethodGet, "/client/api-config.js"); out.Code != http.StatusOK {
-		t.Fatalf("runtime asset blocked by entry redirect: %d", out.Code)
+	if out := request(http.MethodGet, "/api/catalog"); out.Code != http.StatusOK {
+		t.Fatalf("catalog API blocked by entry redirect: %d", out.Code)
+	}
+}
+
+func TestRTCOfferRequiresHostedToyOrigin(t *testing.T) {
+	s := New(game.NewHub(nil), Config{Root: "../..", Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
+	for _, origin := range []string{"", "https://attacker.example"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/rtc/offer", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		out := httptest.NewRecorder()
+		s.TCP.Handler.ServeHTTP(out, req)
+		if out.Code != http.StatusForbidden {
+			t.Fatalf("RTC offer from %q was not rejected: %d", origin, out.Code)
+		}
 	}
 }
 

@@ -232,20 +232,21 @@ func TestResumeUpdatesSourceAndPrivateFieldsStayPrivate(t *testing.T) {
 func TestIPKickOfDisconnectedSeatPreservesNewUIDSession(t *testing.T) {
 	h := NewHub(floorWorld())
 	h.RequireUID = true
-	old, _ := joinModerationPlayer(t, h, "", "same-uid", "203.0.113.1")
+	uid := testToyUID("e")
+	old, _ := joinModerationPlayer(t, h, "", uid, "203.0.113.1")
 	h.Disconnect(old)
-	current, currentPeer := joinModerationPlayer(t, h, "", "same-uid", "203.0.113.2")
+	current, currentPeer := joinModerationPlayer(t, h, "", uid, "203.0.113.2")
 	if err := h.BanTargets("", "203.0.113.1", 0, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if currentPeer.closed || h.uidSessions["same-uid"] != 1 {
+	if currentPeer.closed || h.uidSessions[uid] != 1 {
 		t.Fatal("removing old disconnected seat released current session")
 	}
-	if _, err := h.Join(Hello{Create: true, UID: "same-uid", SourceIP: "203.0.113.3"}, &testPeer{}); err == nil {
+	if _, err := h.Join(Hello{Create: true, UID: uid, SourceIP: "203.0.113.3"}, &testPeer{}); err == nil {
 		t.Fatal("duplicate active UID bypassed")
 	}
 	h.Disconnect(current)
-	if h.uidSessions["same-uid"] != 0 {
+	if h.uidSessions[uid] != 0 {
 		t.Fatal("current disconnect did not release session")
 	}
 }

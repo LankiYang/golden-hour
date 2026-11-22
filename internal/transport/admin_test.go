@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/LankiYang/golden-hour/internal/game"
 )
+
+func transportToyUID(letter string) string {
+	return "toid_v1_k01_" + strings.Repeat(letter, 44)
+}
 
 func adminHub() *game.Hub {
 	w := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
@@ -21,7 +26,8 @@ func adminHub() *game.Hub {
 func TestAdminAPIRequiresBearerTokenAndEnforcesUID(t *testing.T) {
 	s := &Server{Hub: adminHub(), config: Config{AdminToken: "secret"}}
 	handler := s.admin(http.MethodPost, s.adminBan)
-	body, _ := json.Marshal(adminBanRequest{UID: "3003", Reason: "hackbot"})
+	uid := transportToyUID("a")
+	body, _ := json.Marshal(adminBanRequest{UID: uid, Reason: "hackbot"})
 	for _, auth := range []string{"", "Bearer wrong", "Basic secret"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/admin/ban", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -40,7 +46,7 @@ func TestAdminAPIRequiresBearerTokenAndEnforcesUID(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("valid ban returned %d: %s", w.Code, w.Body.String())
 	}
-	if _, err := s.Hub.Join(game.Hello{Create: true, UID: "3003"}, testTransportPeer{}); err == nil {
+	if _, err := s.Hub.Join(game.Hello{Create: true, UID: uid}, testTransportPeer{}); err == nil {
 		t.Fatal("admin ban did not block the UID")
 	}
 }

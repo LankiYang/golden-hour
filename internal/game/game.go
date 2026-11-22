@@ -239,6 +239,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	if h.RequireUID && uid == "" {
 		return Binding{}, errors.New("未读取到 B站 Toy SDK UID，请在 B站 Toy 页面登录后重试")
 	}
+	if h.RequireUID && !validToyUID(uid) {
+		return Binding{}, errors.New("B站 Toy 身份格式无效，请从正式 Toy 页面重新登录")
+	}
 	if uid != "" && h.banActiveLocked(uid, time.Now()) {
 		return Binding{}, errors.New("该账号已被封禁")
 	}

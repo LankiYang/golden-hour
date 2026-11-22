@@ -2,9 +2,14 @@ package game
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func testToyUID(letter string) string {
+	return "toid_v1_k01_" + strings.Repeat(letter, 44)
+}
 
 func TestRequireUIDAndResumeIdentity(t *testing.T) {
 	h := NewHub(floorWorld())
@@ -13,24 +18,30 @@ func TestRequireUIDAndResumeIdentity(t *testing.T) {
 		t.Fatal("join without a Toy UID succeeded")
 	}
 	firstPeer := &testPeer{}
-	first, err := h.Join(Hello{Create: true, Name: "Alice", UID: "1001"}, firstPeer)
+	uid := testToyUID("a")
+	first, err := h.Join(Hello{Create: true, Name: "Alice", UID: uid}, firstPeer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Rooms[first.Room].Players[first.ID].UID; got != "1001" {
+	if got := h.Rooms[first.Room].Players[first.ID].UID; got != uid {
 		t.Fatalf("player UID = %q", got)
 	}
-	if _, err := h.Join(Hello{Quick: true, Name: "duplicate", UID: "1001"}, &testPeer{}); err == nil {
+	if _, err := h.Join(Hello{Quick: true, Name: "duplicate", UID: uid}, &testPeer{}); err == nil {
 		t.Fatal("same UID opened a second active seat")
 	}
 	h.Disconnect(first)
-	resumed, err := h.Join(Hello{Room: first.Room, Resume: h.Rooms[first.Room].Players[first.ID].Token, UID: "1001"}, &testPeer{})
+	resumed, err := h.Join(Hello{Room: first.Room, Resume: h.Rooms[first.Room].Players[first.ID].Token, UID: uid}, &testPeer{})
 	if err != nil || resumed.ID != first.ID {
 		t.Fatalf("same UID resume failed: %+v %v", resumed, err)
 	}
 	h.Disconnect(resumed)
-	if _, err := h.Join(Hello{Room: first.Room, Resume: firstToken(h, first), UID: "other"}, &testPeer{}); err == nil {
+	if _, err := h.Join(Hello{Room: first.Room, Resume: firstToken(h, first), UID: testToyUID("b")}, &testPeer{}); err == nil {
 		t.Fatal("resume with a different UID succeeded")
+	}
+	for _, invalid := range []string{"919191", uid + "-bot", "toid_v1_k01_short"} {
+		if _, err := h.Join(Hello{Create: true, UID: invalid}, &testPeer{}); err == nil {
+			t.Fatalf("non-Toy UID %q entered a protected server", invalid)
+		}
 	}
 }
 
@@ -48,11 +59,12 @@ func TestBanKicksCurrentUIDAndPersists(t *testing.T) {
 	h.RequireUID = true
 	h.banFile = filepath.Join(t.TempDir(), "bans.json")
 	peer := &testPeer{}
-	binding, err := h.Join(Hello{Create: true, UID: "2002"}, peer)
+	uid := testToyUID("c")
+	binding, err := h.Join(Hello{Create: true, UID: uid}, peer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.BanFor("2002", time.Hour, "作弊"); err != nil {
+	if err := h.BanFor(uid, time.Hour, "作弊"); err != nil {
 		t.Fatal(err)
 	}
 	if !peer.closed {
@@ -63,13 +75,13 @@ func TestBanKicksCurrentUIDAndPersists(t *testing.T) {
 			t.Fatal("banned player remained in the room")
 		}
 	}
-	if _, err := h.Join(Hello{Create: true, UID: "2002"}, &testPeer{}); err == nil {
+	if _, err := h.Join(Hello{Create: true, UID: uid}, &testPeer{}); err == nil {
 		t.Fatal("banned UID joined")
 	}
-	if err := h.Unban("2002"); err != nil {
+	if err := h.Unban(uid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Join(Hello{Create: true, UID: "2002"}, &testPeer{}); err != nil {
+	if _, err := h.Join(Hello{Create: true, UID: uid}, &testPeer{}); err != nil {
 		t.Fatalf("unbanned UID could not join: %v", err)
 	}
 	loaded := NewHub(floorWorld())
@@ -103,21 +115,22 @@ func TestRemovingDisconnectedUIDReleasesSessionSlot(t *testing.T) {
 	h := NewHub(floorWorld())
 	h.RequireUID = true
 	peer := &testPeer{}
-	binding, err := h.Join(Hello{Create: true, UID: "4004"}, peer)
+	uid := testToyUID("d")
+	binding, err := h.Join(Hello{Create: true, UID: uid}, peer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.Disconnect(binding)
-	if got := h.uidSessions["4004"]; got != 0 {
+	if got := h.uidSessions[uid]; got != 0 {
 		t.Fatalf("disconnected UID session count = %d, want 0", got)
 	}
-	if err := h.BanFor("4004", time.Hour, "hackbot"); err != nil {
+	if err := h.BanFor(uid, time.Hour, "hackbot"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Unban("4004"); err != nil {
+	if err := h.Unban(uid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Join(Hello{Create: true, UID: "4004"}, &testPeer{}); err != nil {
+	if _, err := h.Join(Hello{Create: true, UID: uid}, &testPeer{}); err != nil {
 		t.Fatalf("unbanned disconnected UID could not rejoin: %v", err)
 	}
 }
