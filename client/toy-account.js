@@ -76,13 +76,13 @@ function cloudComponents(data) {
 }
 function errorText(stage, error) {
   if (error?.type === "not_logged_in" || error?.code === -101)
-    return "请先登录 B站，再同步 Toy 身份；仍可继续单人训练。";
+    return "请先登录 B站并授权 Toy 身份，完成后才能开始游戏。";
   if (error?.type === "http_error" && String(error?.message || "").includes("getUserProfile is unauthorized"))
-    return "Toy 身份未获授权，请登录 B站并确认平台授权；仍可继续单人训练。";
+    return "Toy 身份未获授权，请登录 B站并确认平台授权后重试。";
   if (error?.type === "user_denied")
-    return "未授权 Toy 身份，可继续单人训练；匿名击杀不计入排行榜。";
+    return "未授权 Toy 身份，完成 B站登录与授权后才能开始游戏。";
   if (String(error?.message || "").includes("toy id not available"))
-    return "Toy 平台未提供当前作品上下文，身份和云档暂不可用；可继续单人训练，正式 Toy 页面登录后重试。";
+    return "Toy 平台未提供当前作品上下文，请从正式 B站 Toy 页面打开并登录后重试。";
   // SDK errors can contain account or cloud payloads. Only expose the numeric code.
   const raw = error?.code ?? error?.errorCode;
   const code = /^\d{1,9}$/.test(String(raw)) ? `（错误码 ${raw}）` : "";
@@ -128,7 +128,7 @@ export class ToyAccount extends EventTarget {
     this._locks = locks;
     this._window = window;
     this._document = document;
-    this._state = Object.freeze({ status: "anonymous", authenticated: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "匿名游玩不计入排行榜。" });
+    this._state = Object.freeze({ status: "anonymous", authenticated: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "登录并授权 B站身份后开始游戏。" });
     this._queue = Promise.resolve();
     this._prepare = null;
     this._authorization = null;
@@ -238,7 +238,7 @@ export class ToyAccount extends EventTarget {
         this._scoreWritable = score === true;
         this._prepared = true;
         this._change({ status: "anonymous", sync: this._writable ? "idle" : "readonly",
-          message: this._writable ? "匿名游玩不计入排行榜。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
+          message: this._writable ? "登录并授权 B站身份后开始游戏。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
         this._change({ status: "anonymous", sync: "error", message: errorText("Toy SDK 连接或能力检测", error) });
       }

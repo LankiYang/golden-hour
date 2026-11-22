@@ -31,6 +31,8 @@ type Hello struct {
 	Difficulty string `json:"difficulty"`
 	MapID      string `json:"mapId"`
 	ModeID     string `json:"modeId"`
+	// SourceIP is set by the transport, never by client JSON.
+	SourceIP string `json:"-"`
 }
 type Command struct {
 	Type   string  `json:"type"`
@@ -71,6 +73,7 @@ type Player struct {
 	ID                                                           uint32
 	Name                                                         string
 	UID                                                          string
+	SourceIP                                                     string
 	Team                                                         int
 	Token                                                        string
 	Peer                                                         Peer
@@ -130,6 +133,7 @@ type Hub struct {
 	lobby       map[string]RoomSummary
 	watchers    map[chan struct{}]struct{}
 	bans        map[string]BanEntry
+	ipBans      map[string]BanEntry
 	uidSessions map[string]int
 	banFile     string
 }
@@ -228,11 +232,18 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		return Binding{}, err
 	}
 	h.ensureIdentityState()
+	sourceIP, err := NormalizeIP(hello.SourceIP)
+	if err != nil {
+		return Binding{}, err
+	}
 	if h.RequireUID && uid == "" {
 		return Binding{}, errors.New("未读取到 B站 Toy SDK UID，请在 B站 Toy 页面登录后重试")
 	}
 	if uid != "" && h.banActiveLocked(uid, time.Now()) {
 		return Binding{}, errors.New("该账号已被封禁")
+	}
+	if h.ipBanActiveLocked(sourceIP, time.Now()) {
+		return Binding{}, errors.New("该 IP 已被封禁")
 	}
 	if hello.Resume == "" && uid != "" && h.uidSessions[uid] > 0 {
 		return Binding{}, errors.New("该账号已有连接，请先恢复或退出原有会话")
@@ -267,6 +278,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				}
 				p.Generation++
 				p.Peer = peer
+				p.SourceIP = sourceIP
 				p.Disconnected = time.Time{}
 				p.Input = Input{}
 				p.AI = nil
@@ -351,7 +363,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 	}
 	h.nextID++
-	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
+	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
 	room.Players[p.ID] = p
 	if uid != "" {
 		h.uidSessions[uid]++
@@ -424,8 +436,8 @@ func (h *Hub) Disconnect(b Binding) {
 	if p == nil {
 		return
 	}
-	p.Peer = nil
 	h.releaseUIDSessionLocked(p)
+	p.Peer = nil
 	p.Disconnected = time.Now()
 	p.Input = Input{}
 	h.migrate(r)

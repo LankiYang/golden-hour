@@ -28,15 +28,15 @@ import (
 )
 
 type Config struct {
-	Addr, HTTPAddr, PublicURL, Root, CertHash string
-	Dev, Grayharbor                           bool
-	AdminToken, BanFile                       string
-	RequireUID                                bool
-	TrustedProxies                            []netip.Prefix
-	TLS                                       *tls.Config
-	Origins                                   []string
-	RTCAddr, RTCPublicIP                      string
-	ICEServers                                []webrtc.ICEServer
+	Addr, HTTPAddr, PublicURL, PlayerURL, Root, CertHash string
+	Dev, Grayharbor                                      bool
+	AdminToken, BanFile                                  string
+	RequireUID                                           bool
+	TrustedProxies                                       []netip.Prefix
+	TLS                                                  *tls.Config
+	Origins                                              []string
+	RTCAddr, RTCPublicIP                                 string
+	ICEServers                                           []webrtc.ICEServer
 }
 type Server struct {
 	Hub           *game.Hub
@@ -105,6 +105,10 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/ban", s.admin(http.MethodPost, s.adminBan))
 	mux.HandleFunc("/api/admin/unban", s.admin(http.MethodPost, s.adminUnban))
 	mux.HandleFunc("/api/admin/bans", s.admin(http.MethodGet, s.adminBans))
+	mux.HandleFunc("/api/admin/players", s.admin(http.MethodGet, s.adminPlayers))
+	mux.HandleFunc("/api/admin/capabilities", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		s.json(w, game.Event{"version": 1, "targets": []string{"uid", "ip"}, "dualMatch": "any", "persistent": hub.BansPersistent()})
+	}))
 	assets, err := loadStatic(c.Root, c.Grayharbor)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
@@ -113,6 +117,11 @@ func New(hub *game.Hub, c Config) *Server {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		if c.PlayerURL != "" && (r.URL.Path == "/" || r.URL.Path == "/index.html") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, c.PlayerURL, http.StatusTemporaryRedirect)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
@@ -130,7 +139,15 @@ func (s *Server) json(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func (s *Server) admitHello(hello game.Hello, remote string) (func(), error) {
+func (s *Server) admitHello(hello *game.Hello, remote string) (func(), error) {
+	ip, err := game.NormalizeIP(remoteIP(remote))
+	if err != nil || ip == "" {
+		return nil, errors.New("无法识别连接来源 IP")
+	}
+	hello.SourceIP = ip
+	if s.Hub.IPBanned(ip) {
+		return nil, errors.New("该 IP 已被封禁")
+	}
 	if s.admission == nil {
 		s.admission = newAdmissionControl()
 	}
@@ -184,6 +201,7 @@ func (s *Server) api(method string, next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) admin(method string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if s.config.AdminToken == "" {
 			http.Error(w, "admin API disabled", http.StatusNotFound)
 			return
@@ -205,10 +223,12 @@ func (s *Server) admin(method string, next http.HandlerFunc) http.HandlerFunc {
 
 type adminUIDRequest struct {
 	UID string `json:"uid"`
+	IP  string `json:"ip"`
 }
 
 type adminBanRequest struct {
 	UID             string `json:"uid"`
+	IP              string `json:"ip"`
 	DurationSeconds int64  `json:"durationSeconds"`
 	Reason          string `json:"reason"`
 }
@@ -219,8 +239,12 @@ func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
 		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("只允许一个 JSON 对象")
 	}
 	return nil
 }
@@ -231,7 +255,11 @@ func (s *Server) adminKick(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.Hub.Kick(req.UID, "管理员已将你移出房间"); err != nil {
+	if err := s.validateModerationIP(req.IP); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Hub.KickTargets(req.UID, req.IP, "管理员已将你移出房间"); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -244,12 +272,16 @@ func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.DurationSeconds < 0 {
-		http.Error(w, "durationSeconds 不能为负数", http.StatusBadRequest)
+	if req.DurationSeconds < 0 || req.DurationSeconds > int64(math.MaxInt64)/int64(time.Second) {
+		http.Error(w, "durationSeconds 超出范围", http.StatusBadRequest)
 		return
 	}
-	if err := s.Hub.BanFor(req.UID, time.Duration(req.DurationSeconds)*time.Second, req.Reason); err != nil {
+	if err := s.validateModerationIP(req.IP); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Hub.BanTargets(req.UID, req.IP, time.Duration(req.DurationSeconds)*time.Second, req.Reason); err != nil {
+		adminBanError(w, err)
 		return
 	}
 	s.json(w, game.Event{"ok": true})
@@ -261,8 +293,8 @@ func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.Hub.Unban(req.UID); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err := s.Hub.UnbanTargets(req.UID, req.IP); err != nil {
+		adminBanError(w, err)
 		return
 	}
 	s.json(w, game.Event{"ok": true})
@@ -270,6 +302,41 @@ func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminBans(w http.ResponseWriter, r *http.Request) {
 	s.json(w, s.Hub.Bans())
+}
+
+func (s *Server) adminPlayers(w http.ResponseWriter, r *http.Request) {
+	s.json(w, s.Hub.AdminPlayers())
+}
+
+func adminBanError(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, game.ErrBanPersistence) {
+		status = http.StatusInternalServerError
+	}
+	http.Error(w, err.Error(), status)
+}
+
+// Do not mistake a shared proxy or the game host itself for an abusive client.
+func (s *Server) validateModerationIP(value string) error {
+	ip, err := game.NormalizeIP(value)
+	if err != nil || ip == "" {
+		return err
+	}
+	addr := netip.MustParseAddr(ip)
+	for _, prefix := range s.config.TrustedProxies {
+		if prefix.Contains(addr) {
+			return errors.New("不能封禁可信代理地址")
+		}
+	}
+	if u, err := url.Parse(s.config.PublicURL); err == nil {
+		if ownIP, _ := game.NormalizeIP(u.Hostname()); ownIP != "" && ownIP == ip {
+			return errors.New("不能封禁游戏服务器地址")
+		}
+	}
+	if ownIP, _ := game.NormalizeIP(s.config.RTCPublicIP); ownIP != "" && ownIP == ip {
+		return errors.New("不能封禁游戏服务器地址")
+	}
+	return nil
 }
 func (s *Server) originOK(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
@@ -504,6 +571,9 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
+	if s.rejectBannedIP(w, r) {
+		return
+	}
 	if s.sessions.Add(1) > 256 {
 		s.sessions.Add(-1)
 		http.Error(w, "server busy", http.StatusServiceUnavailable)
@@ -532,7 +602,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	if len(scanner.Bytes()) > 2048 || json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Type != "hello" {
 		return
 	}
-	releaseAdmission, err := s.admitHello(hello, s.clientAddress(r))
+	releaseAdmission, err := s.admitHello(&hello, s.clientAddress(r))
 	if err != nil {
 		stream.SetWriteDeadline(time.Now().Add(time.Second))
 		json.NewEncoder(stream).Encode(game.Event{"type": "error", "message": err.Error()})

@@ -89,6 +89,9 @@ func (s *Server) connectSocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
+	if s.rejectBannedIP(w, r) {
+		return
+	}
 	if s.sessions.Add(1) > 256 {
 		s.sessions.Add(-1)
 		http.Error(w, "server busy", http.StatusServiceUnavailable)
@@ -118,7 +121,7 @@ func (s *Server) connectSocket(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(data, &hello) != nil || hello.Type != "hello" {
 		return
 	}
-	releaseAdmission, err := s.admitHello(hello, s.clientAddress(r))
+	releaseAdmission, err := s.admitHello(&hello, s.clientAddress(r))
 	if err != nil {
 		reject, release := context.WithTimeout(ctx, time.Second)
 		defer release()

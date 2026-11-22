@@ -3,7 +3,7 @@
 export function installToyMenus({ account, engine, progression, access }) {
   const { ctx } = engine;
   const menus = ctx.hud.menus;
-  let returnPage = "main", attempted = false, authorizing = false, rankBusy = false;
+  let returnPage = "main", attempted = false, authorization = null, rankBusy = false;
   const profile = document.createElement("div");
   profile.className = "toy-profile";
   profile.innerHTML = `<span data-toy-save-state role="status">本地试玩</span><button class="btn" data-nav data-act="toy-profile-action">同步 B站身份</button>`;
@@ -56,37 +56,38 @@ export function installToyMenus({ account, engine, progression, access }) {
     const name = account.playerName;
     engine.player.name = name;
     setText("[data-toy-name]", name);
-    setText("[data-toy-summary]", state.authenticated ? `Toy 身份 · 累计 ${state.total} 击杀` : "匿名试玩 · 不计入排行榜");
+    setText("[data-toy-summary]", state.authenticated ? `Toy 身份 · 累计 ${state.total} 击杀` : "尚未登录 · 暂不能开始游戏");
     for (const mode of ["total", "online", "training"]) setText(`[data-toy-${mode}]`, String(state[mode] || 0));
-    setText("#toy-account-status", state.message || (state.authenticated ? "已读取 Toy 身份。" : "开始游玩时尝试读取 Toy 昵称；不授权也可匿名试玩。"));
-    for (const button of menus.root.querySelectorAll('[data-act="toy-authorize"]')) button.disabled = authorizing || engine.active;
+    setText("#toy-account-status", state.message || (state.authenticated ? "已读取 Toy 身份。" : "开始游戏前需要登录并授权 B站身份。"));
+    for (const button of menus.root.querySelectorAll('[data-act="toy-authorize"]')) button.disabled = authorization !== null || engine.active;
     for (const button of menus.root.querySelectorAll('[data-act="toy-sync"]')) button.disabled = !state.authenticated || state.sync === "syncing";
     setText("#pcard .pc-k", (account.isToy ? "TOY 干员 · " : "干员档案 · ") + name);
     const card = menus.pages.main.querySelector("#pcard");
     if (card && profile.parentNode !== card) card.append(profile);
     const labels = { loading: "正在恢复云档…", pending: "成长进度待同步", synced: "成长云档已同步", readonly: "当前环境只读", error: "云档同步失败" };
-    setText("[data-toy-save-state]", state.authenticated ? (state.sync === "error" ? "云档同步失败，请重试" : labels[state.progressSync] || "正在读取成长云档…") : "本地试玩 · 未同步云档");
+    setText("[data-toy-save-state]", state.authenticated ? (state.sync === "error" ? "云档同步失败，请重试" : labels[state.progressSync] || "正在读取成长云档…") : "未登录 · 云档未同步");
     const button = profile.querySelector("button");
     button.hidden = !account.isToy;
     button.textContent = state.authenticated ? "同步云档" : "同步 B站身份";
-    button.disabled = authorizing || state.sync === "syncing" || engine.active;
+    button.disabled = authorization !== null || state.sync === "syncing" || engine.active;
     page.querySelector('[data-act="toy-import-progress"]').hidden = !state.authenticated || state.status !== "ready" || !progression?.hasLegacy;
   }
-  async function authorize({ explicit = false } = {}) {
-    if (!account.isToy) return account.state;
-    if (engine.active || authorizing || (!explicit && (attempted || account.state.authenticated))) return account.state;
+  function authorize({ explicit = false } = {}) {
+    if (!account.isToy || engine.active) return Promise.resolve(account.state);
+    if (authorization) return authorization;
+    if (!explicit && (attempted || account.state.authenticated)) return Promise.resolve(account.state);
     attempted = true;
-    authorizing = true;
-    render();
-    try {
+    authorization = (async () => {
       await account.prepare();
       const result = await account.authorize();
       await access?.check();
       return result;
-    } finally {
-      authorizing = false;
+    })().finally(() => {
+      authorization = null;
       render();
-    }
+    });
+    render();
+    return authorization;
   }
   async function ranks(refresh = false) {
     if (rankBusy) return;

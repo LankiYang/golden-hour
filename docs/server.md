@@ -89,7 +89,11 @@ B 站网络修复预览为 <https://www.bilibili.com/toy/preview/author_fT576s92
 
 ## UID 入场与反作弊管理
 
-生产服务默认使用 `-require-uid=true`。联机客户端必须先由 B 站 Toy SDK `getUserProfile()` 读取 SDK 账号标识，再把它作为 `hello.uid` 发送；当前 SDK 若没有单独的 `uid` / `mid` 字段，就使用同一 profile 返回的 `toyOpenId`。缺少 SDK 账号标识的握手会被拒绝。Go 服务不会把昵称当账号，也不接受玩家输入框、URL 或本地存储里的 UID。当前协议仍是客户端携带字段，服务端只能校验格式、会话一致性和封禁状态；要阻止自写客户端伪造 UID，需要接入 B 站签发票据或后端验证接口。
+账号/IP 双重封禁、在线 UID/IP 查询、批量处理、限时封禁、解除和验证步骤见 [玩家封禁操作手册](moderation.md)。配套新接口的部署状态以该手册为准；不要将旧版 UID 接口误当成已支持 IP 封禁。
+
+生产服务默认使用 `-require-uid=true`。联机大厅、公开房间、快速加入、创建房间和单人训练开始前都必须由 B 站 Toy SDK `getUserProfile()` 完成账号授权。联机客户端把 SDK 账号标识作为 `hello.uid` 发送；当前 SDK 若没有单独的 `uid` / `mid` 字段，就使用同一 profile 返回的 `toyOpenId`。缺少 SDK 账号标识的握手会被拒绝。Go 服务不会把昵称当账号，也不接受玩家输入框、URL 或本地存储里的 UID。当前协议仍是客户端携带字段，服务端只能校验格式、会话一致性和封禁状态；要阻止自写客户端伪造 UID，需要接入 B 站签发票据或后端验证接口。
+
+生产模式同时把独立网页入口 `/` 与 `/index.html` 重定向到 `https://www.bilibili.com/toy/golden-hour/index.html`。服务器端口只保留联机 API、传输与资源服务，玩家必须从 B 站 Toy 页面进入并完成资料授权；本地开发证书模式不启用该重定向。
 
 管理员接口仅在设置 `-admin-token`（或 `GH_ADMIN_TOKEN`）时启用，均使用 `Authorization: Bearer <token>`：
 
@@ -100,7 +104,7 @@ POST /api/admin/unban  {"uid":"123"}
 GET  /api/admin/bans
 ```
 
-`ban` 会立即关闭该 UID 的连接、移出房间并持久化到 `-ban-file /path/bans.json`；`durationSeconds: 0` 表示永久封禁。管理员接口不开放 CORS，令牌不能写入 Toy 前端。握手边缘还按 IP 限制活跃连接数（当前每 IP 32 条），并对 IP 与 UID 的入场请求限速；这只能降低灌满房间的成本，不能代替 UID 票据校验。
+`ban` 会立即关闭目标连接、移出房间并持久化到 `-ban-file /path/bans.json`；`durationSeconds: 0` 表示永久封禁。配套新版本还支持 `ip` 字段、UID/IP 独立双封和私密玩家查询，完整命令见 [操作手册](moderation.md)。管理员接口不开放 CORS，令牌不能写入 Toy 前端。握手边缘还按 IP 限制活跃连接数（当前每 IP 32 条），并对 IP 与 UID 的入场请求限速；这只能降低灌满房间的成本，不能代替 UID 票据校验。
 
 正式备用入口 156.225.18.250 必须覆盖 X-Forwarded-For 为 remote_addr，Go 以 -trusted-proxies=156.225.18.250/32 仅信任这一台代理。直连转发头忽略；可信链从右向左解析，畸形或超长头回退 socket 地址。WT、RTC、WebSocket 统一处理，避免备用入口所有玩家共享限流桶，同时阻止终端伪造来源。
 
@@ -182,7 +186,7 @@ SDK profile 读取稳定 UID 并在 `hello` 中发送；独立页面、昵称、
 
 ```text
 -admin-token=<bearer token>   或 GH_ADMIN_TOKEN
--ban-file=/var/lib/golden-hour/bans.json
+-ban-file=/var/lib/golden-hour/moderation/bans.json
 ```
 
 管理员接口使用 `Authorization: Bearer <token>`：

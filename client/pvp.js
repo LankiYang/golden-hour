@@ -12,6 +12,7 @@ import { MapPicker } from './maps/map-picker.js';
 import { loadTrainingCatalog, loadTrainingMap } from './maps/training-catalog.js';
 import { prepareTrainingWorld } from './maps/training-world.js';
 import { ToyAccount } from "./toy-account.js";
+import { requireToyIdentity } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
 import { installToyMenus } from "./toy-menu.js";
@@ -32,6 +33,7 @@ let lastRosterAt = 0;
 let joinGeneration = 0;
 let room = null,
   busy = false,
+  identityAuthBusy = false,
   returnPage = null;
 let roomGeometryReady = false,
   latestSnapshot = null,
@@ -245,7 +247,14 @@ function releaseTraining() {
 
 async function startTraining() {
   const map = trainingPicker.selected;
-  if (!map || trainingRequest || room || busy) return;
+  if (!map || trainingRequest || room || busy || identityAuthBusy) return;
+  label('training-status', '正在确认 B站登录状态并等待授权…');
+  try {
+    await authorizePlayer();
+  } catch (failure) {
+    label('training-status', failure.message);
+    return;
+  }
   label('training-status', '');
   ctx.audio.init();
   if (map.clientScene === 'hotel') {
@@ -462,6 +471,38 @@ function openRoom() {
   renderRoom();
   void ensureCatalog().catch(() => {});
 }
+async function authorizePlayer() {
+  identityAuthBusy = true;
+  setJoinBusy();
+  if (!trainingRequest) {
+    trainingPicker.setDisabled(true);
+    $('training-start').disabled = true;
+  }
+  try {
+    return await requireToyIdentity({ account, authorize: toyMenus.authorize });
+  } finally {
+    identityAuthBusy = false;
+    setJoinBusy();
+    if (!trainingRequest) {
+      trainingPicker.setDisabled(false);
+      $('training-start').disabled = false;
+    }
+  }
+}
+async function openOnlineLobby() {
+  if (room || engine.active) return openRoom();
+  openRoom();
+  visible("online-error", false);
+  status("正在确认 B站登录状态并等待授权…");
+  try {
+    await authorizePlayer();
+    visible("online-error", false);
+    status("B站身份已确认。请选择房间、快速加入或创建房间。");
+  } catch (failure) {
+    error(failure.message);
+    status("登录并授权 B站身份后才能进入联机房间。点击加入或创建可再次授权。");
+  }
+}
 function resume(drag = false) {
   if (!inMatch()) return openRoom();
   engine.lastUpdateAt = null;
@@ -494,13 +535,13 @@ async function command(value) {
 }
 function setJoinBusy() {
   for (const id of ['online-quick', 'online-create'])
-    $(id).disabled = busy || !onlinePicker.selected;
+    $(id).disabled = busy || identityAuthBusy || !onlinePicker.selected;
   $('online-refresh').disabled = busy;
   $('online-coop-select').disabled = busy;
   $('online-mode-select').disabled = busy || $('online-mode-select').options.length < 2;
   onlinePicker.setDisabled(busy);
   for (const button of $("online-list").querySelectorAll("button"))
-    button.disabled = busy || button.dataset.joinable !== "true";
+    button.disabled = busy || identityAuthBusy || button.dataset.joinable !== "true";
 }
 function disposeAdapter(cleanup) {
   if (typeof cleanup !== "function") return;
@@ -625,7 +666,7 @@ function renderDirectory({ state, rooms, message, trustURL }) {
     button.dataset.nav = "";
     button.dataset.act = "online-room:" + summary.room;
     button.dataset.joinable = String(summary.joinable);
-    button.disabled = busy || !summary.joinable;
+    button.disabled = busy || identityAuthBusy || !summary.joinable;
     button.textContent = summary.joinable ? "加入战场 ›" : "真人已满";
     entry.append(info, button);
     list.append(entry);
@@ -648,12 +689,8 @@ async function join(mode, roomID) {
     net.checkSupport();
     // Do not capture the pointer over a Toy authorization dialog.
     if (mode === "quick" && (!account.isToy || account.state.authenticated)) engine.prepareDeployment();
-    await toyMenus.authorize();
+    const uid = await authorizePlayer();
     if (generation !== joinGeneration) return;
-    // Online identity must be an account identifier returned by the B站 Toy SDK.
-    // Current Toy SDK builds expose it as toyOpenId when no uid/mid is present.
-    const uid = account.onlineIdentityKey;
-    if (!uid) throw Error("B站 Toy SDK 未返回 UID，暂不能联机；请在 B站 Toy 页面登录并授权后重试。单人训练仍可使用。");
     matchLoading.begin(mode === 'listed' ? '正在获取房间地图' : onlinePicker.selected?.name,
       mode === 'listed' ? '' : $('online-mode-select').selectedOptions[0]?.textContent);
     if (mode === "quick" && !engine.deploymentRequested) engine.prepareDeployment();
@@ -761,13 +798,8 @@ async function leave() {
   status("已退出房间。空位由人机接替。");
 }
 const actions = {
-  online: () => {
-    // A slow Toy profile or cloud request must not block the room directory.
-    void toyMenus.authorize().catch((error) => console.warn("Toy authorization failed", error?.name));
-    openRoom();
-  },
+  online: () => void openOnlineLobby(),
   training: () => {
-    void toyMenus.authorize().catch(failure => console.warn('Toy authorization failed', failure?.name));
     if (room || busy) void leave().then(openTraining);
     else openTraining();
   },
@@ -985,4 +1017,4 @@ engine.addEventListener("lock", ({ detail: locked }) => {
 if (multiplayerEnabled) setInterval(() => {
   if (net.writer) command({ type: "ping", nonce: performance.now() });
 }, 1500);
-if (multiplayerEnabled && query.has("pvp")) openRoom();
+if (multiplayerEnabled && query.has("pvp")) void openOnlineLobby();

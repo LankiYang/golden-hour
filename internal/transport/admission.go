@@ -38,10 +38,22 @@ func newAdmissionControl() *admissionControl {
 }
 
 func remoteIP(remote string) string {
+	remote = strings.TrimSpace(remote)
 	if host, _, err := net.SplitHostPort(remote); err == nil && host != "" {
-		return host
+		remote = host
 	}
-	return strings.TrimSpace(remote)
+	if ip, err := netip.ParseAddr(remote); err == nil {
+		return ip.Unmap().String()
+	}
+	return remote
+}
+
+func (s *Server) rejectBannedIP(w http.ResponseWriter, r *http.Request) bool {
+	if s.Hub.IPBanned(remoteIP(s.clientAddress(r))) {
+		http.Error(w, "该 IP 已被封禁", http.StatusForbidden)
+		return true
+	}
+	return false
 }
 
 // Forwarded headers are trusted only from explicitly configured proxy peers.
