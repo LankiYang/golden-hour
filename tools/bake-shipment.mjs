@@ -11,9 +11,10 @@ import { installCanvasEnvironment } from './map-source/canvas-env.mjs';
 import { compressGlb } from './map-source/compress-glb.mjs';
 import { shipmentSky } from './map-source/shipment-sky.mjs';
 import { shipmentLighting } from './map-source/shipment-lighting.mjs';
+import { shipmentAtmosphere, shipmentExterior } from './map-source/shipment-exterior.mjs';
 import { shipmentLayout, shipmentBounds, referencePoint, groundNavigation } from './map-source/shipment.mjs';
 import { World, motion, SPRINT } from '../client/simulation.js';
-const version='2';
+const version='3';
 const root=path.resolve(import.meta.dirname,'..'),out=path.join(root,'assets/maps/shipment',version);
 installCanvasEnvironment();globalThis.self=globalThis;globalThis.ProgressEvent=class{constructor(type,props){Object.assign(this,props);}};
 globalThis.createImageBitmap=async blob=>{const im=await loadImage(Buffer.from(await blob.arrayBuffer()));const c=createCanvas(im.width,im.height);c.getContext('2d').drawImage(im,0,0);return c;};
@@ -23,8 +24,8 @@ const reference=JSON.parse(await read('docs/plans/shipment-layout-reference.json
 const libraryBytes=await read('tools/map-source/port-prefabs/library.glb');
 const library=(await new GLTFLoader().parseAsync(libraryBytes.buffer.slice(libraryBytes.byteOffset,libraryBytes.byteOffset+libraryBytes.byteLength),'')).scene;
 const scene=new T.Scene();scene.name='shipment';
-scene.userData.ghEnvironment='outdoor';scene.userData.ghHemisphere={sky:[.64,.73,.84],ground:[.26,.25,.23],intensity:.85};
-scene.userData.ghLighting={sky:'shipment-sky',sun:'shipment-sun',environmentIntensity:.85,viewIntensity:1.05,filteredShadows:true};
+scene.userData.ghEnvironment='outdoor';scene.userData.ghHemisphere={sky:shipmentAtmosphere.sky,ground:shipmentAtmosphere.ground,intensity:shipmentAtmosphere.hemisphere};
+scene.userData.ghLighting={sky:'shipment-sky',sun:'shipment-sun',environmentIntensity:shipmentAtmosphere.environmentIntensity,viewIntensity:shipmentAtmosphere.viewIntensity,filteredShadows:true};
 const colliders=[],records=[],roofDressing=[],buckets=new Map(),materials=new Map();
 const bounds=shipmentBounds,layout=shipmentLayout(reference);
 function material(m){
@@ -137,7 +138,7 @@ line([[15.4,-8.6],[10.3,-8.6],[6.4,-6.2]],'rgba(202,207,199,.45)',.10,[.8,.4]);
 for(const [x,z,w,d] of [[-12.8,-9.6,3.2,1.0],[12.5,9.4,3.8,1.1],[-8.4,8.8,2.3,.65],[8.2,-8.8,2.3,.65]]){ctx.fillStyle='rgba(28,34,36,.36)';ctx.fillRect(gx(x),gz(z),gx(x+w)-gx(x),gz(z+d)-gz(z));rough.fillStyle='#858585';rough.fillRect(gx(x),gz(z),gx(x+w)-gx(x),gz(z+d)-gz(z));}
 // Irregular puddles and oil patches read at player height without reflections.
 for(let i=0;i<21;i++){const x=groundBounds.minX+random()*(groundBounds.maxX-groundBounds.minX),z=groundBounds.minZ+random()*(groundBounds.maxZ-groundBounds.minZ),w=.35+random()*2.1,d=.18+random()*1.05;ctx.save();ctx.translate(gx(x),gz(z));ctx.rotate(random()*Math.PI);ctx.fillStyle=i%3?'rgba(23,38,45,.22)':'rgba(15,20,22,.18)';ctx.beginPath();ctx.ellipse(0,0,gx(w)-gx(0),gz(d)-gz(0),0,0,Math.PI*2);ctx.fill();ctx.restore();rough.save();rough.translate(gx(x),gz(z));rough.fillStyle='#777777';rough.beginPath();rough.ellipse(0,0,gx(w)-gx(0),gz(d)-gz(0),0,0,Math.PI*2);rough.fill();rough.restore();}
-const lighting=shipmentLighting(colliders,groundBounds,[30,50,20]);lighting.shadeGround(ctx);
+const lighting=shipmentLighting(colliders,groundBounds,shipmentAtmosphere.sun);lighting.shadeGround(ctx);
 const texture=new T.CanvasTexture(canvas);texture.name='shipment-baked-asphalt';texture.colorSpace=T.SRGBColorSpace;
 const roughnessMap=new T.CanvasTexture(roughness);roughnessMap.name='shipment-asphalt-roughness';
 const terrain=new T.MeshStandardMaterial({map:texture,normalMap:lighting.normalMap,roughnessMap,roughness:.92,metalness:.06});terrain.normalScale.setScalar(.32);terrain.name='shipment-baked-asphalt';
@@ -155,10 +156,11 @@ for(const [name,x,z,yaw]of props)prefab(name,referencePoint(x,z),yaw);
 // Outside-only cargo wall forms the original yard setting without adding nav.
 for(let row=0;row<2;row++)for(let i=0;i<6;i++)prefab('container-'+['grey','green','red','blue'][i%4],[-W-2.1,2.59*row,-D+2.7+i*6.1],Math.PI/2);
 for(let i=0;i<4;i++)prefab('container-'+['grey','blue'][i%2],[-9+i*6.2,0,-D-3],0);
-const sun=new T.DirectionalLight(0xffedd8,3);sun.name='shipment-sun';sun.position.set(30,50,20);sun.lookAt(0,0,0);sun.add(sun.target);sun.target.position.set(0,0,-1);sun.userData.ghRender={castShadow:true};sun.userData.ghLight={shadow:{bias:-.00045,normalBias:.08,radius:1.5},shadowCamera:{left:-24,right:24,top:24,bottom:-24,near:25,far:100}};scene.add(sun);
+const exterior=shipmentExterior({addMesh,halfWidth:W,halfDepth:D});
+const sun=new T.DirectionalLight(shipmentAtmosphere.sunColor,shipmentAtmosphere.sunIntensity);sun.name='shipment-sun';sun.position.set(...shipmentAtmosphere.sun);sun.lookAt(0,0,0);sun.add(sun.target);sun.target.position.set(0,0,-1);sun.userData.ghRender={castShadow:true};sun.userData.ghLight={shadow:{bias:-.00045,normalBias:.08,radius:1.5},shadowCamera:{left:-26,right:26,top:26,bottom:-26,near:55,far:155}};scene.add(sun);
 const skyTexture=new T.CanvasTexture(shipmentSky(sun.position));skyTexture.colorSpace=T.SRGBColorSpace;skyTexture.name='shipment-daylight-panorama';
 const skyMaterial=new T.MeshBasicMaterial({map:skyTexture,depthWrite:false,fog:false,toneMapped:false});skyMaterial.name='shipment-sky';skyMaterial.userData.ghRender={depthWrite:false,fog:false,toneMapped:false,allowOverride:false};
-const sky=new T.Mesh(new T.SphereGeometry(1000,32,16).scale(-1,1,1).rotateY(Math.PI),skyMaterial);sky.name='shipment-sky';sky.userData.ghRender={castShadow:false,receiveShadow:false,renderOrder:-1000,frustumCulled:false};scene.add(sky);
+const sky=new T.Mesh(new T.SphereGeometry(450,48,24).scale(-1,1,1).rotateY(Math.PI),skyMaterial);sky.name='shipment-sky';sky.userData.ghRender={castShadow:false,receiveShadow:false,renderOrder:-1000,frustumCulled:false};scene.add(sky);
 for(const [m,gs]of buckets){const detail=mergeVertices(mergeGeometries(gs,false),1e-5);lighting.shadeGeometry(detail,m);const mesh=new T.Mesh(detail,m);mesh.name='static-'+m.name;mesh.userData.ghRender={castShadow:true,receiveShadow:true};scene.add(mesh);}
 const nav=groundNavigation(colliders,bounds,World);if(nav.nodes.length<500)throw Error('Insufficient connected navigation');
 const picks=[],spawnWorld=new World(colliders,bounds);
@@ -190,11 +192,12 @@ const exportedTriangleCount=(exportedJson.meshes||[]).reduce((sum,mesh)=>sum+(me
  },0),0);
 const files={'scene.glb':glb,'world.json':JSON.stringify(world),'gameplay.json':JSON.stringify(gameplay,null,2)+'\n'};
 await fs.mkdir(out,{recursive:true});for(const [name,bytes]of Object.entries(files))await fs.writeFile(path.join(out,name),bytes);
-const manifest={schema:1,id:'shipment',name:'装卸货场',version,clientScene:'gltf',sceneAsset:'assets/maps/shipment/'+version+'/scene.glb',sceneBytes:glb.length,sceneSHA256:sha(glb),worldAsset:'world.json',gameplayAsset:'gameplay.json',environment:{background:'87959f',fogColor:'87959f',fogDensity:.003}};
+const manifest={schema:1,id:'shipment',name:'装卸货场',version,clientScene:'gltf',sceneAsset:'assets/maps/shipment/'+version+'/scene.glb',sceneBytes:glb.length,sceneSHA256:sha(glb),worldAsset:'world.json',gameplayAsset:'gameplay.json',environment:{background:shipmentAtmosphere.background,fogColor:shipmentAtmosphere.fogColor,fogDensity:shipmentAtmosphere.fogDensity}};
 await fs.writeFile(path.join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
 const build={schema:1,mapId:'shipment',version,stage:'baked-detail-pass-with-roof-dressing',source:'user supplied port prefabs; MW2019 tactical map reference only',referenceScale:6.06/147,layout:records,roofDressing,groundBake:{albedo:'shipment-baked-asphalt',roughness:'shipment-asphalt-roughness',normal:'shipment-asphalt-normal',shadowOcclusion:'container-and-prop AABB bake'},colliders:colliders.length,navigationNodes:nav.nodes.length,discardedNodes:nav.discarded,drawMeshes:buckets.size+2,triangleCount:exportedTriangleCount,limitations:['Central entry and layer counts remain prototype assumptions from the tactical reference.','Container-top dressing is visual only; ground navigation remains the authored combat surface.'],sourceHashes:{},assets:Object.fromEntries(Object.entries(files).map(([name,b])=>[name,{bytes:Buffer.byteLength(b),sha256:sha(b)}]))};
 build.compression={extension:'EXT_meshopt_compression',lossless:true,uncompressedBytes:uncompressed.length};
-for(const name of ['tools/bake-shipment.mjs','tools/map-source/shipment.mjs','tools/map-source/shipment-sky.mjs','tools/map-source/shipment-lighting.mjs','tools/map-source/compress-glb.mjs','tools/map-source/port-prefabs/library.glb','docs/plans/shipment-layout-reference.json'])build.sourceHashes[name]=sha(await read(name));
+build.exterior=exterior;build.atmosphere=shipmentAtmosphere;build.stage='baked-container-terminal-exterior';
+for(const name of ['tools/bake-shipment.mjs','tools/map-source/shipment.mjs','tools/map-source/shipment-sky.mjs','tools/map-source/shipment-lighting.mjs','tools/map-source/shipment-exterior.mjs','tools/map-source/compress-glb.mjs','tools/map-source/port-prefabs/library.glb','docs/plans/shipment-layout-reference.json'])build.sourceHashes[name]=sha(await read(name));
 await fs.writeFile(path.join(out,'build.json'),JSON.stringify(build,null,2)+'\n');
 await fs.writeFile(path.join(out,'LICENSE.txt'),'Local prototype composed from user-supplied port assets. Original asset rights remain with their owners.\nMW2019 official tactical map used only as a layout reference; no Activision textures or geometry are included.\n');
 console.log(JSON.stringify({sceneBytes:glb.length,colliders:colliders.length,nodes:nav.nodes.length,discarded:nav.discarded,meshes:buckets.size+2,spawns:picks.length},null,2));
