@@ -68,7 +68,8 @@ func TestAdminDualTargetsAndValidation(t *testing.T) {
 
 func TestAdminPlayersAreAuthenticatedPrivateAndNeverCached(t *testing.T) {
 	s := &Server{Hub: adminHub(), config: Config{AdminToken: "test-secret"}}
-	b, err := s.Hub.Join(game.Hello{Create: true, Name: "Test", UID: "private-uid", SourceIP: "203.0.113.1"}, testTransportPeer{})
+	uid := transportToyUID("b")
+	b, err := s.Hub.Join(game.Hello{Create: true, Name: "Test", UID: uid, SourceIP: "203.0.113.1"}, testTransportPeer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestAdminPlayersAreAuthenticatedPrivateAndNeverCached(t *testing.T) {
 	if err := json.Unmarshal(out.Body.Bytes(), &players); err != nil {
 		t.Fatal(err)
 	}
-	if len(players) != 1 || players[0].UID != "private-uid" || players[0].IP != "203.0.113.1" || players[0].PlayerID != b.ID || players[0].RoomID != b.Room {
+	if len(players) != 1 || players[0].UID != uid || players[0].IP != "203.0.113.1" || players[0].PlayerID != b.ID || players[0].RoomID != b.Room {
 		t.Fatalf("bad player data: %+v", players)
 	}
 	if bytes.Contains(out.Body.Bytes(), []byte("resume")) || bytes.Contains(out.Body.Bytes(), []byte("token")) {

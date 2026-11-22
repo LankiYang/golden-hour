@@ -83,15 +83,16 @@ function account(service, options = {}) {
   return new ToyAccount({ sdk: service, storage: storage(), locks: locks(), ...options });
 }
 
-test("online identity uses the UID returned by the Toy SDK", async () => {
+test("numeric profile fields cannot replace the Toy-scoped OpenID", async () => {
   const toy = platform(), service = toy.sdk();
   service.getUserProfile = async () => ({ nickname: "相同昵称", uid: 8848 });
   const ledger = account(service);
   await ledger.authorize();
-  assert.equal(ledger.identityKey, "8848");
-  assert.equal(ledger.uid, "8848");
-  assert.equal(ledger.state.uid, "8848");
-  assert.equal(ledger.onlineIdentityKey, "8848");
+  assert.equal(ledger.state.authenticated, false);
+  assert.equal(ledger.identityKey, null);
+  assert.equal(ledger.uid, null);
+  assert.equal(ledger.state.uid, null);
+  assert.equal(ledger.onlineIdentityKey, null);
 });
 
 test("SDK Toy OpenID is accepted as the online UID when no numeric UID is exposed", async () => {
@@ -103,7 +104,7 @@ test("SDK Toy OpenID is accepted as the online UID when no numeric UID is expose
   assert.equal(ledger.onlineIdentityKey, "toy-open-id-only");
 });
 
-test("an empty optional UID field falls back to the SDK Toy OpenID", async () => {
+test("optional numeric fields cannot override the SDK Toy OpenID", async () => {
   const toy = platform(), service = toy.sdk("toy-open-id-fallback");
   service.getUserProfile = async () => ({ nickname: "相同昵称", uid: "", toyOpenId: service.id });
   const ledger = account(service);
@@ -231,23 +232,18 @@ test("pending counts are isolated by open ID even when SDK nicknames are identic
   assert.equal(toy.user("first").score, 9);
 });
 
-test("without open ID only the random component persists; pending kills never leak to another page or identity", async () => {
+test("a profile without Toy OpenID cannot start or record account progress", async () => {
   const toy = platform(), disk = storage();
   const first = account(toy.sdk("first", { openId: false }), { storage: disk });
   await first.authorize();
-  await first.record("online", 8);
-  assert.equal(disk.values.size, 1);
-  const secondUser = account(toy.sdk("second", { openId: false }), { storage: disk });
-  await secondUser.authorize();
-  assert.equal(secondUser.state.total, 0);
-  await secondUser.flush();
-  assert.equal(toy.user("second").score, 0);
-  const reloaded = account(toy.sdk("first", { openId: false }), { storage: disk });
-  await reloaded.authorize();
-  assert.equal(reloaded.state.total, 0);
-  await first.flush();
-  await reloaded.authorize();
-  assert.equal(reloaded.state.online, 8, "the user's own cloud restores the stable browser component");
+  assert.equal(first.state.authenticated, false);
+  assert.equal(first.state.loginRequired, true);
+  assert.equal(first.onlineIdentityKey, null);
+  assert.equal(await first.record("online", 8), false);
+  assert.equal(disk.values.size, 0);
+  assert.equal(toy.calls.reads, 0);
+  assert.equal(toy.calls.writes.length, 0);
+  assert.match(first.state.message, /正式 B站 Toy 页面/);
 });
 
 test("different devices add independent mode components and never overwrite each other's keys", async () => {
@@ -499,9 +495,27 @@ test("a failed replacement authorization cannot keep attributing play to the pre
   service.getUserProfile = async () => { throw { code: -101 }; };
   await ledger.authorize();
   assert.equal(ledger.state.authenticated, false);
+  assert.equal(ledger.state.loginRequired, true);
   assert.equal(ledger.state.nickname, "");
   assert.equal(ledger.state.total, 0);
   assert.equal(await ledger.record("training", 2), false);
   await ledger.flush();
   assert.equal(toy.user("first").score, 0);
+});
+
+test("a refused profile permission does not masquerade as a logged-out session", async () => {
+  const toy = platform(), service = toy.sdk(), ledger = account(service);
+  service.getUserProfile = async () => { throw { type: "user_denied" }; };
+  await ledger.authorize();
+  assert.equal(ledger.state.authenticated, false);
+  assert.equal(ledger.state.loginRequired, false);
+  assert.match(ledger.state.message, /未授权 Toy 身份/);
+});
+
+test("string-form Bilibili logged-out codes still request login", async () => {
+  const toy = platform(), service = toy.sdk(), ledger = account(service);
+  service.getUserProfile = async () => { throw { code: "-101" }; };
+  await ledger.authorize();
+  assert.equal(ledger.state.loginRequired, true);
+  assert.match(ledger.state.message, /请先登录 B站/);
 });

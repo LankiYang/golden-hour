@@ -42,6 +42,23 @@ func normalizeUID(value string) (string, error) {
 	return uid, nil
 }
 
+func validToyUID(uid string) bool {
+	const prefix = "toid_v1_k"
+	const payloadLength = 44
+	if len(uid) != len(prefix)+2+1+payloadLength || !strings.HasPrefix(uid, prefix) || uid[len(prefix)+2] != '_' {
+		return false
+	}
+	if uid[len(prefix)] < '0' || uid[len(prefix)] > '9' || uid[len(prefix)+1] < '0' || uid[len(prefix)+1] > '9' {
+		return false
+	}
+	for _, r := range uid[len(prefix)+3:] {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeIP only accepts exact, unscoped addresses, and coalesces mapped IPv4.
 // Empty input is allowed for internal callers without a network transport.
 func NormalizeIP(value string) (string, error) {

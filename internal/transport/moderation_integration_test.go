@@ -128,10 +128,12 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 		t.Fatal(err)
 	}
 	wt := &client{tr, sess, stream, bufio.NewScanner(stream)}
-	wt.send(t, map[string]any{"type": "hello", "create": true, "uid": "wt-target", "ip": "203.0.113.99", "sourceIP": "203.0.113.99"})
+	wtUID, rtcUID := transportToyUID("c"), transportToyUID("d")
+	wsUID, normalUID := transportToyUID("e"), transportToyUID("f")
+	wt.send(t, map[string]any{"type": "hello", "create": true, "uid": wtUID, "ip": "203.0.113.99", "sourceIP": "203.0.113.99"})
 	welcome := wt.event(t, "welcome")
 	room := welcome["room"].(string)
-	rtc := dialRTC(t, httpClient, origin, origin, game.Hello{Type: "hello", Room: room, UID: "rtc-target", Name: "RTC"})
+	rtc := dialRTC(t, httpClient, origin, origin, game.Hello{Type: "hello", Room: room, UID: rtcUID, Name: "RTC"})
 	defer rtc.close()
 	rtc.event(t, "welcome")
 	sock, _, err := websocket.Dial(dialCtx, strings.Replace(origin, "https:", "wss:", 1)+"/api/socket", &websocket.DialOptions{HTTPClient: httpClient, Subprotocols: []string{socketProtocol}, HTTPHeader: http.Header{"Origin": {origin}}})
@@ -139,7 +141,7 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sock.CloseNow()
-	data, _ := json.Marshal(game.Hello{Type: "hello", Room: room, UID: "ws-target", Name: "WS"})
+	data, _ := json.Marshal(game.Hello{Type: "hello", Room: room, UID: wsUID, Name: "WS"})
 	if err := sock.Write(dialCtx, websocket.MessageText, data); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +154,7 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 			break
 		}
 	}
-	survivor, err := hub.Join(game.Hello{Room: room, UID: "normal", SourceIP: "203.0.113.51"}, testTransportPeer{})
+	survivor, err := hub.Join(game.Hello{Room: room, UID: normalUID, SourceIP: "203.0.113.51"}, testTransportPeer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +166,12 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 		t.Fatalf("players: %+v", players)
 	}
 	for _, p := range players {
-		if p.UID != "normal" && p.IP != "203.0.113.50" {
+		if p.UID != normalUID && p.IP != "203.0.113.50" {
 			t.Fatalf("transport source spoofed: %+v", p)
 		}
 	}
-	admin("ban", `{"uid":"wt-target","ip":"203.0.113.50","durationSeconds":0,"reason":"integration test"}`)
+	banBody, _ := json.Marshal(adminBanRequest{UID: wtUID, IP: "203.0.113.50", Reason: "integration test"})
+	admin("ban", string(banBody))
 	players = hub.AdminPlayers()
 	if len(players) != 1 || players[0].PlayerID != survivor.ID || !players[0].Host {
 		t.Fatalf("ban damaged normal seat or host migration: %+v", players)
@@ -223,13 +226,15 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 	if err := loaded.LoadBans(path); err != nil || len(loaded.Bans()) != 2 {
 		t.Fatal("dual ban missing on reload", err)
 	}
-	admin("unban", `{"uid":"wt-target","ip":"203.0.113.50"}`)
+	unbanBody, _ := json.Marshal(adminUIDRequest{UID: wtUID, IP: "203.0.113.50"})
+	admin("unban", string(unbanBody))
 	retry, _, err := websocket.Dial(ctx, strings.Replace(origin, "https:", "wss:", 1)+"/api/socket", &websocket.DialOptions{HTTPClient: httpClient, Subprotocols: []string{socketProtocol}, HTTPHeader: http.Header{"Origin": {origin}}})
 	if err != nil {
 		t.Fatal("unbanned IP could not reconnect", err)
 	}
 	defer retry.CloseNow()
-	if err := retry.Write(dialCtx, websocket.MessageText, []byte(`{"type":"hello","create":true,"uid":"wt-target"}`)); err != nil {
+	retryHello, _ := json.Marshal(game.Hello{Type: "hello", Create: true, UID: wtUID})
+	if err := retry.Write(dialCtx, websocket.MessageText, retryHello); err != nil {
 		t.Fatal(err)
 	}
 	for {

@@ -31,6 +31,16 @@ test("game entry refuses standalone and denied Toy sessions", async () => {
   }), /请先登录 B站/);
 });
 
+test("a logged-out Toy session opens the Bilibili login prompt", async () => {
+  let prompts = 0;
+  await assert.rejects(requireToyIdentity({
+    account: { isToy: true, onlineIdentityKey: null },
+    authorize: async () => ({ authenticated: false, loginRequired: true, message: "请先登录 B站。" }),
+    promptLogin: () => { prompts++; },
+  }), /请先登录 B站/);
+  assert.equal(prompts, 1);
+});
+
 test("a stale local identity cannot bypass a failed fresh authorization", async () => {
   const account = { isToy: true, onlineIdentityKey: "old-user" };
   await assert.rejects(requireToyIdentity({

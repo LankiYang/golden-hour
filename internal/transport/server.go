@@ -64,7 +64,7 @@ func New(hub *game.Hub, c Config) *Server {
 	}}
 	mux.HandleFunc("/connect", s.connect)
 	mux.HandleFunc("/api/socket", s.connectSocket)
-	mux.HandleFunc("/api/rtc/offer", s.api(http.MethodPost, s.rtc.offer))
+	mux.HandleFunc("/api/rtc/offer", s.originAPI(http.MethodPost, s.rtc.offer))
 	mux.HandleFunc("/api/config", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate,
@@ -117,7 +117,8 @@ func New(hub *game.Hub, c Config) *Server {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		if c.PlayerURL != "" && (r.URL.Path == "/" || r.URL.Path == "/index.html") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if c.PlayerURL != "" && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/connect" &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, c.PlayerURL, http.StatusTemporaryRedirect)
 			return
@@ -197,6 +198,18 @@ func (s *Server) api(method string, next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// Session creation must originate from the hosted Toy. Public read-only APIs
+// remain available without an Origin header for health checks and monitoring.
+func (s *Server) originAPI(method string, next http.HandlerFunc) http.HandlerFunc {
+	return s.api(method, func(w http.ResponseWriter, r *http.Request) {
+		if !s.originOK(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	})
 }
 
 func (s *Server) admin(method string, next http.HandlerFunc) http.HandlerFunc {

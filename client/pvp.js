@@ -12,7 +12,7 @@ import { MapPicker } from './maps/map-picker.js';
 import { loadTrainingCatalog, loadTrainingMap } from './maps/training-catalog.js';
 import { prepareTrainingWorld } from './maps/training-world.js';
 import { ToyAccount } from "./toy-account.js";
-import { requireToyIdentity } from "./toy-play-auth.js";
+import { requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
 import { installToyMenus } from "./toy-menu.js";
@@ -479,7 +479,7 @@ async function authorizePlayer() {
     $('training-start').disabled = true;
   }
   try {
-    return await requireToyIdentity({ account, authorize: toyMenus.authorize });
+    return await requireToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt });
   } finally {
     identityAuthBusy = false;
     setJoinBusy();

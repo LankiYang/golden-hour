@@ -75,7 +75,7 @@ function cloudComponents(data) {
   return components;
 }
 function errorText(stage, error) {
-  if (error?.type === "not_logged_in" || error?.code === -101)
+  if (error?.type === "not_logged_in" || String(error?.code ?? "") === "-101")
     return "请先登录 B站并授权 Toy 身份，完成后才能开始游戏。";
   if (error?.type === "http_error" && String(error?.message || "").includes("getUserProfile is unauthorized"))
     return "Toy 身份未获授权，请登录 B站并确认平台授权后重试。";
@@ -88,20 +88,16 @@ function errorText(stage, error) {
   const code = /^\d{1,9}$/.test(String(raw)) ? `（错误码 ${raw}）` : "";
   return `${stage}失败${code}，可稍后手动重试；未同步进度仍保留。`;
 }
+function requiresLogin(error) {
+  return error?.type === "not_logged_in" || String(error?.code ?? "") === "-101" ||
+    (error?.type === "http_error" && String(error?.message || "").includes("getUserProfile is unauthorized")) ||
+    String(error?.message || "").includes("toy id not available");
+}
 
-// The online server identity must come from the Toy SDK profile. Current Toy
-// builds expose the stable account value as toyOpenId; it is accepted as the
-// protocol UID only because it came directly from the SDK profile, never from
-// input, URL parameters, or browser storage.
+// The online server identity must be the Toy-scoped OpenID returned by the SDK.
+// Numeric profile fields are not accepted as protocol identity.
 function profileUID(user) {
-  for (const value of [user?.uid, user?.UID, user?.mid, user?.toyOpenId]) {
-    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
-    if (typeof value === "string") {
-      const uid = value.trim();
-      if (uid && uid.length <= 128 && !/[\u0000-\u001f\u007f]/.test(uid)) return uid;
-    }
-  }
-  return null;
+  return profileOpenID(user);
 }
 function profileOpenID(user) {
   const value = user?.toyOpenId;
@@ -128,7 +124,7 @@ export class ToyAccount extends EventTarget {
     this._locks = locks;
     this._window = window;
     this._document = document;
-    this._state = Object.freeze({ status: "anonymous", authenticated: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "登录并授权 B站身份后开始游戏。" });
+    this._state = Object.freeze({ status: "anonymous", authenticated: false, loginRequired: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "登录并授权 B站身份后开始游戏。" });
     this._queue = Promise.resolve();
     this._prepare = null;
     this._authorization = null;
@@ -237,7 +233,7 @@ export class ToyAccount extends EventTarget {
         this._writable = cloud === true;
         this._scoreWritable = score === true;
         this._prepared = true;
-        this._change({ status: "anonymous", sync: this._writable ? "idle" : "readonly",
+        this._change({ status: "anonymous", loginRequired: false, sync: this._writable ? "idle" : "readonly",
           message: this._writable ? "登录并授权 B站身份后开始游戏。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
         this._change({ status: "anonymous", sync: "error", message: errorText("Toy SDK 连接或能力检测", error) });
@@ -255,7 +251,7 @@ export class ToyAccount extends EventTarget {
       try { profile = Promise.resolve(this._sdk.getUserProfile()); } catch (error) { profile = Promise.reject(error); }
       profile.catch(() => {});
     }
-    this._change({ status: "authorizing", authenticated: false, nickname: "", online: 0, training: 0, total: 0,
+    this._change({ status: "authorizing", authenticated: false, loginRequired: false, nickname: "", online: 0, training: 0, total: 0,
       progress: null, loadout: null, progressSync: "loading", message: "正在读取 Toy 身份与成长云档…" });
     this._authorization = this._enqueue(async () => {
       let stage = "Toy 授权";
@@ -266,6 +262,7 @@ export class ToyAccount extends EventTarget {
         if (!user || typeof user.nickname !== "string" || !user.nickname.trim()) throw Error("invalid profile");
         const uid = profileUID(user);
         const openId = profileOpenID(user);
+        if (!uid) throw Error("toy id not available");
         const previous = this._identity;
         const cloudIdentity = openId ?? uid;
         const retained = cloudIdentity && previous?.openId === cloudIdentity ? this._own : { online: 0, training: 0 };
@@ -278,7 +275,7 @@ export class ToyAccount extends EventTarget {
         this._warning = !this._storage ? "浏览器存储不可用，未同步击杀仅在当前页面保留。"
           : !cloudIdentity ? "平台未提供稳定用户标识，未同步击杀仅在当前页面保留。" : "";
         this._retryAfter = 0;
-        this._change({ authenticated: true, uid, nickname: user.nickname, online: 0, training: 0, total: 0 });
+        this._change({ authenticated: true, loginRequired: false, uid, nickname: user.nickname, online: 0, training: 0, total: 0 });
         await this._componentID();
         stage = "云档读取";
         await this._accountLock(async () => {
@@ -305,7 +302,7 @@ export class ToyAccount extends EventTarget {
         }
         // A failed rank read must not discard a successfully loaded ledger or its authenticated identity.
         const ready = stage === "个人榜位读取";
-        this._change({ status: ready ? "ready" : "error", sync: "error",
+        this._change({ status: ready ? "ready" : "error", loginRequired: stage === "Toy 授权" && requiresLogin(error), sync: "error",
           message: errorText(stage, error) + (!ready && this.state.authenticated ? " 云档尚未就绪，击杀暂不计入排行榜；成长以本地试玩保存，可在恢复后选择导入。" : "") });
         if (ready) this._showCounts();
       }

@@ -9,7 +9,7 @@ User=golden-hour
 Group=golden-hour
 WorkingDirectory=/opt/golden-hour/app
 ExecStartPre=+/opt/golden-hour/ops/renew-certificate.sh --no-restart
-ExecStart=/opt/golden-hour/bin/golden-hour-server-toy-sdk -root=/opt/golden-hour/app -addr=:8008 -http-addr= -public-url=https://114.66.0.56:8008 -player-url=https://www.bilibili.com/toy/golden-hour/index.html -origins=https://114.66.0.56:8008,https://www.bilibilitoy.com -rtc-addr=:8009 -rtc-public-ip=114.66.0.56
+ExecStart=/opt/golden-hour/bin/golden-hour-server-toy-sdk -root=/opt/golden-hour/app -addr=:8008 -http-addr= -public-url=https://114.66.0.56:8008 -player-url=https://www.bilibili.com/toy/golden-hour/index.html -origins=https://www.bilibilitoy.com -rtc-addr=:8009 -rtc-public-ip=114.66.0.56
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10
