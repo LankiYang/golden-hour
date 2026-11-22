@@ -28,15 +28,15 @@ import (
 )
 
 type Config struct {
-	Addr, HTTPAddr, PublicURL, Root, CertHash string
-	Dev, Grayharbor                           bool
-	AdminToken, BanFile                       string
-	RequireUID                                bool
-	TrustedProxies                            []netip.Prefix
-	TLS                                       *tls.Config
-	Origins                                   []string
-	RTCAddr, RTCPublicIP                      string
-	ICEServers                                []webrtc.ICEServer
+	Addr, HTTPAddr, PublicURL, PlayerURL, Root, CertHash string
+	Dev, Grayharbor                                      bool
+	AdminToken, BanFile                                  string
+	RequireUID                                           bool
+	TrustedProxies                                       []netip.Prefix
+	TLS                                                  *tls.Config
+	Origins                                              []string
+	RTCAddr, RTCPublicIP                                 string
+	ICEServers                                           []webrtc.ICEServer
 }
 type Server struct {
 	Hub           *game.Hub
@@ -117,6 +117,11 @@ func New(hub *game.Hub, c Config) *Server {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		if c.PlayerURL != "" && (r.URL.Path == "/" || r.URL.Path == "/index.html") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, c.PlayerURL, http.StatusTemporaryRedirect)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
