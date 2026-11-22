@@ -2,11 +2,18 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {World,motion,SPRINT} from '../client/simulation.js';
-const dir='assets/maps/shipment/2/';
-const world=JSON.parse(fs.readFileSync(dir+'world.json')),build=JSON.parse(fs.readFileSync(dir+'build.json')),gameplay=JSON.parse(fs.readFileSync(dir+'gameplay.json'));
+const dir='assets/maps/shipment/3/';
+const world=JSON.parse(fs.readFileSync(dir+'world.json')),build=JSON.parse(fs.readFileSync(dir+'build.json')),gameplay=JSON.parse(fs.readFileSync(dir+'gameplay.json')),manifest=JSON.parse(fs.readFileSync(dir+'manifest.json'));
 const w=new World(world.colliders,world.bounds);
 const local=(b,x,y,z)=>({x:b.pos[0]+Math.cos(b.yaw)*x+Math.sin(b.yaw)*z,y:y+b.pos[1],z:b.pos[2]-Math.sin(b.yaw)*x+Math.cos(b.yaw)*z});
 const localYaw=(b,yaw,x,y,z)=>({x:b.pos[0]+Math.cos(yaw)*x+Math.sin(yaw)*z,y:y+b.pos[1],z:b.pos[2]-Math.sin(yaw)*x+Math.cos(yaw)*z});
+test('v3 publishes the authored terminal exterior under a fresh cache key',()=>{
+ assert.equal(manifest.version,'3');
+ assert.equal(manifest.sceneAsset,'assets/maps/shipment/3/scene.glb');
+ assert.deepEqual(build.exterior,{theme:'working-container-terminal',cranes:3,cargoStacks:31,cargoBoxes:169,warehouses:3,floodlightMasts:7,vessels:1});
+ assert.equal(build.atmosphere.fogColor,manifest.environment.fogColor);
+ assert.ok(build.atmosphere.fogDensity>0);
+});
 test('User-corrected containers keep the marked door closed and one opposite door open',()=>{
  for(const id of ['W1','E1','C-SW-1']){
   const b=build.layout.find(b=>b.id===id),openYaw=b.yaw+(b.singleYawOffset||0),openDir={x:Math.cos(openYaw),y:0,z:-Math.sin(openYaw)};

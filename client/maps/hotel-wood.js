@@ -2,6 +2,8 @@ const frameMaterial = 'gh-hotel-wood-frame';
 const colorURL = new URL('../../assets/hotel-wood-color.webp', import.meta.url);
 const surfaceURL = new URL('../../assets/hotel-wood-surface.webp', import.meta.url);
 
+export const usesHighDetailHotelWood = quality => quality === 'high' || quality === 'ultra';
+
 function addGrainUV(geometry, THREE) {
   const position = geometry.getAttribute('position');
   const normal = geometry.getAttribute('normal');
@@ -24,7 +26,7 @@ function addGrainUV(geometry, THREE) {
 }
 
 export function installHotelWood(GH) {
-  const { three: THREE, debug: { gfx, world, ctx } } = GH;
+  const { three: THREE, debug: { gfx, world } } = GH;
   const frame = world.meshes.find(mesh => mesh.material.name === frameMaterial);
   if (!frame) return;
   const original = frame.material;
@@ -50,8 +52,8 @@ export function installHotelWood(GH) {
       bumpMap: surface, bumpScale: .008, roughnessMap: surface, roughness: .8 });
   }
 
-  GH.setHotelWood = async value => {
-    requested = value === 'hd';
+  const applyQuality = async () => {
+    requested = usesHighDetailHotelWood(gfx.quality);
     if (!requested) { frame.material = original; return; }
     pending ??= loadMaterial().catch(error => {
       pending = undefined;
@@ -61,5 +63,11 @@ export function installHotelWood(GH) {
     const material = await pending;
     if (requested && material) frame.material = material;
   };
-  if (ctx.settings.hotelWood === 'hd') void GH.setHotelWood('hd');
+  const onQuality = gfx.onQuality;
+  gfx.onQuality = function(...args) {
+    const result = onQuality?.apply(this, args);
+    void applyQuality();
+    return result;
+  };
+  void applyQuality();
 }

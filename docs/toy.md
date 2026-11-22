@@ -175,7 +175,7 @@ WebTransport 不可用或建链失败时客户端会尝试 WebRTC；房间不存
 
 ### 6.1 加载与身份
 
-`client/toy-account.js` 仅在 Toy 上下文准备官方 SDK：`https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js`。准备阶段检查 `setCloudStorage`、`submitScore` 能力，不自动把访客当作已授权账号。点击联机、单人训练或「同步 B站身份」时调用 `getUserProfile()`；首次授权由平台确认。
+`client/toy-account.js` 仅在 Toy 上下文准备官方 SDK：`https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js`。准备阶段检查 `setCloudStorage`、`submitScore` 能力，页面就绪后自动调用一次 `getUserProfile()`；首次授权由平台弹窗确认，已授权身份在当前页面内直接复用。自动授权未完成时，点击联机、单人训练或「同步 B站身份」会在用户操作中重试；退出房间、返回菜单和重复开局不会再次请求已确认的身份。
 
 原生干员名、玩家卡与联机昵称使用 SDK 昵称，不再提供玩家 / 房间改名输入，房间标题由房主昵称派生。不能把昵称当稳定账号标识。IP 独立页面、未登录、拒绝授权、SDK 不可用或缺少 Toy 作品上下文时仍可匿名进行单人训练；**联机必须先完成 SDK 身份读取，匿名不能进入房间**。匿名击杀不上榜，后来授权也不回填。匿名可以读总榜，但不能保存个人成绩；“可以读榜”不是“已经登录”的证据。
 

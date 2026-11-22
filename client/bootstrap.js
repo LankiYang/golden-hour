@@ -14,7 +14,7 @@ import {
   restoreMaterials,
   hydrateArmoury,
 } from "./startup-cache.js";
-import { startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
+import { startupPolicy, textureSize, limitTextureData, renderPixelRatio } from "./performance-policy.js";
 import { decodeOperators, restoreOperator, hydrateGrips } from "./startup-geometry.js";
 import { installNativeRaycast } from "./native-raycast.js";
 
@@ -32,6 +32,7 @@ const policy = startupPolicy({
   userAgent: navigator.userAgent,
   platform: navigator.platform,
   maxTouchPoints: navigator.maxTouchPoints,
+  devicePixelRatio: globalThis.devicePixelRatio,
 });
 globalThis.GHDiagnostics = installRuntimeDiagnostics({ version, profile: policy.mobile ? "mobile" : "desktop" });
 // Mobile textures have their own key and a smaller read/write budget; never
@@ -53,6 +54,13 @@ const boot = (globalThis.GHBoot = {
   stats,
   createWebGLContext,
   policy,
+  defaultRenderScale() {
+    return policy.defaultRenderScale;
+  },
+  renderPixelRatio(scale, width, height) {
+    return renderPixelRatio({ scale, width, height, mobile: policy.mobile,
+      devicePixelRatio: globalThis.devicePixelRatio, pixelBudget: policy.renderPixelBudget });
+  },
   limitTextureData(data, width, height) {
     return limitTextureData(data, width, height, policy.textureLimit);
   },

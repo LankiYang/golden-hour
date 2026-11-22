@@ -75,6 +75,7 @@ export function installToyMenus({ account, engine, progression, access }) {
   function authorize({ explicit = false } = {}) {
     if (!account.isToy || engine.active) return Promise.resolve(account.state);
     if (authorization) return authorization;
+    if (account.onlineIdentityKey) return Promise.resolve(account.state);
     if (!explicit && (attempted || account.state.authenticated)) return Promise.resolve(account.state);
     attempted = true;
     authorization = (async () => {

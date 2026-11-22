@@ -12,7 +12,7 @@ import { MapPicker } from './maps/map-picker.js';
 import { loadTrainingCatalog, loadTrainingMap } from './maps/training-catalog.js';
 import { prepareTrainingWorld } from './maps/training-world.js';
 import { ToyAccount } from "./toy-account.js";
-import { requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
+import { autoAuthorizeToyIdentity, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
 import { installToyMenus } from "./toy-menu.js";
@@ -431,6 +431,8 @@ const access = new ToyWeaponAccess(account);
 onlineKills.progression = progression;
 const toyMenus = installToyMenus({ account, engine, progression, access });
 installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize });
+void autoAuthorizeToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt })
+  .catch(() => {});
 installMenuPages(menus);
 const trainingKills = installTrainingKills({ gh: engine.gh, account, isOnline: () => engine.active });
 function saveKills() {
