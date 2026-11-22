@@ -35,6 +35,7 @@ func main() {
 	grayharbor := flag.Bool("grayharbor", false, "local Grayharbor cooperative preview")
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
+	combatEvidence := flag.Bool("combat-evidence", true, "keep a bounded combat history for the authenticated admin API")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	playerURL := flag.String("player-url", "", "redirect the standalone production page to this Bilibili Toy URL")
 	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
@@ -116,6 +117,9 @@ func main() {
 		hub = game.NewHub(game.Hotel())
 	}
 	hub.RequireUID = *requireUID
+	if *combatEvidence && *adminToken != "" {
+		hub.EnableCombatEvidence()
+	}
 	if *banFile != "" {
 		if err := hub.LoadBans(*banFile); err != nil {
 			log.Fatal(err)

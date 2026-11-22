@@ -136,6 +136,7 @@ type Hub struct {
 	ipBans      map[string]BanEntry
 	uidSessions map[string]int
 	banFile     string
+	evidence    map[evidenceSeat]*combatHistory
 }
 
 func NewHub(w *World) *Hub {
@@ -647,6 +648,10 @@ func (h *Hub) Tick(now time.Time) {
 	defer h.Unlock()
 	h.Now = now.Sub(h.Started).Seconds()
 	h.TickID++
+	sampleCombat := h.evidence != nil && h.TickID%combatSampleInterval == 0
+	if h.evidence != nil && h.TickID%(10*TickRate) == 0 {
+		h.pruneCombatEvidence(now)
+	}
 	for id, r := range h.Rooms {
 		z, coop := r.Mode.(*zombieCoop)
 		grace := 20 * time.Second
@@ -707,6 +712,9 @@ func (h *Hub) Tick(now time.Time) {
 					in.Buttons = 0
 				}
 				h.world(r).Move(&p.Motion, in)
+				if sampleCombat && !coop && !p.Bot && p.Peer != nil {
+					h.recordCombatSample(r, p, now)
+				}
 				if p.Motion.Pos.Y < -7 {
 					h.kill(r, p, nil, false)
 					continue
@@ -775,6 +783,12 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 	h.broadcast(r, Event{"type": "shot", "id": p.ID, "weapon": w.ID, "x": origin.X, "y": origin.Y, "z": origin.Z, "dx": dir.X, "dy": dir.Y, "dz": dir.Z})
 	// Rewind target hitboxes at most 200 ms; shooter origin always comes from the server.
 	tick := h.rewindTick(c.Tick)
+	z, coop := r.Mode.(*zombieCoop)
+	recordShot := h.evidence != nil && !coop && native == nil && !p.Bot && p.Peer != nil
+	var shot combatShot
+	if recordShot {
+		shot = combatShot{Round: r.Round, Tick: h.TickID, RewindTick: tick, Origin: origin, Yaw: yaw, Pitch: pitch, Weapon: w.ID}
+	}
 	for pellet := 0; pellet < w.Pellets; pellet++ {
 		if !h.mode(r).Active(r) {
 			break
@@ -832,11 +846,24 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			glassPower = .8
 		}
 		glassScale := h.world(r).shootGlass(origin, d, limit, glassPower)
-		if z, coop := r.Mode.(*zombieCoop); coop {
+		if coop {
 			z.shot(h, r, p, w, origin, d, limit, glassScale, tick)
 			continue
 		}
 		if victim != nil {
+			if recordShot {
+				if shot.PelletHits == 0 {
+					shot.FirstVictimID = victim.ID
+					shot.FirstDistance = limit
+				}
+				shot.PelletHits++
+				if !victim.Bot && victim.Peer != nil {
+					shot.HumanHits++
+				}
+				if head {
+					shot.HeadHits++
+				}
+			}
 			damage := w.Damage
 			if native != nil {
 				damage = native.Damage[0] + (native.Damage[1]-native.Damage[0])*clamp((limit-native.Range[0])/(native.Range[1]-native.Range[0]), 0, 1)
@@ -850,6 +877,9 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			}
 			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
 		}
+	}
+	if recordShot {
+		h.recordCombatShot(r, p, shot)
 	}
 }
 func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {

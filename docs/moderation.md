@@ -2,9 +2,7 @@
 
 本手册支持**账号 UID、单个 IP、UID + IP 双重封禁**，以及查询、踢出、限时封禁和解除封禁。日常封禁通过后台即时生效，不需要重启游戏。
 
-> 版本状态（2026-11-22）：配套 IP 封禁、在线玩家查询和快捷工具已在此分支实现；尚未部署正式服。正式服此前只支持 UID 封禁。先发布本分支的 Go 服务和 `ops/moderate.py`，再使用下列快捷命令；旧服务器会被工具拒绝，不能把上传脚本当成后端已升级。
->
-> 当天已执行的 14 个 HackBot、2 个 HVHRoom 账号封禁是 **16 条永久 UID 封禁**，并不代表已经封了它们的 IP。旧 JSON 数组会兼容读取，无需清空或迁移已有记录。真实 UID/IP 与操作记录仅保留在服务器私密目录。
+> 正式服已支持 UID/IP 双封和在线玩家查询。战斗复核需要额外更新 Go 服务和 `ops/moderate.py`。旧 JSON 封禁数组可继续读取，真实 UID/IP 与操作记录仅保留在服务器私密目录。
 
 ## 1. 登录与准备（每次连接后一次）
 
@@ -37,6 +35,20 @@ ghban bans
 | `name` | 昵称，仅用于人工定位，可被玩家修改 |
 | `roomId` / `playerId` | 帮助对应房间与临时席位，不能当账号 UID |
 | `connected` / `host` | 当前是否连接、是否房主 |
+
+## 复核可疑战斗
+
+更新到支持战斗记录的 Go 服务后，可用下列命令复核联机 PvP。使用完整昵称查询有多个账号命中时，工具会要求改用 UID 或房间席位。UID 查询返回最近一个有记录的席位。房间号和席位编号可从 `ghban players` 取得。
+
+```sh
+ghban evidence --name '匿名干员'
+ghban evidence --uid 'ACCOUNT_UID'
+ghban evidence --room 'ROOM_ID' --player-id 42
+```
+
+记录以最后一次战斗记录为终点，最多覆盖最近 60 秒。服务端每秒采样 5 次真人玩家的位置和已接收的瞄准输入，另外保存最多 512 次被服务器接受的射击，包含瞄准角、实际回溯帧、命中弹丸和首个命中目标。时间戳为 Unix 毫秒。回溯帧、爆头数和转向都需要结合网络、设备、人机目标与上下文判断。这些数据供人工复核，不会触发踢出或封禁。
+
+记录置于进程内存，最后一次采样或射击后最多可查 10 分钟。达到 768 个席位时先淘汰最早更新的记录，重启清空。记录不含来源 IP 和断线恢复凭据。需要留案时以 `umask 077` 将查询输出保存到服务器私密目录。服务配置了管理令牌时默认启用，`-combat-evidence=false` 可关闭。
 
 ## 2. 最常用命令
 
@@ -149,6 +161,7 @@ GH_ADMIN_TOKEN=<从受限 EnvironmentFile 读取，不写在命令行>
 | --- | --- |
 | `GET /api/admin/capabilities` | `version: 1`、`targets: ["uid","ip"]`、`dualMatch: "any"`、`persistent` |
 | `GET /api/admin/players` | 私密真人列表；不含断线恢复密钥 |
+| `POST /api/admin/evidence` | 只读战斗记录。使用 `uid`、`name` 或 `roomId` 加 `playerId` |
 | `GET /api/admin/bans` | 当前有效封禁条目数组 |
 | `POST /api/admin/ban` | `{"uid":"ACCOUNT_UID","ip":"203.0.113.10","durationSeconds":0,"reason":"确认作弊"}` |
 | `POST /api/admin/unban` | `{"uid":"ACCOUNT_UID","ip":"203.0.113.10"}` |
