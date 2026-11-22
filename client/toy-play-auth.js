@@ -1,7 +1,15 @@
 const TOY_PLAY_AUTH_ERROR = "游玩《随时随地COD》需要登录 B站并授权 Toy 身份。请在授权弹窗中完成登录与授权后重试。";
 
+export async function autoAuthorizeToyIdentity({ account, authorize, promptLogin }) {
+  if (!account?.isToy || account.onlineIdentityKey && account.state?.status !== "authorizing") return account?.state;
+  const state = await authorize({ explicit: false });
+  if (!account.onlineIdentityKey && state?.loginRequired) promptLogin?.();
+  return state;
+}
+
 export async function requireToyIdentity({ account, authorize, promptLogin }) {
   if (!account?.isToy) throw Error(TOY_PLAY_AUTH_ERROR);
+  if (account.onlineIdentityKey && account.state?.status !== "authorizing") return account.onlineIdentityKey;
   const state = await authorize({ explicit: true });
   const uid = account.onlineIdentityKey;
   if (!uid) {

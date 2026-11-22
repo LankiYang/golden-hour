@@ -2,16 +2,34 @@
 // budget before constructing any renderer or reading the desktop pixel cache.
 export function startupPolicy({
   coarse = false, mobile = false, userAgent = "", platform = "", maxTouchPoints = 0,
+  devicePixelRatio = 1,
 } = {}) {
   const handheld = coarse || mobile || /Android|iPhone|iPad|iPod/i.test(userAgent)
     || (platform === "MacIntel" && maxTouchPoints > 1);
+  const dpr = Math.max(1, Number(devicePixelRatio) || 1);
   return {
     mobile: handheld,
     cacheMaterials: true,
     materialCacheBytes: (handheld ? 72 : 160) * 1024 * 1024,
     textureLimit: handheld ? 512 : Infinity,
     cubeSize: handheld ? 128 : 256,
+    renderPixelBudget: handheld ? 4 * 1024 * 1024 : Infinity,
+    defaultRenderScale: handheld ? Math.max(.5, Math.min(1, Math.round(30 / dpr) / 20)) : 1,
   };
+}
+
+// On phones the slider is relative to native device pixels. Keep a hard pixel
+// budget for large tablets so choosing 100% cannot allocate unbounded targets.
+export function renderPixelRatio({
+  scale = 1, mobile = false, devicePixelRatio = 1, width = 1, height = 1,
+  pixelBudget = Infinity,
+} = {}) {
+  const requested = Math.max(.5, Number(scale) || 1);
+  if (!mobile) return requested;
+  const dpr = Math.max(1, Number(devicePixelRatio) || 1);
+  const pixels = Math.max(1, Number(width) || 1) * Math.max(1, Number(height) || 1);
+  const budgetRatio = Number.isFinite(pixelBudget) ? Math.sqrt(pixelBudget / pixels) : dpr;
+  return requested * Math.min(dpr, Math.max(1, budgetRatio));
 }
 
 export function textureSize(width, height, limit) {

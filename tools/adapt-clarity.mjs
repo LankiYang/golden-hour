@@ -14,7 +14,6 @@ const rows = [
   '{k:"antialias",label:"抗锯齿",type:"seg",opts:[["auto","自动"],["enhanced","增强"],["off","关闭"]],desc:"自动平滑画面边缘，高和极高档同时使用几何多重采样。增强档在显卡支持时为所有特效档开启几何多重采样，细线更稳定。"}',
   '{k:"filmGrain",label:"胶片颗粒",type:"seg",opts:[["off","关闭"],["on","开启"]],desc:"胶片颗粒在暗部最明显。"}',
   '{k:"adsEdgeBlur",label:"瞄准边缘模糊",type:"seg",opts:[["off","关闭"],["on","开启"]],desc:"高和极高特效下，开镜时柔化画面边缘。"}',
-  '{k:"hotelWood",label:"酒店木门框",type:"seg",opts:[["original","原版"],["hd","高清"]],desc:"切换酒店大厅东侧 4712 号房入口的木门框材质。首次开启时加载高清贴图。"}',
 ].join(',');
 // Filter only contrast edges in the resolved scene. Reuse the final shader
 // instead of adding a fullscreen pass or increasing the render resolution.
@@ -64,7 +63,7 @@ const teamPalette = `
           diffuseColor.rgb = mix(diffuseColor.rgb, ghTeamCloth, ghTeamMask);
         #endif`;
 const patches = [
-  ['motionBlur:"off",renderScale:1,', 'motionBlur:"off",antialias:"enhanced",filmGrain:"off",adsEdgeBlur:"off",hotelWood:"original",renderScale:1,'],
+  ['motionBlur:"off",renderScale:1,', 'motionBlur:"off",antialias:"enhanced",filmGrain:"off",adsEdgeBlur:"off",renderScale:1,'],
   ['if(!ghSaved.renderVersion){_s.quality=', '["auto","enhanced","off"].includes(_s.antialias)||(_s.antialias=Ib.antialias);if(!ghSaved.renderVersion){_s.quality='],
   ['Math.min(1,_s.renderScale)', `Math.min(${desktopScale},_s.renderScale)`],
   ['Math.min(1,Number(t))):1;if(t===this._renderScale)', `Math.min(${desktopScale},Number(t))):1;if(t===this._renderScale)`],
@@ -82,7 +81,7 @@ const patches = [
   ['setMotionBlur(t){let e=t===', 'antialiasSamples(){const gl=this.renderer.getContext();if(_s.antialias==="off"||this.renderer.extensions.has("EXT_color_buffer_float")===!1)return 0;const target=_s.antialias==="enhanced"?4:this.q.samples;return target?Math.max(0,...gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA16F,gl.SAMPLES).filter(samples=>samples<=target)):0}setAntialias(){if(this.composer.renderTarget1.samples!==this.antialiasSamples()){this._build();this.onQuality?.(this.q)}else this.uniforms.uEdgeAA.value=_s.antialias==="off"?0:1}setMotionBlur(t){let e=t==='],
   ['h.uDof.value=t.dof,', 'this.setClarity(_s.filmGrain,_s.adsEdgeBlur),'],
   ['setMotionBlur(t){let e=t===', 'setClarity(grain,ads){this.uniforms.uGrain.value=grain==="on"?.03:0;this.uniforms.uDof.value=ads==="on"?this.q.dof:0}setMotionBlur(t){let e=t==='],
-  ['f0==="renderScale"&&n.setRenderScale(_s.renderScale),', 'f0==="renderScale"&&n.setRenderScale(_s.renderScale),f0==="antialias"&&n.setAntialias(),(f0==="filmGrain"||f0==="adsEdgeBlur")&&n.setClarity(_s.filmGrain,_s.adsEdgeBlur),f0==="hotelWood"&&window.GH.setHotelWood?.(_s.hotelWood),'],
+  ['f0==="renderScale"&&n.setRenderScale(_s.renderScale),', 'f0==="renderScale"&&n.setRenderScale(_s.renderScale),f0==="antialias"&&n.setAntialias(),(f0==="filmGrain"||f0==="adsEdgeBlur")&&n.setClarity(_s.filmGrain,_s.adsEdgeBlur),'],
   ['float gt = floor(uTime * 24.0);', 'if (uGrain > 0.0) {\n      float gt = floor(uTime * 24.0);'],
   ['resp * 0.22;\n      col = mix', 'resp * 0.22;\n      }\n      col = mix'],
   // Keep existing lighting passes and geometry while lowering the backlight

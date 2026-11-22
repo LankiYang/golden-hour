@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AdaptiveQuality, startupPolicy, textureSize, limitTextureData } from "./performance-policy.js";
+import { AdaptiveQuality, startupPolicy, textureSize, limitTextureData, renderPixelRatio } from "./performance-policy.js";
 import { World, motion } from "./simulation.js";
 import { encodeInput } from "./net.js";
 
@@ -40,6 +40,29 @@ test("texture budgets retain aspect ratio and cannot collapse thin textures", ()
   assert.deepEqual(textureSize(1280, 720, 512), [512, 288]);
   assert.deepEqual(textureSize(1, 2048, 512), [1, 512]);
   assert.deepEqual(textureSize(256, 128, 512), [256, 128]);
+});
+
+test("mobile render scale reaches native pixels while bounding large tablets", () => {
+  const phone = startupPolicy({ mobile: true, devicePixelRatio: 3 });
+  assert.equal(phone.defaultRenderScale, .5, "automatic phone startup targets 1.5 CSS pixels per axis");
+  assert.equal(renderPixelRatio({ mobile: true, scale: 1, devicePixelRatio: 3,
+    width: 844, height: 390, pixelBudget: phone.renderPixelBudget }), 3, "100% reaches native phone DPR");
+  assert.equal(renderPixelRatio({ mobile: true, scale: .5, devicePixelRatio: 3,
+    width: 844, height: 390, pixelBudget: phone.renderPixelBudget }), 1.5);
+  const tabletRatio = renderPixelRatio({ mobile: true, scale: 1, devicePixelRatio: 2,
+    width: 1366, height: 1024, pixelBudget: phone.renderPixelBudget });
+  assert.ok(tabletRatio > 1.7 && tabletRatio < 1.75);
+  assert.ok(1366 * 1024 * tabletRatio ** 2 <= phone.renderPixelBudget + 1);
+  assert.equal(renderPixelRatio({ mobile: false, scale: 1.25, devicePixelRatio: 3,
+    width: 1920, height: 1080 }), 1.25, "desktop supersampling keeps its existing meaning");
+});
+
+test("shipped graphics settings use native mobile pixels without a hotel-only switch", () => {
+  const source = readFileSync(new URL("../dist/game.js", import.meta.url), "utf8");
+  assert.match(source, /^\/\* golden-hour-mobile-resolution-v2 \*\//);
+  assert.match(source, /GHBoot\?\.renderPixelRatio\?\.\(this\._renderScale,innerWidth,innerHeight\)/);
+  assert.doesNotMatch(source, /hotelWood|酒店木门框|setHotelWood/);
+  assert.match(source, /if\(!ghSaved\.renderVersion\)\{_s\.quality="auto";_s\.motionBlur="off"\}if\(!ghSaved\.renderVersion\|\|ghSaved\.renderVersion<2\)\{globalThis\.GHBoot\?\.policy\.mobile&&\(_s\.renderScale=globalThis\.GHBoot\.defaultRenderScale\(\)\);_s\.renderVersion=2;/);
 });
 
 test("binary input matches Go wire fixture and safely reuses a buffer", () => {
