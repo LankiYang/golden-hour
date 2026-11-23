@@ -34,7 +34,7 @@ const options = {
 const factory = {optic:'m200scope',muzzle:'none',underbarrel:'m200bipod',magazine:'std',stock:'std'};
 
 function adaptAttachmentOptions(source) {
-  if (source.includes('m200Art:{camo:xl,project:Rc,build:Zi}')) return source;
+  if (source.includes('m200Art:{camo:xl,project:Rc,build:Zi')) return source;
   function replace(needle, replacement) {
     if (source.split(needle).length !== 2) throw Error('Expected one M200 gunsmith hook: ' + needle);
     source = source.replace(needle, replacement);
@@ -53,7 +53,21 @@ function adaptAttachmentOptions(source) {
   return source;
 }
 
-const rifle = 'Ya.m200={id:"m200",name:"M200 INTERVENTION",cls:"SNIPER RIFLE",auto:!1,rpm:38,dmg:[86,64],range:[70,180],head:2.25,mag:5,reserve:25,adsTime:.43,zoom:1.65,sprintOut:.28,hip:[.28,4.8],ads:.1,pellets:1,recoil:{v:5.8,h:1.4,rec:3.5,climb:.65,first:1.8,punch:3},kick:5.2,mobility:.78,adsMove:.62,casing:0,flash:1.1,shake:.5,impulse:9};';
+const rifle = 'Ya.m200={id:"m200",name:"M200 INTERVENTION",cls:"SNIPER RIFLE",auto:!1,rpm:38,dmg:[110,100],range:[70,180],head:2.25,mag:5,reserve:25,adsTime:.43,zoom:3,sprintOut:.28,hip:[3.2,6.5],ads:.1,pellets:1,recoil:{v:5.8,h:1.4,rec:3.5,climb:.65,first:1.8,punch:3},kick:5.2,mobility:.78,adsMove:.62,casing:0,flash:1.1,shake:.5,impulse:9};';
+
+function adaptSniperGameplay(source) {
+  source = source.replace('m200Art:{camo:xl,project:Rc,build:Zi}', 'm200Art:{camo:xl,project:Rc,build:Zi,stats:Dg}');
+  source = source.replace(/Ya\.m200=\{id:"m200"[\s\S]*?\};/, rifle);
+  // Native combat otherwise ends every rifle ray at 140 m.
+  source = source.replace('let T=140-g,S=l.raycast', 'let T=(n.id==="m200"?n.range[1]:140)-g,S=l.raycast');
+  if (!source.includes('hR.m200=')) {
+    source = source.replace('wI();var mZ=', 'hR.m200={...hR.shotgun,pat:[[2.6,.15],[2.6,-.12]],loop:0,rec:[.24,6],hip:1.18};wI();var mZ=');
+  }
+  if (!source.includes('gu.m200=')) {
+    source = source.replace('Cg={near:5,far:3,sup:4};', 'Cg={near:5,far:3,sup:4};gu.m200={...gu.shotgun,level:-4.5,len:.9,rev:.37,pulse:1.65,mech:[],th:{...gu.shotgun.th,f0:156,f1:62,d:.1},far:{...gu.shotgun.far,len:1.1},sup:{...gu.shotgun.sup,level:-19}};');
+  }
+  return source;
+}
 
 function adaptModelOptions(source) {
   if (source.includes('name:"原厂狙击镜"')) return source;
@@ -74,7 +88,7 @@ function preserveLegacyObsidian(source) {
 
 export function adaptM200(source) {
   if (source.includes(marker)) {
-    const withoutMarker = preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source))).replace(marker + '\n', '');
+    const withoutMarker = adaptSniperGameplay(preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source)))).replace(marker + '\n', '');
     const prefix = withoutMarker.match(/^(?:\/\* golden-hour-[^*]+\*\/\n)+/);
     return prefix ? prefix[0] + marker + '\n' + withoutMarker.slice(prefix[0].length) : marker + '\n' + withoutMarker;
   }
@@ -90,7 +104,7 @@ export function adaptM200(source) {
     if (source.split(before).length !== 2) throw Error(`Expected one M200 adaptation match: ${before}`);
     source = source.replace(before, after);
   }
-  source = preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source)));
+  source = adaptSniperGameplay(preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source))));
   const prefix = source.match(/^(?:\/\* golden-hour-[^*]+\*\/\n)+/);
   if (!prefix) return marker + '\n' + source;
   return prefix[0] + marker + '\n' + source.slice(prefix[0].length);

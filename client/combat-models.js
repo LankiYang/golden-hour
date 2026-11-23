@@ -1,5 +1,6 @@
 // Optional weapon art loads after boot. Characters keep the native geometry,
 // materials, animation, ragdoll and hit-volume ownership from the game bundle.
+import { installM200Handling, prepareM200Gun } from './m200-handling.js';
 const models = new URL('../assets/models/', import.meta.url);
 const nativeShell = new Set(['metal', 'poly', 'furn', 'hardware', 'marks']);
 
@@ -135,6 +136,7 @@ function installM200(GH, { scene, scenes = [] }) {
     gun.anchors.gripL?.position.set(-0.023, -0.022, -0.26);
     gun.hip?.pos.set(0.1, -0.16, -0.32);
     gun.adsDist = 0.08;
+    if (gun.clips && gun.anchors.gripR) prepareM200Gun(gun);
     return gun;
   }
   function patchBuilder(owner, key) {
@@ -149,9 +151,27 @@ function installM200(GH, { scene, scenes = [] }) {
     };
   }
   patchBuilder(vm.ctx, 'buildGun');
+  if (GH.debug.arsenal) installM200Handling(GH);
   installM200Scope(GH, vm);
-  for (const gun of Object.values(vm.guns)) {
-    if (gun.id === 'm200') apply(gun, m200Art?.build('m200') ?? gun.build ?? {});
+  const activeBuild = vm.id === 'm200' ? vm.gun.build : null;
+  for (const [key, gun] of Object.entries(vm.guns)) {
+    if (gun.id !== 'm200') continue;
+    const build = gun.build ?? m200Art?.build('m200') ?? {};
+    // A saved M200 primary can enter the cache before this optional model
+    // loads. Rebuild it through the AR animation shell to obtain both arms.
+    if (vm.build && vm.show) {
+      gun.root.removeFromParent();
+      delete vm.guns[key];
+      vm.build(['m200'], { m200: build });
+    } else apply(gun, build);
+  }
+  if (activeBuild && vm.show) {
+    vm.show('m200', activeBuild);
+    const arsenal = GH.debug.arsenal;
+    if (arsenal?.clip) {
+      arsenal.clip = vm.gun.clips[arsenal.clipName] ?? null;
+      arsenal.clipDur = arsenal.clip?.duration ?? arsenal.clipDur;
+    }
   }
   if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
   if (!studio) return;

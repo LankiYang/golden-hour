@@ -52,4 +52,11 @@ func (r *Room) botDifficulty() botDifficulty {
 	return nativeBots.Difficulties[botDifficultyName(r.Difficulty)]
 }
 
-func (p *Player) botWeapon() botWeapon { return nativeBots.Weapons[Weapons[p.Weapon].ID] }
+func (p *Player) botWeapon() botWeapon {
+	w := nativeBots.Weapons[Weapons[p.Weapon].ID]
+	if w.ID == "m200" {
+		spec := p.weapon(p.Weapon)
+		w.Mag, w.Range = spec.Mag, [2]float64{spec.FalloffStart, spec.Range}
+	}
+	return w
+}

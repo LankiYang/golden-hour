@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	mathrand "math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -21,32 +22,34 @@ type Peer interface {
 	Close(string)
 }
 type Hello struct {
-	Type              string `json:"type"`
-	Name              string `json:"name"`
-	UID               string `json:"uid"`
-	Room              string `json:"room"`
-	Resume            string `json:"resume"`
-	Create            bool   `json:"create"`
-	Quick             bool   `json:"quick"`
-	Difficulty        string `json:"difficulty"`
-	MapID             string `json:"mapId"`
-	ModeID            string `json:"modeId"`
-	CosmeticDatagrams bool   `json:"cosmeticDatagrams"`
-	ShotAcks          bool   `json:"shotAcks"`
-	WeaponProtocol    int    `json:"weaponProtocol"`
+	Type              string    `json:"type"`
+	Name              string    `json:"name"`
+	UID               string    `json:"uid"`
+	Room              string    `json:"room"`
+	Resume            string    `json:"resume"`
+	Create            bool      `json:"create"`
+	Quick             bool      `json:"quick"`
+	Difficulty        string    `json:"difficulty"`
+	MapID             string    `json:"mapId"`
+	ModeID            string    `json:"modeId"`
+	WeaponProtocol    int       `json:"weaponProtocol"`
+	M200Build         M200Build `json:"m200Build"`
+	CosmeticDatagrams bool      `json:"cosmeticDatagrams"`
+	ShotAcks          bool      `json:"shotAcks"`
 	// SourceIP is set by the transport, never by client JSON.
 	SourceIP string `json:"-"`
 }
 type Command struct {
-	Type    string  `json:"type"`
-	Ready   bool    `json:"ready"`
-	Team    int     `json:"team"`
-	Weapon  string  `json:"weapon"`
-	Tick    uint32  `json:"tick"`
-	Yaw     float64 `json:"yaw"`
-	Pitch   float64 `json:"pitch"`
-	Nonce   float64 `json:"nonce"`
-	ShotSeq uint32  `json:"shotSeq"`
+	Type      string     `json:"type"`
+	Ready     bool       `json:"ready"`
+	Team      int        `json:"team"`
+	Weapon    string     `json:"weapon"`
+	Tick      uint32     `json:"tick"`
+	Yaw       float64    `json:"yaw"`
+	Pitch     float64    `json:"pitch"`
+	Nonce     float64    `json:"nonce"`
+	M200Build *M200Build `json:"m200Build,omitempty"`
+	ShotSeq   uint32     `json:"shotSeq"`
 }
 type Weapon struct {
 	ID           string  `json:"id"`
@@ -68,7 +71,7 @@ var Weapons = []Weapon{
 	{"smg", 23, 0, 0, 1.6, 100, 60.0 / 900, 1.7, 32, 160, 1, 0},
 	{"shotgun", 15, 0, 0, 1.3, 45, .85, 2.4, 8, 40, 8, .045},
 	{"pistol", 30, 0, 0, 1.8, 100, .19, 1.3, 15, 90, 1, 0},
-	{"m200", 86, 64, 70, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
+	{"m200", 110, 100, 70, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
 }
 
 type History struct {
@@ -95,6 +98,9 @@ type Player struct {
 	HP                                                           float64
 	Kills, Deaths, Score                                         int
 	Weapon                                                       int
+	M200Build                                                    M200Build
+	NextM200Build                                                *M200Build
+	M200ADS                                                      float64
 	Ammo, Reserve                                                [5]int
 	ReloadAt, FireAt, MeleeAt, RespawnAt, ProtectedUntil, HurtAt float64
 	SpawnAt, LastShotAt                                          float64
@@ -384,9 +390,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 	}
 	h.nextID++
-	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
+	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, WeaponProtocol: hello.WeaponProtocol, HP: 100, LastInput: time.Now()}
+	p.M200Build = hello.M200Build.normalized()
 	p.shotAcks = hello.ShotAcks
-	p.WeaponProtocol = hello.WeaponProtocol
 	room.Players[p.ID] = p
 	if uid != "" {
 		h.uidSessions[uid]++
@@ -412,7 +418,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
-	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": Weapons})
+	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": p.weapons(), "m200Build": p.M200Build})
 	p.Peer.Send(h.roomEvent(r))
 }
 func (h *Hub) roomEvent(r *Room) Event {
@@ -573,6 +579,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 		h.startRound(r)
 		h.broadcastRoom(r)
 	case "equip":
+		h.updateM200Build(r, p, c.M200Build)
 		for i, w := range Weapons {
 			if w.ID == c.Weapon && i != p.Weapon {
 				if z, coop := r.Mode.(*zombieCoop); coop && !z.equip(h, p, i) {
@@ -586,6 +593,8 @@ func (h *Hub) Handle(b Binding, c Command) {
 				return
 			}
 		}
+	case "loadout":
+		h.updateM200Build(r, p, c.M200Build)
 	case "reload":
 		if p.pendingShot != nil {
 			p.pendingShot.reloadAfter = true
@@ -637,6 +646,12 @@ func (h *Hub) spawn(r *Room, p *Player) {
 	h.broadcastSpawn(r, p)
 }
 func (h *Hub) spawnState(r *Room, p *Player) {
+	if p.NextM200Build != nil {
+		p.M200Build, p.NextM200Build = *p.NextM200Build, nil
+		if p.Peer != nil {
+			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build})
+		}
+	}
 	best, ok := h.mode(r).ChooseSpawn(h, r, p)
 	if !ok {
 		spawns := h.mapSpawns(r)
@@ -659,8 +674,10 @@ func (h *Hub) spawnState(r *Room, p *Player) {
 	p.MeleeAt = 0
 	p.HurtAt = h.Now
 	p.SpawnAt, p.LastShotAt = h.Now, -99
+	p.M200ADS = 0
 	p.AI = nil
 	for i, w := range Weapons {
+		w = p.weapon(i)
 		p.Ammo[i] = w.Mag
 		if p.Bot {
 			p.Ammo[i] = nativeBots.Weapons[w.ID].Mag
@@ -735,7 +752,9 @@ func (h *Hub) Tick(now time.Time) {
 					in.Right = 0
 					in.Buttons = 0
 				}
-				h.world(r).Move(&p.Motion, in)
+				mobility, adsMove := p.m200Movement()
+				h.world(r).moveWithSpeed(&p.Motion, in, mobility, adsMove)
+				p.updateM200Aim(h.Now, in.Buttons)
 				if p.Motion.Pos.Y < -7 {
 					h.kill(r, p, nil, false)
 					continue
@@ -744,7 +763,7 @@ func (h *Hub) Tick(now time.Time) {
 					p.HP = math.Min(100, p.HP+22*Step)
 				}
 				if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
-					w := Weapons[p.Weapon]
+					w := p.weapon(p.Weapon)
 					if p.AI != nil && (p.Bot || p.Peer == nil) {
 						w.Mag = p.botWeapon().Mag
 					}
@@ -756,7 +775,11 @@ func (h *Hub) Tick(now time.Time) {
 				if shot := p.pendingShot; shot != nil && h.Now+1e-6 >= p.FireAt {
 					p.pendingShot = nil
 					if h.Now-p.FireAt <= shotBufferWindow {
-						h.shootWithRules(r, p, shot.command, Weapons[p.Weapon], nil, 0, 1)
+						w := p.weapon(p.Weapon)
+						if w.ID == "m200" {
+							w.Spread = p.m200Spread(h.Now)
+						}
+						h.shootWithRules(r, p, shot.command, w, nil, 0, 1)
 					}
 					if shot.reloadAfter {
 						h.startReload(r, p)
@@ -797,7 +820,7 @@ func (h *Hub) Tick(now time.Time) {
 const shotBufferWindow = 5 * Step
 
 func (h *Hub) startReload(r *Room, p *Player) {
-	w := Weapons[p.Weapon]
+	w := p.weapon(p.Weapon)
 	if p.Alive && h.mode(r).Active(r) && p.ReloadAt == 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
 		p.ReloadAt = h.Now + w.Reload
 		p.FireAt = p.ReloadAt
@@ -812,7 +835,7 @@ func (h *Hub) shoot(r *Room, p *Player, c Command) {
 		}
 		p.shotReceived = c.ShotSeq
 	}
-	w := Weapons[p.Weapon]
+	w := p.weapon(p.Weapon)
 	if c.Weapon != "" && c.Weapon != w.ID || !h.canShoot(r, p, c) || p.pendingShot != nil {
 		return
 	}
@@ -821,6 +844,9 @@ func (h *Hub) shoot(r *Room, p *Player, c Command) {
 			p.pendingShot = &bufferedShot{command: c}
 		}
 		return
+	}
+	if w.ID == "m200" {
+		w.Spread = p.m200Spread(h.Now)
 	}
 	h.shootWithRules(r, p, c, w, nil, 0, 1)
 }
@@ -869,7 +895,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			break
 		}
 		d := dir
-		if native != nil {
+		if native != nil || w.ID == "m200" && w.Spread > 0 {
 			// Native combat.fire samples a fresh uniform disk in the firing
 			// direction's tangent plane, for rifles as well as every shotgun pellet.
 			right := Vec{dir.Z, 0, -dir.X}
@@ -878,7 +904,12 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			}
 			right = right.Mul(1 / math.Sqrt(right.Dot(right)))
 			up := Vec{dir.Y*right.Z - dir.Z*right.Y, dir.Z*right.X - dir.X*right.Z, dir.X*right.Y - dir.Y*right.X}
-			angle, radius := p.AI.random()*2*math.Pi, math.Sqrt(p.AI.random())*botSpread
+			angle, radius := 0.0, 0.0
+			if native != nil {
+				angle, radius = p.AI.random()*2*math.Pi, math.Sqrt(p.AI.random())*botSpread
+			} else {
+				angle, radius = mathrand.Float64()*2*math.Pi, math.Sqrt(mathrand.Float64())*w.Spread
+			}
 			d = dir.Add(right.Mul(math.Cos(angle) * radius)).Add(up.Mul(math.Sin(angle) * radius))
 			d = d.Mul(1 / math.Sqrt(d.Dot(d)))
 		} else if w.Spread > 0 {
@@ -890,6 +921,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 		limit := h.world(r).Ray(origin, d, w.Range)
 		var victim *Player
 		head := false
+		legs := false
 		for _, q := range r.Players {
 			if q.ID == p.ID || h.mode(r).Friendly(p, q) || !q.Alive || h.Now < q.ProtectedUntil {
 				continue
@@ -909,11 +941,13 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 				limit = n
 				victim = q
 				head = false
+				legs = origin.Y+d.Y*n < pos.Y+height*.5
 			}
 			if n := raySphere(origin, d, pos.Add(Vec{0, height - .17, 0}), .19); n >= 0 && n < limit {
 				limit = n
 				victim = q
 				head = true
+				legs = false
 			}
 		}
 		glassPower := 1.0
@@ -928,15 +962,23 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 		if victim != nil {
 			damage := w.Damage
 			if native != nil {
-				damage = native.Damage[0] + (native.Damage[1]-native.Damage[0])*clamp((limit-native.Range[0])/(native.Range[1]-native.Range[0]), 0, 1)
+				falloff := clamp((limit-native.Range[0])/(native.Range[1]-native.Range[0]), 0, 1)
+				if w.ID == "m200" {
+					falloff *= falloff * (3 - 2*falloff)
+				}
+				damage = native.Damage[0] + (native.Damage[1]-native.Damage[0])*falloff
+			} else if w.MinDamage > 0 && w.Range > w.FalloffStart {
+				falloff := clamp((limit-w.FalloffStart)/(w.Range-w.FalloffStart), 0, 1)
+				falloff *= falloff * (3 - 2*falloff)
+				damage += (w.MinDamage - damage) * falloff
 			}
 			damage *= damageScale * glassScale
 			if head {
 				damage *= w.Head
+			} else if w.ID == "m200" && legs {
+				damage *= .9
 			}
-			if native == nil && w.MinDamage > 0 && w.Range > w.FalloffStart {
-				damage += (w.MinDamage - damage) * clamp((limit-w.FalloffStart)/(w.Range-w.FalloffStart), 0, 1)
-			} else if native == nil && limit > 25 {
+			if native == nil && w.MinDamage == 0 && limit > 25 {
 				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
 			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)

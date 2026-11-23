@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "dfdeef1dc7d152031dacaeca4f595005c95bb061349bd4a04f58ed2a028d911a",
+  "source": "933c5ec61d6d5377aea462153716125c20f932d240cf4210c97e82691a79be3a",
   "defaultDifficulty": "regular",
   "difficulties": {
     "recruit": {
@@ -118,8 +118,8 @@
       "auto": false,
       "rpm": 38,
       "dmg": [
-        86,
-        64
+        110,
+        100
       ],
       "range": [
         70,
@@ -129,8 +129,8 @@
       "mag": 5,
       "pellets": 1,
       "hip": [
-        0.28,
-        4.8
+        3.2,
+        6.5
       ]
     }
   }

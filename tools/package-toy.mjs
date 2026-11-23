@@ -11,7 +11,7 @@ export const defaultApiOrigin = "https://156.225.18.250";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
   "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js",
-  "assets/models/hotel-carbine.glb", "assets/models/m200.glb", "client/combat-models.js",
+  "assets/models/hotel-carbine.glb", "assets/models/m200.glb", "client/combat-models.js", "client/m200-handling.js",
   "client/api-config.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
   "client/maps/previews/hotel.webp", "client/maps/previews/sublevel-07.webp", "client/maps/previews/shipment.webp",

@@ -113,6 +113,7 @@ export class Engine extends EventTarget {
     await this.ready();
     if (this.active) return;
     this.active = true;
+    this.specs = this.m200Build = null;
     this.resetEnding();
     this.resetStairs();
     // Debug/training cameras must never carry into an authoritative session.
@@ -225,7 +226,7 @@ export class Engine extends EventTarget {
       this.original.swap.call(arsenal, slot);
       if (before !== "holster" && arsenal.state === "holster") {
         this.reloadRequest = null;
-        this.net.send({ type: "equip", weapon: w.def.id }).catch(() => {});
+        this.net.send(this.equipCommand(w.def.id)).catch(() => {});
       }
     };
     input.onLockChange = (locked) => {
@@ -444,8 +445,20 @@ export class Engine extends EventTarget {
       if (this.input.keys.delete(key)) this.input.up.add(key);
     }
   }
+  equipCommand(weapon) {
+    return { type: "equip", weapon, m200Build: this.gh?.debug?.m200Art?.build("m200") };
+  }
+  movement() {
+    const def = this.ctx.arsenal?.def;
+    return def?.id === "m200" ? def : undefined;
+  }
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
+      if (slot.def.id === "m200" && this.m200Build && this.gh?.debug?.m200Art?.stats) {
+        const build = { ...slot.def.build, ...this.m200Build };
+        slot.def = this.gh.debug.m200Art.stats("m200", build);
+        if (this.ctx.vm?.id === "m200") this.ctx.vm.show("m200", build);
+      }
       const spec = this.specs?.find((w) => w.id === slot.def.id);
       if (spec)
         slot.def = {
@@ -622,7 +635,7 @@ export class Engine extends EventTarget {
       Object.assign(this.previousPosition, { x: m.x, y: m.y, z: m.z });
       this.previousStairRise = this.stairRise;
       if (this.phase === "live" && p.alive)
-        this.stairRise += this.world.move(m, input) || 0;
+        this.stairRise += this.world.move(m, input, this.movement()) || 0;
       if (m.sliding !== wasSliding) {
         if (m.sliding) {
           p.ev.slide++;
@@ -728,7 +741,7 @@ export class Engine extends EventTarget {
       this.ctx.arsenal.reset(this.primary);
       this.applySpecs();
       this.ctx.arsenal.grenades = 0;
-      this.net.send({ type: "equip", weapon: this.primary }).catch(() => {});
+      this.net.send(this.equipCommand(this.primary)).catch(() => {});
     }
     const before = this.predicted ? { ...this.predicted } : motion(me);
     if (me.sliding || !me.alive || s.phase !== "live") {
@@ -739,7 +752,7 @@ export class Engine extends EventTarget {
     this.pending = this.pending.filter((i) => i.seq > me.ack);
     this.predicted = motion(me);
     if (s.phase === "live" && me.alive)
-      for (const input of this.pending) this.world.move(this.predicted, input);
+      for (const input of this.pending) this.world.move(this.predicted, input, this.movement());
     const continuous =
       !first &&
       !respawn &&
@@ -1174,8 +1187,11 @@ export class Engine extends EventTarget {
       this.shotAcks = false;
       this.shotSeq = 0;
       this.pendingShots.length = 0;
+    }
+    if (e.type === "welcome" || e.type === "loadout") {
       this.seq = Math.max(this.seq, e.inputSeq || 0);
       this.specs = e.weapons;
+      this.m200Build = e.m200Build;
       this.applySpecs();
     }
     if (e.type === "round-start") {

@@ -42,6 +42,38 @@ function fixture() {
   return { engine, p, ars, snapshot };
 }
 
+test('online M200 equipment sends attachment IDs and uses the returned magazine spec', () => {
+  const { engine } = fixture();
+  const build = { magazine: 'm200ext', optic: 'm200long', muzzle: 'm200quiet' };
+  engine.gh = { debug: { m200Art: { build: () => build } } };
+  const slot = { def: { id: 'm200', mag: 8, reserve: 40, mobility: .78, adsMove: .5084 }, ammo: 8 };
+  engine.ctx.arsenal = { slots: [slot], def: slot.def };
+  assert.deepEqual(engine.equipCommand('m200'), { type: 'equip', weapon: 'm200', m200Build: build });
+  engine.applyEvent({ type: 'loadout', weapons: [{ id: 'm200', interval: 60/38, mag: 8, reserve: 40, pellets: 1 }] });
+  assert.equal(slot.def.mag, 8);
+  assert.equal(slot.def.reserve, 40);
+  assert.equal(slot.def.rpm, 38);
+  const world = new World([{ min: [-100, -1, -100], max: [100, 0, 100] }]);
+  const state = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ground: true };
+  for (let tick=0;tick<60;tick++) world.move(state, { forward: 1, right: 0, yaw: 0, buttons: 8 }, engine.movement());
+  assert.ok(Math.abs(state.vz + 4.6*.65*.78*.5084) < 1e-8);
+});
+
+test('reconnecting M200 players restore their authoritative attachments until the next deployment', () => {
+  const { engine } = fixture();
+  const build = { optic: 'm200long', magazine: 'm200ext' };
+  const shown = [];
+  engine.ctx.vm = { id: 'm200', show: (...args) => shown.push(args) };
+  engine.gh = { debug: { m200Art: { stats: (id, restored) => ({ id, build: restored, mobility: .78, adsMove: .5084, zoom: 4.4025 }) } } };
+  const slot = { def: { id: 'm200', build: { camo: 'field', magazine: 'std' } } };
+  engine.ctx.arsenal.slots = [slot];
+  engine.applyEvent({ type: 'welcome', weapons: [{ id: 'm200', interval: 60/38, mag: 8, reserve: 40, pellets: 1 }], m200Build: build });
+  assert.equal(slot.def.mag, 8);
+  assert.equal(slot.def.zoom, 4.4025);
+  assert.deepEqual(slot.def.build, { camo: 'field', ...build });
+  assert.deepEqual(shown, [['m200', slot.def.build]]);
+});
+
 test('online empty reload waits for a refill and suppresses repeated reload requests', () => {
   const { engine } = fixture(), commands = [];
   const slot = { def: { id: 'pistol' }, ammo: 0, reserve: 90 };

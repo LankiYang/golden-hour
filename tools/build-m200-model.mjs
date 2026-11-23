@@ -25,7 +25,7 @@ globalThis.document = { createElement: () => createCanvas(1, 1) };
 
 const root = new Group();
 root.name = 'M200_Intervention';
-const parts = Object.fromEntries(['Frame', 'Barrel', 'Muzzle', 'Magazine', 'Stock', 'Optic', 'Bipod'].map(name => {
+const parts = Object.fromEntries(['Frame', 'Bolt', 'Barrel', 'Muzzle', 'Magazine', 'Stock', 'Optic', 'Bipod'].map(name => {
   const group = new Group();
   group.name = name;
   root.add(group);
@@ -190,10 +190,12 @@ for (const s of [-1, 1]) {
 }
 // A flat inset supplies shadow and metal color inside the visible side opening.
 side(roundRect(.016,.044,.133,.016,.0073,4),.0016,dark,.0004,.0305);
+part = parts.Bolt;
 side(roundRect(.016,.043,.111,.007,.0033,3),.0015,steel,.00045,.032,[],1);
 tube([[0,0],[0,.012],[.15,.016],[.76,.017],[.96,.014],[1,0]], [0,.041,.138], [0,.041,.158], edge, 32);
 edgedRod([.031,.040,.143],[.061,-.015,.164],.005,steel,20);
 tube([[0,0],[0,.005],[.16,.008],[.57,.010],[.84,.012],[1,.009],[1,0]], [.053,-.009,.161],[.066,-.030,.173],upper,24);
+part = parts.Frame;
 block(.006,.070,.229,.010,.039,upper,.0017);
 for (let i=0; i<23; i++) block(-.103 + i*.010,.078,.0061,.006,.045,ceramic,.00065,0,1);
 
@@ -475,6 +477,10 @@ for (const [group, materials] of batches) {
     group.add(mesh);
   }
   if (group.parent === root) count += triangles;
+  if (group === parts.Bolt) {
+    group.position.set(0, .04, .111);
+    for (const mesh of group.children) mesh.geometry.translate(0, -.04, -.111);
+  }
   console.log(group.name, triangles);
 }
 if (count !== 24_412) throw Error('M200 triangle count must match the shipped M4 exterior: ' + count);
