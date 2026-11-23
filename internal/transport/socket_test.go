@@ -116,3 +116,75 @@ func TestSocketThroughHTTPSProxy(t *testing.T) {
 		t.Fatalf("room survived explicit leave: %v", rooms)
 	}
 }
+
+func TestSocketM200LoadoutAndExtendedSnapshot(t *testing.T) {
+	world := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
+	world.Build()
+	hub := game.NewHub(world)
+	s := New(hub, Config{Root: "../..", Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
+	defer s.Close()
+	server := httptest.NewServer(s.TCP.Handler)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http:", "ws:", 1)+"/api/socket", &websocket.DialOptions{Subprotocols: []string{socketProtocol}, HTTPHeader: http.Header{"Origin": {toyTestOrigin}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	write := func(message string) {
+		t.Helper()
+		if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readEvent := func(name string) []byte {
+		t.Helper()
+		for {
+			kind, data, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var event struct{ Type string }
+			if kind == websocket.MessageText && json.Unmarshal(data, &event) == nil && event.Type == name {
+				return data
+			}
+		}
+	}
+	write(`{"type":"hello","create":true,"weaponProtocol":2,"m200Build":{"magazine":"m200ext","muzzle":"m200quiet"}}`)
+	var welcome struct {
+		ID        uint32
+		Weapons   []game.Weapon
+		M200Build game.M200Build
+	}
+	if err := json.Unmarshal(readEvent("welcome"), &welcome); err != nil {
+		t.Fatal(err)
+	}
+	if len(welcome.Weapons) != 5 || welcome.Weapons[4].Mag != 8 || welcome.M200Build.Magazine != "m200ext" {
+		t.Fatalf("loadout was lost in transport: %+v", welcome)
+	}
+	write(`{"type":"equip","weapon":"m200"}`)
+	readEvent("equipped")
+	write(`{"type":"start"}`)
+	readEvent("round-start")
+	hub.Tick(hub.Started.Add(4 * time.Second))
+	hub.Tick(hub.Started.Add(4*time.Second + time.Second/60))
+	for {
+		kind, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind != websocket.MessageBinary {
+			continue
+		}
+		for offset := game.SnapshotHeader; offset+game.SnapshotPlayer <= len(data); offset += game.SnapshotPlayer {
+			if binary.LittleEndian.Uint32(data[offset:]) != welcome.ID {
+				continue
+			}
+			if data[offset+58] != 4 || binary.LittleEndian.Uint16(data[offset+42:]) != 8 || binary.LittleEndian.Uint16(data[offset+44:]) != 40 {
+				t.Fatalf("M200 snapshot lost weapon/ammunition: %v", data[offset:offset+game.SnapshotPlayer])
+			}
+			return
+		}
+	}
+}

@@ -59,6 +59,17 @@ test("malformed, future-schema and overflowing cloud records are never silently 
   assert.throws(() => open(store(), "device", { [GROWTH_PREFIX + "a"]: JSON.stringify({ v: 1, p: max }), [GROWTH_PREFIX + "b"]: JSON.stringify({ v: 1, p: progress(1) }) }));
 });
 
+test("legacy progress without the newly added M200 counter still loads", () => {
+  const legacy = progress(120, 3);
+  delete legacy.weapons.m200;
+  const storage = store();
+  const ledger = open(storage, "legacy", {
+    [GROWTH_PREFIX + "old-device"]: JSON.stringify({ v: 1, p: legacy }),
+  });
+  assert.equal(ledger.total().weapons.m200.kills, 0);
+  assert.equal(ledger.total().weapons.ar.kills, 3);
+});
+
 test("two same-browser ledgers reread durable counters before adding new work", () => {
   const storage = store(), a = open(storage, "device"), b = open(storage, "device");
   a.record(progress(100, 1)); b.record(progress(200, 2));

@@ -83,6 +83,7 @@ Client → server examples:
 {"type":"team","team":1}
 {"type":"start"}
 {"type":"equip","weapon":"ar"}
+{"type":"loadout","m200Build":{"optic":"m200long","magazine":"m200ext"}}
 {"type":"reload"}
 {"type":"shot","tick":120,"yaw":0.5,"pitch":0.1}
 {"type":"melee","tick":120,"yaw":0.5,"pitch":0.1}
@@ -90,13 +91,19 @@ Client → server examples:
 {"type":"leave"}
 ```
 
-Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
+Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`, `m200`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
 
 On creation, optional `hello.difficulty` selects the native single-player bot profile: `recruit`, `regular`, `hardened`, or `veteran`; omitted/invalid values use the native default `regular`. The native menu sends its existing difficulty setting. Quick join uses it only when creating a new room; joining or resuming an existing room cannot change that room's difficulty. `room.difficulty` and directory summaries expose the effective value. This is a room-wide AI rule, not a client-supplied damage multiplier. Native bot profiles and unchanged JavaScript aim fixtures are exported with `npm run export-bots`; Go tests bind both to the actual renderer hash. Bot combat restores vision/LOS, reacquisition reaction, smooth aim, short bursts, native spread, and difficulty-scaled distance falloff. Human ballistics and the authoritative physics/hitboxes remain the existing PvP rules; native grenades, dogs and penetration are not implemented by this port.
 
 `melee` carries only aim and the last observed server tick, sent at the native animation's contact frame (185 ms). The server uses the same 200 ms target rewind cap, a 2.2 m reach and 0.55 aim dot threshold, checks solid cover, friendly fire and spawn protection, and deals the native 150 damage to the nearest eligible enemy. Swings are at least 450 ms apart and retain 265 ms recovery after contact. Melee interrupts reload, does not require or consume ammunition, and uses ordinary damage/kill/score/round settlement. Its confirmations contain `weapon:"melee"`. Native melee controls are available on desktop and touch in PvP.
 
-Server event types: `welcome`, `room`, `round-start`, `live`, `spawn`, `shot`, `reload`, `equipped`, `damage`, `kill`, `round-end`, `pong`, `left`, `error`. Events are ordered. `room` is the full ten-seat membership, readiness, host and rules view, including boolean `public`. Each member includes `bot`; filler bots have `bot:true, connected:true`. A disconnected human retains `bot:false, connected:false` while AI temporarily controls their actor. `left` confirms removal before session closure. Slow readers are disconnected without blocking the simulation.
+Server event types: `welcome`, `loadout`, `room`, `round-start`, `live`, `spawn`, `reload`, `equipped`, `damage`, `kill`, `round-end`, `pong`, `left`, `error`. These events are reliable and ordered. `room` is the full ten-seat membership, readiness, host and rules view, including boolean `public`. Each member includes `bot`; filler bots have `bot:true, connected:true`. A disconnected human retains `bot:false, connected:false` while AI temporarily controls their actor. `left` confirms removal before session closure. Slow readers are disconnected without blocking the simulation.
+
+Remote `shot` effects use a separate bounded queue. With `hello.cosmeticDatagrams:true`, WebTransport and WebRTC carry them as 36-byte packets on the state lane. Other peers and all WebSocket peers still receive the JSON `shot` event when there is capacity. The shooter already plays their own gun effects. Damage and kill confirmations stay on the reliable lane and have priority over queued gun effects. Clients must tolerate missing gun effects and tolerate effects and confirmations arriving in either order.
+
+The little-endian shot packet uses magic `0x4748` at offset 0, version `1` and kind `3` at offsets 2 and 3, actor ID (u32) at offset 4, and the snapshot weapon index (u8) at offset 8. Bytes 9–11 are reserved. The remaining six f32 values are the three origin and three direction coordinates.
+
+`hello`, `equip`, and `loadout` accept `m200Build` with attachment IDs for `optic`, `muzzle`, `underbarrel`, `magazine`, and `stock`. Unknown IDs resolve to factory parts. The server calculates magazine capacity, reserve, reload time, range, aim precision, and movement from those IDs. Changes during an active round apply at the next spawn. `welcome` and `loadout` events return the active `m200Build` and individualized `weapons`, so reconnecting clients can restore the active configuration. The extended magazine uses 8/40 rounds and a 3.164 second reload. The fast magazine uses 5/25 rounds and a 2.324 second reload.
 
 `room`, `round-start`, `kill` and `round-end` include the monotonically increasing room-local `round` number (zero before the first round). `kill.kills` is the killer's absolute kill count within that round, or zero for an environmental death. The Toy cumulative ledger credits only reliable kills for the local player and uses `(room, round, kills)` as a high-water mark; binary render snapshots never earn a second credit. After a resumed `welcome`, the first room view establishes a new baseline so temporary AI kills are not backfilled. These additions do not change the binary protocol version or datagram layout.
 
@@ -169,11 +176,13 @@ Each 64-byte player entry:
 | 52 / 54 | u16 | Respawn / reload remaining milliseconds |
 | 56 | u8 | Team |
 | 57 | u8 | Flags: alive `1`, crouch `2`, grounded `4`, active actor (human, bot, or grace-period AI) `8`, protected `16`, jump held `32`, filler bot `64` |
-| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3` |
+| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4` |
 | 59 | u8 | Reserved |
 | 60 / 62 | u16 / u16 | Fire cooldown milliseconds / reserved |
 
 Local prediction restores the server state and replays intents newer than the acknowledged sequence. Small corrections decay visually; respawns and large corrections snap. Remote players interpolate 100 ms behind estimated server time, including wrapped yaw, stance, weapon and reload state. Names and membership stay on the reliable stream.
+
+Clients can set `hello.shotAcks:true` to receive kind `4` snapshots. These have the same payload as kind `2` followed by one little-endian u32 per player in snapshot order, after the optional zombie entries. This sequence acknowledges processed `shotSeq` commands, including rejections. It resets on connection or resume. The browser subtracts only unacknowledged shots from the authoritative magazine count. Shots may include a matching `weapon` identifier to reject commands for a weapon that is no longer equipped. A shot up to five simulation frames (about 83 ms) ahead of the server cooldown may wait for the next legal firing time, with at most one pending shot per player.
 
 ## Bot authority
 

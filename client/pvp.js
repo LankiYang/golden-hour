@@ -449,15 +449,20 @@ function updateLoadout() {
     ar: "KR-7 CARBINE",
     smg: "VESPER 9",
     shotgun: "M12 BREACHER",
+    m200: "M200 INTERVENTION",
   };
   label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
-  if (engine.active && engine.primary !== ctx.settings.primary) {
+  const loadout = engine.equipCommand(ctx.settings.primary);
+  const loadoutKey = JSON.stringify(loadout);
+  if (engine.active && engine.loadoutKey !== loadoutKey) {
+    engine.loadoutKey = loadoutKey;
     engine.primary = ctx.settings.primary;
     if (!inMatch()) {
       ctx.arsenal.reset(engine.primary);
       engine.applySpecs();
     }
-    if (!inMatch()) command({ type: "equip", weapon: engine.primary });
+    if (!inMatch()) command(loadout);
+    else command({ type: "loadout", m200Build: loadout.m200Build });
   }
 }
 function openRoom() {
@@ -719,6 +724,7 @@ async function join(mode, roomID) {
     roomSetupPromise.catch(() => {});
     const name = account.playerName;
     const hello = joinHello(mode, name, roomID, selection, { uid });
+    hello.m200Build = engine.equipCommand(ctx.settings.primary).m200Build;
     if (mode !== "listed") hello.difficulty = selection.modeId === 'zombie-coop'
       ? $('online-coop-select').value : ctx.settings.difficulty;
     await net.connect(hello, config);
@@ -734,7 +740,7 @@ async function join(mode, roomID) {
     } finally {
       clearTimeout(setupTimer);
     }
-    await command({ type: "equip", weapon: ctx.settings.primary });
+    await command(engine.equipCommand(ctx.settings.primary));
     if (generation !== joinGeneration) return;
     roomButton.hidden = false;
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";

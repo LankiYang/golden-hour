@@ -3,7 +3,7 @@ import { SocketTransport } from "./socket-transport.js";
 import { socketURL } from "./api-config.js";
 
 const PHASES = ["lobby", "countdown", "live", "over"];
-export const WEAPONS = ["ar", "smg", "shotgun", "pistol"];
+export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200"];
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
 const MAX_RELIABLE_COMMANDS = 128;
@@ -61,17 +61,20 @@ export function decodeSnapshot(bytes) {
   if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
   if (bytes.byteLength < 24) return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const kind = v.getUint8(3);
   if (
     v.getUint16(0, true) !== 0x4748 ||
     v.getUint8(2) !== 1 ||
-    v.getUint8(3) !== 2
+    (kind !== 2 && kind !== 4)
   )
     return null;
   const count = v.getUint8(13);
   const zombieCount = v.getUint8(23);
   const playerEnd = 24 + 64 * count;
+  const zombieEnd = playerEnd + 14 * zombieCount;
+  const hasShotAcks = kind === 4;
   if (count > 10 || zombieCount > 16 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
-      bytes.byteLength !== playerEnd + 14 * zombieCount || v.getUint8(12) > 3)
+      bytes.byteLength !== zombieEnd + (hasShotAcks ? 4 * count : 0) || v.getUint8(12) > 3)
     return null;
   const out = {
     tick: v.getUint32(4, true),
@@ -106,6 +109,7 @@ export function decodeSnapshot(bytes) {
     p.slideCooldown = v.getUint8(o + 59) / 100;
     p.cooldown = v.getUint16(o + 60, true);
     p.slideTime = v.getUint16(o + 62, true) / 1000;
+    if (hasShotAcks) p.shotAck = v.getUint32(zombieEnd + 4 * i, true);
     if (p.team > 1 || !p.weapon) return null;
     out.players.push(p);
   }
@@ -125,6 +129,22 @@ export function decodeSnapshot(bytes) {
     }
   }
   return out;
+}
+export function decodeCosmeticEvent(bytes) {
+  if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+  if (bytes.byteLength !== 36) return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (v.getUint16(0, true) !== 0x4748 || v.getUint8(2) !== 1 || v.getUint8(3) !== 3) return null;
+  const id = v.getUint32(4, true), weapon = WEAPONS[v.getUint8(8)];
+  if (!id || !weapon) return null;
+  const values = [];
+  for (let offset = 12; offset < 36; offset += 4) {
+    const value = v.getFloat32(offset, true);
+    if (!Number.isFinite(value)) return null;
+    values.push(value);
+  }
+  return { type: "shot", id, weapon,
+    x: values[0], y: values[1], z: values[2], dx: values[3], dy: values[4], dz: values[5] };
 }
 
 export class Connection extends EventTarget {
@@ -195,7 +215,7 @@ export class Connection extends EventTarget {
     clearInterval(this.watchdog);
     this.sendQueue.abort.abort();
     this.intentional = false;
-    this.hello = { ...hello };
+    this.hello = { ...hello, weaponProtocol: 2 };
     this.config = config;
     const generation = ++this.generation;
     this.emit("status", "正在连接服务器…");
@@ -248,7 +268,7 @@ export class Connection extends EventTarget {
         this.readEvents(stream.readable, generation);
         this.readSnapshots(wt.datagrams.readable, generation);
         this.emit("status", "正在加入房间…");
-        await this.send({ ...hello, type: "hello" });
+        await this.send({ ...this.hello, type: "hello", cosmeticDatagrams: true, shotAcks: true });
         await accepted;
         current();
       }, this.connectTimeoutMs, "连接超时，请稍后重试。");
@@ -408,6 +428,11 @@ export class Connection extends EventTarget {
       while (generation === this.generation) {
         const { value, done } = await reader.read();
         if (done || generation !== this.generation || this.failedGeneration === generation) break;
+        const cosmetic = decodeCosmeticEvent(value);
+        if (cosmetic) {
+          this.emit("event", cosmetic);
+          continue;
+        }
         const snapshot = decodeSnapshot(value);
         if (snapshot && snapshot.tick > this.latestTick) {
           if (this.latestTick) this.metrics.snapshotGaps += Math.max(0, Math.floor((snapshot.tick - this.latestTick) / 2) - 1);

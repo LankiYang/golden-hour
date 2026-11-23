@@ -67,7 +67,7 @@ func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 	}
 	for _, name := range []string{
 		"armoury.json", "operators.bin", "grips.json", "hotel-wood-color.webp", "hotel-wood-surface.webp",
-		"models/hotel-carbine.glb",
+		"models/hotel-carbine.glb", "models/m200.glb",
 	} {
 		if data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name))); err == nil {
 			files["assets/"+name] = data

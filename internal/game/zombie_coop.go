@@ -908,6 +908,7 @@ func (z *zombieCoop) hurt(h *Hub, r *Room, p *Player, a *zombieActor, stats coop
 	if p.HP == 0 {
 		p.Alive = false
 		p.ReloadAt = 0
+		p.pendingShot = nil
 		seat.downUntil = h.Now + z.difficulty.BleedoutSeconds
 		z.nextStatus = 0
 	}

@@ -291,6 +291,8 @@ func (h *Hub) botReload(r *Room, p *Player) {
 	duration := 2.2
 	if w.ID == "shotgun" {
 		duration = 2.6
+	} else if w.ID == "m200" {
+		duration = p.weapon(p.Weapon).Reload
 	}
 	p.Reserve[p.Weapon] = max(p.Reserve[p.Weapon], w.Mag)
 	p.ReloadAt, p.FireAt = h.Now+duration, h.Now+duration
@@ -320,6 +322,9 @@ func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
 	spread *= 1.25 - a.Settle*.5
 	weapon := Weapons[p.Weapon]
 	weapon.Damage, weapon.Head, weapon.Range = w.Damage[0], w.Head, 140
+	if w.ID == "m200" {
+		weapon.Range = w.Range[1]
+	}
 	weapon.Interval, weapon.Pellets = 60/w.RPM, w.Pellets
 	before := p.Ammo[p.Weapon]
 	h.shootWithRules(r, p, Command{Tick: h.TickID, Yaw: a.AimYaw, Pitch: a.AimPitch}, weapon, &w, spread*math.Pi/180, difficulty.Damage)
@@ -384,7 +389,7 @@ func (h *Hub) botInput(r *Room, p *Player) {
 	if q != nil {
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
 		distance := math.Hypot(d.X, d.Z)
-		preferred := [4]float64{17, 11, 6, 17}[p.Weapon]
+		preferred := [5]float64{17, 11, 6, 17, 35}[p.Weapon]
 		if h.Now >= a.StrafeAt {
 			a.Strafe, a.StrafeAt = 0, h.Now+.5+a.random()
 			if a.random() >= .2 {

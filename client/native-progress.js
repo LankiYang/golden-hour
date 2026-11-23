@@ -96,7 +96,7 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
         const next = profile(bridge.readProfile()); next.kills += delta - 1;
         bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
       }
-      if (["ar", "smg", "shotgun", "pistol"].includes(weapon)) {
+      if (["ar", "smg", "shotgun", "pistol", "m200"].includes(weapon)) {
         const unlocked = bridge.recordKill(weapon, !!head);
         for (const camo of unlocked) gh.debug.ctx.hud.unlock?.(weapon, camo);
       } else {

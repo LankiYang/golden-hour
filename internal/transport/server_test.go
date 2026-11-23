@@ -138,6 +138,11 @@ type reliableClient interface {
 	close()
 }
 
+func isShotPacketFrom(packet []byte, id uint32) bool {
+	return len(packet) == 36 && binary.LittleEndian.Uint16(packet) == 0x4748 &&
+		packet[2] == 1 && packet[3] == 3 && binary.LittleEndian.Uint32(packet[4:]) == id
+}
+
 func runTransportMatch(t *testing.T, mixed bool) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -248,7 +253,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 		return c
 	}
 	// Exercise both modern session flow control and legacy peers in one match.
-	a := dial(game.Hello{Type: "hello", Create: true, Name: "Alice"}, &webtransport.Config{MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIncomingData: 256 << 10})
+	a := dial(game.Hello{Type: "hello", Create: true, Name: "Alice", CosmeticDatagrams: true}, &webtransport.Config{MaxIncomingStreams: 4, MaxIncomingUniStreams: 4, MaxIncomingData: 256 << 10})
 	defer a.close()
 	welcome := a.event(t, "welcome")
 	code := welcome["room"].(string)
@@ -262,7 +267,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	a.event(t, "round-start")
 	var b reliableClient
 	if mixed {
-		b = dialRTC(t, httpClient, origin, toyTestOrigin, game.Hello{Type: "hello", Room: code, Name: "Bob"})
+		b = dialRTC(t, httpClient, origin, toyTestOrigin, game.Hello{Type: "hello", Room: code, Name: "Bob", CosmeticDatagrams: true})
 	} else {
 		b = dial(game.Hello{Type: "hello", Room: code, Name: "Bob"})
 	}
@@ -352,6 +357,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	if returnHit["id"] != float64(id) || returnHit["weapon"] != "melee" || returnHit["hp"] != float64(50) {
 		t.Fatal("return melee damage not confirmed across transports", returnHit)
 	}
+	b.event(t, "damage") // Drain b's earlier melee confirmation as well.
 	// Stop movement, aim at the other player, and confirm damage/kill over reliable QUIC streams.
 	hub.Lock()
 	p.Motion = game.Motion{Pos: game.Vec{}, Ground: true}
@@ -360,16 +366,52 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	q.Motion = game.Motion{Pos: game.Vec{Z: -10}, Ground: true}
 	p.HP, q.HP = 100, 100
 	p.History, q.History = nil, nil
+	p.FireAt, q.FireAt = 0, 0
+	hub.Unlock()
+	effectCtx, stopEffects := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stopEffects()
+	// A miss isolates the cosmetic packet from damage/kill on the reliable
+	// stream. Exercise the negotiated formats in both directions.
+	b.send(t, game.Command{Type: "shot", Pitch: 1})
+	for {
+		packet, err := a.sess.ReceiveDatagram(effectCtx)
+		if err != nil {
+			t.Fatal("waiting for binary gun effect over WebTransport", err)
+		}
+		if isShotPacketFrom(packet, bid) {
+			break
+		}
+	}
+	a.send(t, game.Command{Type: "shot", Pitch: 1})
+	if mixed {
+		rtc := b.(*rtcTestClient)
+		for got := false; !got; {
+			select {
+			case packet := <-rtc.packets:
+				got = isShotPacketFrom(packet, id)
+			case <-effectCtx.Done():
+				t.Fatal("waiting for binary gun effect over WebRTC")
+			}
+		}
+	} else if effect := b.event(t, "shot"); effect["id"] != float64(id) || effect["weapon"] != "ar" {
+		t.Fatal("client without cosmeticDatagrams did not get the legacy JSON gun effect", effect)
+	}
+	hub.Lock()
 	p.FireAt = 0
 	hub.Unlock()
 	a.send(t, game.Command{Type: "shot"})
-	b.event(t, "damage") // b also receives its own earlier melee confirmation.
 	damage := b.event(t, "damage")
-	if damage["id"] != float64(bid) {
+	if damage["id"] != float64(bid) || damage["attacker"] != float64(id) {
 		t.Fatal("damage delivered to wrong player")
+	}
+	if ownHit := a.event(t, "damage"); ownHit["attacker"] != float64(id) || ownHit["id"] != float64(bid) {
+		t.Fatal("shooter did not get its reliable hit confirmation", ownHit)
 	}
 	time.Sleep(110 * time.Millisecond)
 	a.send(t, game.Command{Type: "shot"})
+	if kill := a.event(t, "kill"); kill["killer"] != float64(id) || kill["victim"] != float64(bid) {
+		t.Fatal("shooter did not get its reliable kill confirmation", kill)
+	}
 	end := b.event(t, "round-end")
 	if end["winner"] != float64(0) {
 		t.Fatal("wrong winner", end)

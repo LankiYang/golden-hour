@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "ade8d2fae32de557ebf0abc9609527841fd5e30285817163ff186fe407a72c12",
+  "source": "933c5ec61d6d5377aea462153716125c20f932d240cf4210c97e82691a79be3a",
   "defaultDifficulty": "regular",
   "difficulties": {
     "recruit": {
@@ -111,6 +111,26 @@
       "hip": [
         1.3,
         3.6
+      ]
+    },
+    "m200": {
+      "id": "m200",
+      "auto": false,
+      "rpm": 38,
+      "dmg": [
+        110,
+        100
+      ],
+      "range": [
+        70,
+        180
+      ],
+      "head": 2.25,
+      "mag": 5,
+      "pellets": 1,
+      "hip": [
+        3.2,
+        6.5
       ]
     }
   }

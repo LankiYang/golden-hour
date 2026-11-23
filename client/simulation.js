@@ -141,7 +141,7 @@ export class World {
     }
     return hit;
   }
-  move(m, input) {
+  move(m, input, movement) {
     let stepped = 0;
     const crouch = !!(input.buttons & CROUCH),
       slideInput = !!(input.buttons & SLIDE),
@@ -180,7 +180,8 @@ export class World {
       else if (!this.blocked(m, 1.8)) m.crouch = false;
       if (m.crouch) height = 1.2;
       let speed = m.crouch ? 2.7 : wantsSprint && !m.crouch ? 7.5 : 4.6;
-      if (input.buttons & ADS) speed *= 0.65;
+      if (input.buttons & ADS) speed *= 0.65 * (movement?.adsMove ?? 1);
+      speed *= movement?.mobility ?? 1;
       let f = input.forward,
         r = input.right;
       const len = Math.hypot(f, r);

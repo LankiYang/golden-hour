@@ -141,6 +141,10 @@ const (
 
 // Move is fixed-step and takes intent only. Clients never submit positions.
 func (w *World) Move(m *Motion, in Input) {
+	w.moveWithSpeed(m, in, 1, 1)
+}
+
+func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 	crouch := in.Buttons&ButtonCrouch != 0
 	slideInput := in.Buttons&ButtonSlide != 0
 	slidePressed := slideInput && !m.SlideHeld || crouch && !m.CrouchHeld
@@ -185,8 +189,9 @@ func (w *World) Move(m *Motion, in Input) {
 			speed = 2.7
 		}
 		if in.Buttons&ButtonADS != 0 {
-			speed *= .65
+			speed *= .65 * adsMove
 		}
+		speed *= mobility
 		f, r := in.Forward, in.Right
 		if length := math.Hypot(f, r); length > 1 {
 			f /= length

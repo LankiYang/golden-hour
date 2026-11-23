@@ -21,6 +21,7 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 		p.MeleeAt = h.Now + z.rules.Combat.PlayerMelee.IntervalSeconds
 	}
 	// Native melee interrupts a reload and works with an empty magazine.
+	p.pendingShot = nil
 	if p.ReloadAt > 0 {
 		p.ReloadAt = 0
 		p.FireAt = h.Now + meleeRecovery
