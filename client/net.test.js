@@ -89,6 +89,15 @@ test("disposable shot datagrams reach the event lane without advancing snapshot 
   assert.equal(events[0].id, 9);
   assert.equal(connection.latestTick, 0);
 });
+test("decode the appended M200 weapon index", () => {
+  const bytes = new Uint8Array(88), view = new DataView(bytes.buffer);
+  view.setUint16(0, 0x4748, true);
+  view.setUint8(2, 1);
+  view.setUint8(3, 2);
+  view.setUint8(13, 1);
+  view.setUint8(82, 4);
+  assert.equal(decodeSnapshot(bytes).players[0].weapon, "m200");
+});
 const floor = { min: [-100, -1, -100], max: [100, 0, 100] };
 test("client prediction matches Go fixed-step conformance trace", () => {
   const w = new World([floor]),
@@ -239,8 +248,8 @@ test("quick welcome pins reconnect to the accepted room; expired resume cannot r
   assert.equal(connection.hello.resume, "test-session");
   await assert.rejects(connection.connect(connection.hello, config), error => error.application && /过期/.test(error.message));
   assert.deepEqual(hellos, [
-    { name: "test", quick: true, type: "hello", cosmeticDatagrams: true, shotAcks: true },
-    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: true, weaponProtocol: 2, type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", weaponProtocol: 2, type: "hello", cosmeticDatagrams: true, shotAcks: true },
   ]);
   assert.equal(transports.length, 2);
   transports[0].close();

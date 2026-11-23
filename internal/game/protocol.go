@@ -29,6 +29,24 @@ func snapshotWithShotAcks(r *Room, snapshot []byte) []byte {
 	return data
 }
 
+func legacyWeaponSnapshot(snapshot []byte) []byte {
+	count := int(snapshot[13])
+	var compatible []byte
+	for i := 0; i < count; i++ {
+		offset := SnapshotHeader + i*SnapshotPlayer + 58
+		if snapshot[offset] == 4 {
+			if compatible == nil {
+				compatible = append([]byte(nil), snapshot...)
+			}
+			compatible[offset] = 0
+		}
+	}
+	if compatible == nil {
+		return snapshot
+	}
+	return compatible
+}
+
 // Both ten-player PvP and four-player co-op frames fit under 1200 bytes.
 func (h *Hub) snapshot(r *Room) []byte {
 	ids := make([]int, 0, len(r.Players))

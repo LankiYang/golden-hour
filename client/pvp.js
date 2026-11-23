@@ -449,6 +449,7 @@ function updateLoadout() {
     ar: "KR-7 CARBINE",
     smg: "VESPER 9",
     shotgun: "M12 BREACHER",
+    m200: "M200 INTERVENTION",
   };
   label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
   if (engine.active && engine.primary !== ctx.settings.primary) {

@@ -90,7 +90,7 @@ Client → server examples:
 {"type":"leave"}
 ```
 
-Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
+Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`, `m200`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
 
 On creation, optional `hello.difficulty` selects the native single-player bot profile: `recruit`, `regular`, `hardened`, or `veteran`; omitted/invalid values use the native default `regular`. The native menu sends its existing difficulty setting. Quick join uses it only when creating a new room; joining or resuming an existing room cannot change that room's difficulty. `room.difficulty` and directory summaries expose the effective value. This is a room-wide AI rule, not a client-supplied damage multiplier. Native bot profiles and unchanged JavaScript aim fixtures are exported with `npm run export-bots`; Go tests bind both to the actual renderer hash. Bot combat restores vision/LOS, reacquisition reaction, smooth aim, short bursts, native spread, and difficulty-scaled distance falloff. Human ballistics and the authoritative physics/hitboxes remain the existing PvP rules; native grenades, dogs and penetration are not implemented by this port.
 
@@ -173,7 +173,7 @@ Each 64-byte player entry:
 | 52 / 54 | u16 | Respawn / reload remaining milliseconds |
 | 56 | u8 | Team |
 | 57 | u8 | Flags: alive `1`, crouch `2`, grounded `4`, active actor (human, bot, or grace-period AI) `8`, protected `16`, jump held `32`, filler bot `64` |
-| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3` |
+| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4`; clients must advertise `hello.weaponProtocol:2` to receive index `4`, older clients receive the M200 slot as `ar` |
 | 59 | u8 | Reserved |
 | 60 / 62 | u16 / u16 | Fire cooldown milliseconds / reserved |
 

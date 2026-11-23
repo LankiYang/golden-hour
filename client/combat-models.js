@@ -38,6 +38,144 @@ function installCarbine(vm, scene) {
   for (const gun of Object.values(vm.guns)) apply(gun);
 }
 
+const m200Slots = {
+  Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock',
+};
+const m200Sights = {
+  m200prism: { line: [0, .1025, -.068], eye: [0, .1025, .126] },
+  m200long: { line: [0, .1201, -.15], eye: [0, .1201, .23] },
+};
+const m200FactorySight = { line: [0, .1113, -.13], eye: [0, .1113, .23] };
+const m200MuzzleEnds = { m200quiet: -.945, m200brake: -.86 };
+
+function installM200Scope(GH, vm) {
+  const hud = globalThis.document?.getElementById('hud');
+  if (!hud || !vm.update) return;
+  const scope = document.createElement('div');
+  scope.id = 'm200-scope';
+  scope.hidden = true;
+  scope.setAttribute('aria-hidden', 'true');
+  hud.prepend(scope);
+  const update = vm.update.bind(vm);
+  vm.update = (dt, player, arsenal) => {
+    update(dt, player, arsenal);
+    const scoped = vm.id === 'm200' && player.alive && player.adsK >= .94 && GH.G.state === 'playing';
+    if (scope.hidden === scoped) scope.hidden = !scoped;
+    if (scoped) {
+      const optic = vm.gun.build.optic ?? 'm200scope';
+      if (scope.dataset.optic !== optic) scope.dataset.optic = optic;
+      vm.rig.visible = false;
+    }
+  };
+}
+
+function installM200(GH, { scene, scenes = [] }) {
+  const { vm, ctx, m200Art } = GH.debug;
+  const factory = scene.getObjectByName('M200_Intervention');
+  const variants = scenes.find(candidate => candidate.name === 'M200_attachments');
+  const projected = new WeakMap();
+  function buildModel(build) {
+    if (!factory) return scene.clone(true);
+    const model = factory.clone(false);
+    for (const part of factory.children) {
+      const choice = variants?.getObjectByName(build[m200Slots[part.name]]) ?? part;
+      const copy = choice.clone(true);
+      copy.name = part.name;
+      model.add(copy);
+    }
+    if (m200Art && build.camo && build.camo !== 'factory') {
+      model.traverse(mesh => {
+        const surface = mesh.userData.camoSurface;
+        if (!mesh.isMesh || !surface) return;
+        const material = m200Art.camo(build.camo, surface);
+        if (!material) return;
+        const source = mesh.geometry;
+        if (!projected.has(source)) projected.set(source, m200Art.project(source.clone()));
+        mesh.geometry = projected.get(source);
+        mesh.material = material;
+      });
+    }
+    return model;
+  }
+  const menus = ctx?.hud?.menus;
+  const studio = menus?.studio;
+  const keepNative = new Set(['armR', 'armL', 'frag', 'fragInHand', 'mag']);
+  function apply(gun, build = {}) {
+    if (gun.root.name === 'M200 Intervention') return gun;
+    for (const child of [...gun.root.children]) {
+      if (keepNative.has(child.name) || child === vm.flashGroup || child === vm.laserBeam) continue;
+      child.visible = false;
+      const shell = [];
+      child.traverse(object => { if (object.isMesh) shell.push(object); });
+      for (const mesh of shell) mesh.removeFromParent();
+    }
+    gun.id = 'm200';
+    gun.root.name = 'M200 Intervention';
+    gun.build = build;
+    const model = buildModel(build);
+    gun.root.add(model);
+    const mag = gun.parts?.mag;
+    const magazine = model.getObjectByName('Magazine');
+    if (mag && magazine) {
+      mag.clear();
+      // Transfer the display mesh into the native animated magazine group.
+      gun.root.updateWorldMatrix(true, true);
+      mag.attach(magazine);
+    }
+    const sight = m200Sights[build.optic] ?? m200FactorySight;
+    const muzzle = m200MuzzleEnds[build.muzzle] ?? -.84;
+    gun.anchors.muzzle.set(0, .04, muzzle);
+    gun.anchors.sight.set(...sight.line);
+    gun.mounts?.optic?.position.set(0, sight.line[1], -.055);
+    gun.mounts?.muzzle?.position.set(0, .04, muzzle + .014);
+    gun.mounts?.underbarrel?.position.set(0, -0.017, -0.30);
+    gun.anchors.eject?.set(0.037, 0.044, -0.02);
+    gun.anchors.eye?.set(...sight.eye);
+    gun.anchors.gripR?.position.set(0.014, -0.044, 0.13);
+    gun.anchors.gripL?.position.set(-0.023, -0.022, -0.26);
+    gun.hip?.pos.set(0.1, -0.16, -0.32);
+    gun.adsDist = 0.08;
+    return gun;
+  }
+  function patchBuilder(owner, key) {
+    const build = owner[key].bind(owner);
+    owner[key] = (id, options) => {
+      if (id !== 'm200') return build(id, options);
+      // The native shell only supplies movement and animation. The chosen
+      // M200 parts and camo come from its own build and shared finish library.
+      const body = { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'std', stock: 'std', camo: 'factory' };
+      if (key === 'worldGun') return apply(build('ar', body), options ?? {});
+      return apply(build('ar', { ...options, build: body }), options?.build ?? m200Art?.build(id));
+    };
+  }
+  patchBuilder(vm.ctx, 'buildGun');
+  installM200Scope(GH, vm);
+  for (const gun of Object.values(vm.guns)) {
+    if (gun.id === 'm200') apply(gun, m200Art?.build('m200') ?? gun.build ?? {});
+  }
+  if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
+  if (!studio) return;
+
+  patchBuilder(studio, 'buildGun');
+  // The menu can warm up its card and silhouette before the GLB finishes.
+  for (const key of studio.items.keys()) {
+    if (!key.startsWith('m200|')) continue;
+    studio.pivot.remove(studio.items.get(key).holder);
+    studio.items.delete(key);
+    studio.flat.delete(key);
+    studio.cards.delete(key);
+  }
+  studio.flat.delete('m200');
+  delete studio.shaded.m200;
+  const icon = studio.icons('m200');
+  if (icon) {
+    studio.flat.set('m200', icon);
+    const tab = menus.pages.gunsmith.querySelector('[data-w="m200"] img');
+    if (tab) tab.src = icon.line;
+  }
+  if (menus.page === 'gunsmith' && menus.gs.w === 'm200') menus._gsRender(false);
+}
+
 export function installCombatModels(GH, injected = {}) {
   const loader = injected.load ? null : Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
     .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
@@ -46,6 +184,8 @@ export function installCombatModels(GH, injected = {}) {
     console.warn(name + '模型未载入，使用原有外观。', error);
     return false;
   });
-  GH.combatModels = report('卡宾枪', load('hotel-carbine.glb').then(({scene}) => installCarbine(GH.debug.vm, scene)))
-    .then(carbine => ({operator: true, carbine}));
+  GH.combatModels = Promise.all([
+    report('卡宾枪', load('hotel-carbine.glb').then(({scene}) => installCarbine(GH.debug.vm, scene))),
+    report('M200', load('m200.glb').then(asset => installM200(GH, asset))),
+  ]).then(([carbine, m200]) => ({ operator: true, carbine, m200 }));
 }

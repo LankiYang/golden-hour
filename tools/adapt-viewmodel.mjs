@@ -4,8 +4,38 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const marker = '/* golden-hour-viewmodel-v1 */';
+
+function addWristVolume(source) {
+  const cacheKey = 'e.customProgramCacheKey=()=>"gh-arm-9"';
+  if (source.includes(cacheKey)) return source;
+
+  const wristVolume = [
+    '  // Fill the palm-side hollow between the cuff and the base of the thumb.',
+    '  vec2 wristSize = vec2( 0.048, 0.045 );',
+    '  vec2 wristOffset = ( position.xy - vec2( 0.011, 0.017 ) ) / wristSize;',
+    '  float wristWeight = max( 1.0 - dot( wristOffset, wristOffset ), 0.0 );',
+    '  float palmEdge = clamp( ( position.z - 0.003 ) / 0.013, 0.0, 1.0 );',
+    '  float palmWeight = palmEdge * palmEdge * ( 3.0 - 2.0 * palmEdge );',
+    '  float wristBend = length( ghJoint[ 0 ].xyz );',
+    '  float wristDepth = mix( 0.005, 0.012, smoothstep( 0.22, 0.90, wristBend ) );',
+    '  ghPos.z += wristDepth * palmWeight * wristWeight * wristWeight;',
+    '  // Transform the rest normal by the same displacement before skinning.',
+    '  vec3 wristSlope = wristDepth * vec3(',
+    '    -4.0 * palmWeight * wristWeight * wristOffset / wristSize,',
+    '    wristWeight * wristWeight * ( 6.0 * palmEdge * ( 1.0 - palmEdge ) / 0.013 ) );',
+    '  objectNormal = normalize( objectNormal - wristSlope * ( objectNormal.z / ( 1.0 + wristSlope.z ) ) );',
+    '',
+  ].join('\n');
+  const hook = '  int ja = int( aBend.x + 0.5 )';
+  const previousKey = 'e.customProgramCacheKey=()=>"gh-arm-8"';
+  if (source.split(hook).length !== 2 || source.split(previousKey).length !== 2) {
+    throw Error('Expected the shared first-person glove shader');
+  }
+  return source.replace(hook, wristVolume + hook).replace(previousKey, cacheKey);
+}
+
 export function adaptViewmodel(source) {
-  if (source.includes(marker)) return source;
+  if (source.includes(marker)) return addWristVolume(source);
   const patches = [
     [
       'a.root.visible=!1,a.root.traverse(r=>{r.isMesh&&(r.frustumCulled=!1,r.castShadow=!1,r.receiveShadow=!1)}),this.clip.add(a.root)',
@@ -36,12 +66,12 @@ export function adaptViewmodel(source) {
     if (count !== 1) throw Error('Expected one viewmodel adaptation match (' + count + '): ' + before);
     source = source.replace(before, after);
   }
-  return marker + '\n' + source;
+  return marker + '\n' + addWristVolume(source);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file = new URL('../dist/game.js', import.meta.url);
   const source = fs.readFileSync(file, 'utf8');
   const adapted = adaptViewmodel(source);
   if (source !== adapted) fs.writeFileSync(file, adapted);
-  console.log(source === adapted ? 'Viewmodel adaptation already applied.' : 'Applied guarded sprint visibility and dormant weapon transforms.');
+  console.log(source === adapted ? 'Viewmodel adaptation already applied.' : 'Applied first-person viewmodel adjustments.');
 }

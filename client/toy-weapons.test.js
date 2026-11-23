@@ -24,6 +24,7 @@ test("initial guns always work; every social condition is required for other wea
     else item[missing] = missing === "coinCount" ? 0 : false;
     await access.check();
     assert.equal(access.canUse("ar"), true); assert.equal(access.canUse("pistol"), true);
+    assert.equal(access.canUse("m200"), true);
     assert.equal(access.canUse("smg"), false); assert.equal(access.canUse("shotgun"), false);
   }
   const { access } = setup(); await access.check();

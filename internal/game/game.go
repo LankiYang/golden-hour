@@ -33,6 +33,7 @@ type Hello struct {
 	ModeID            string `json:"modeId"`
 	CosmeticDatagrams bool   `json:"cosmeticDatagrams"`
 	ShotAcks          bool   `json:"shotAcks"`
+	WeaponProtocol    int    `json:"weaponProtocol"`
 	// SourceIP is set by the transport, never by client JSON.
 	SourceIP string `json:"-"`
 }
@@ -48,23 +49,26 @@ type Command struct {
 	ShotSeq uint32  `json:"shotSeq"`
 }
 type Weapon struct {
-	ID       string  `json:"id"`
-	Damage   float64 `json:"damage"`
-	Head     float64 `json:"head"`
-	Range    float64 `json:"range"`
-	Interval float64 `json:"interval"`
-	Reload   float64 `json:"reload"`
-	Mag      int     `json:"mag"`
-	Reserve  int     `json:"reserve"`
-	Pellets  int     `json:"pellets"`
-	Spread   float64 `json:"spread"`
+	ID           string  `json:"id"`
+	Damage       float64 `json:"damage"`
+	MinDamage    float64 `json:"minDamage"`
+	FalloffStart float64 `json:"falloffStart"`
+	Head         float64 `json:"head"`
+	Range        float64 `json:"range"`
+	Interval     float64 `json:"interval"`
+	Reload       float64 `json:"reload"`
+	Mag          int     `json:"mag"`
+	Reserve      int     `json:"reserve"`
+	Pellets      int     `json:"pellets"`
+	Spread       float64 `json:"spread"`
 }
 
 var Weapons = []Weapon{
-	{"ar", 32, 1.8, 140, 60.0 / 650, 2.1, 30, 150, 1, 0},
-	{"smg", 23, 1.6, 100, 60.0 / 900, 1.7, 32, 160, 1, 0},
-	{"shotgun", 15, 1.3, 45, .85, 2.4, 8, 40, 8, .045},
-	{"pistol", 30, 1.8, 100, .19, 1.3, 15, 90, 1, 0},
+	{"ar", 32, 0, 0, 1.8, 140, 60.0 / 650, 2.1, 30, 150, 1, 0},
+	{"smg", 23, 0, 0, 1.6, 100, 60.0 / 900, 1.7, 32, 160, 1, 0},
+	{"shotgun", 15, 0, 0, 1.3, 45, .85, 2.4, 8, 40, 8, .045},
+	{"pistol", 30, 0, 0, 1.8, 100, .19, 1.3, 15, 90, 1, 0},
+	{"m200", 86, 64, 70, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
 }
 
 type History struct {
@@ -81,6 +85,7 @@ type Player struct {
 	Token                                                        string
 	Peer                                                         Peer
 	Generation                                                   uint64
+	WeaponProtocol                                               int
 	Ready, Alive, Bot                                            bool
 	AI                                                           *BotState
 	Motion                                                       Motion
@@ -90,7 +95,7 @@ type Player struct {
 	HP                                                           float64
 	Kills, Deaths, Score                                         int
 	Weapon                                                       int
-	Ammo, Reserve                                                [4]int
+	Ammo, Reserve                                                [5]int
 	ReloadAt, FireAt, MeleeAt, RespawnAt, ProtectedUntil, HurtAt float64
 	SpawnAt, LastShotAt                                          float64
 	LastInput, Disconnected                                      time.Time
@@ -293,6 +298,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				p.Generation++
 				p.Peer = peer
 				p.shotAcks, p.shotReceived, p.pendingShot = hello.ShotAcks, 0, nil
+				p.WeaponProtocol = hello.WeaponProtocol
 				p.SourceIP = sourceIP
 				p.Disconnected = time.Time{}
 				p.Input = Input{}
@@ -380,6 +386,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	h.nextID++
 	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, HP: 100, LastInput: time.Now()}
 	p.shotAcks = hello.ShotAcks
+	p.WeaponProtocol = hello.WeaponProtocol
 	room.Players[p.ID] = p
 	if uid != "" {
 		h.uidSessions[uid]++
@@ -393,7 +400,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		h.spawnState(room, p)
 		if _, coop := room.Mode.(*zombieCoop); coop {
 			p.Alive, p.HP = false, 0
-			p.Ammo, p.Reserve = [4]int{}, [4]int{}
+			p.Ammo, p.Reserve = [5]int{}, [5]int{}
 		}
 	}
 	h.fillBots(room)
@@ -768,14 +775,17 @@ func (h *Hub) Tick(now time.Time) {
 			var withAcks []byte
 			for _, p := range r.Players {
 				if p.Peer != nil {
+					packet := snapshot
 					if p.shotAcks {
 						if withAcks == nil {
 							withAcks = snapshotWithShotAcks(r, snapshot)
 						}
-						p.Peer.Snapshot(withAcks)
-					} else {
-						p.Peer.Snapshot(snapshot)
+						packet = withAcks
 					}
+					if p.WeaponProtocol < 2 {
+						packet = legacyWeaponSnapshot(packet)
+					}
+					p.Peer.Snapshot(packet)
 				}
 			}
 		}
@@ -924,7 +934,9 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			if head {
 				damage *= w.Head
 			}
-			if native == nil && limit > 25 {
+			if native == nil && w.MinDamage > 0 && w.Range > w.FalloffStart {
+				damage += (w.MinDamage - damage) * clamp((limit-w.FalloffStart)/(w.Range-w.FalloffStart), 0, 1)
+			} else if native == nil && limit > 25 {
 				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
 			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)

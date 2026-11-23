@@ -291,6 +291,8 @@ func (h *Hub) botReload(r *Room, p *Player) {
 	duration := 2.2
 	if w.ID == "shotgun" {
 		duration = 2.6
+	} else if w.ID == "m200" {
+		duration = 2.8
 	}
 	p.Reserve[p.Weapon] = max(p.Reserve[p.Weapon], w.Mag)
 	p.ReloadAt, p.FireAt = h.Now+duration, h.Now+duration

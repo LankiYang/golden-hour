@@ -40,6 +40,22 @@
 
   /* --- crosshair --- */
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .07s linear; --xc: #fff; --tw: max(2px, .2rem); --tl: 1rem; }
+  #m200-scope { position: absolute; inset: 0; pointer-events: none; --scope-size: min(68vh, 72vw); }
+  #m200-scope[data-optic="m200prism"] { --scope-size: min(77vh, 81vw); }
+  #m200-scope[data-optic="m200long"] { --scope-size: min(62vh, 66vw); }
+  #m200-scope[hidden], body:has(#ui:not(.hidden)) #m200-scope { display: none; }
+  #m200-scope::before, #m200-scope::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #m200-scope::before { width: var(--scope-size); height: var(--scope-size); border-radius: 50%;
+    box-shadow: 0 0 0 2px #919396, 0 0 0 8px #131519, 0 0 0 160vmax #08090bdc, inset 0 0 26px 12px #0e1319dc;
+    background: radial-gradient(circle, #8ea4ab10 42%, #233a4518 69%, #08090b80); }
+  #m200-scope::after { width: calc(var(--scope-size) * .69); height: calc(var(--scope-size) * .69);
+    background: radial-gradient(circle at center, #e9b298 0 1.25px, transparent 2px),
+      linear-gradient(#121722, #121722) center / 100% 1px no-repeat,
+      linear-gradient(#121722, #121722) center / 1px 100% no-repeat; }
+  #m200-scope[data-optic="m200long"]::after { background: radial-gradient(circle at center, #e9b298 0 1.25px, transparent 2px),
+      linear-gradient(#121722, #121722) center / 100% 1px no-repeat,
+      linear-gradient(#121722, #121722) center / 1px 100% no-repeat,
+      repeating-linear-gradient(to bottom, transparent 0 15px, #121722 15px 16px, transparent 16px 24px) center 76% / 18px 46% no-repeat; }
   #cross.foe { --xc: #ff4a2e; }
   #cross i { position: absolute; background: var(--xc); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); will-change: transform; }
   #cross .t { width: var(--tw); height: var(--tl); left: calc(var(--tw) / -2); bottom: 0; } #cross .b { width: var(--tw); height: var(--tl); left: calc(var(--tw) / -2); top: 0; }
