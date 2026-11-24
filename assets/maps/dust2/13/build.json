@@ -1,0 +1,444 @@
+{
+  "schema": 1,
+  "mapId": "dust2",
+  "version": "13",
+  "stage": "authored-top-down-elevation-rebuild",
+  "source": "Independently authored Dust II overhead route plan informed by public callout maps and an open Blender A-site elevation reference",
+  "reference": {
+    "title": "Dust II top-down callout layout",
+    "url": "https://bloodycase.com/blog/cs2-dust-2-callouts-full-guide/",
+    "image": "https://bloodycase.com/wp-content/uploads/2025/01/1.png",
+    "use": "Independent spatial reference for the three lanes, bombsites, spawns and connectors; all dimensions and geometry in this project are newly authored."
+  },
+  "elevationReference": {
+    "title": "Counter-Strike in the browser — authored Dust II A-site model",
+    "url": "https://github.com/StarKnightt/counter-strike-in-browser",
+    "source": "tools/build_map.py",
+    "license": "MIT for project code and original geometry; third-party textures retain their own licenses",
+    "use": "Elevation targets only: A site 0 m, A Short +2.5 m, Pit -2.4 m, CT area -3.5 m. Geometry and materials here remain independently authored."
+  },
+  "construction": "Fresh room, ramp and stepped route geometry from an authored top-down layout; original project-created geometry, covers, materials and lighting",
+  "rooms": [
+    {
+      "id": "t_spawn",
+      "rect": [
+        -12,
+        37,
+        24,
+        16
+      ],
+      "y": 0,
+      "style": "spawn"
+    },
+    {
+      "id": "t_ramp",
+      "rect": [
+        -7,
+        23,
+        14,
+        14
+      ],
+      "y": 0,
+      "style": "plaster"
+    },
+    {
+      "id": "top_mid",
+      "rect": [
+        -10,
+        12,
+        20,
+        11
+      ],
+      "y": 0,
+      "style": "plaster"
+    },
+    {
+      "id": "mid",
+      "rect": [
+        -10,
+        -14,
+        20,
+        26
+      ],
+      "y": 0,
+      "style": "plaster"
+    },
+    {
+      "id": "mid_doors",
+      "rect": [
+        -9,
+        -20,
+        18,
+        6
+      ],
+      "y": 0,
+      "style": "gate"
+    },
+    {
+      "id": "ct_mid",
+      "rect": [
+        -13,
+        -36,
+        26,
+        16
+      ],
+      "y": -3.5,
+      "stair": {
+        "axis": "z",
+        "from": -3.5,
+        "to": 0,
+        "count": 16
+      },
+      "style": "plaster"
+    },
+    {
+      "id": "ct_spawn",
+      "rect": [
+        -17,
+        -53,
+        34,
+        17
+      ],
+      "y": -3.5,
+      "style": "spawn"
+    },
+    {
+      "id": "outside_long",
+      "rect": [
+        -38,
+        16,
+        26,
+        34
+      ],
+      "y": 0,
+      "style": "yard"
+    },
+    {
+      "id": "long_yard",
+      "rect": [
+        -52,
+        16,
+        14,
+        24
+      ],
+      "y": 0,
+      "style": "yard"
+    },
+    {
+      "id": "long_doors",
+      "rect": [
+        -52,
+        7,
+        14,
+        9
+      ],
+      "y": 0,
+      "style": "gate"
+    },
+    {
+      "id": "long",
+      "rect": [
+        -52,
+        -2,
+        14,
+        9
+      ],
+      "y": 0,
+      "style": "plaster"
+    },
+    {
+      "id": "long_corner",
+      "rect": [
+        -49,
+        -9,
+        10,
+        7
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "z",
+        "from": -2.4,
+        "to": 0,
+        "count": 7
+      },
+      "style": "plaster"
+    },
+    {
+      "id": "pit",
+      "rect": [
+        -50,
+        -16,
+        6,
+        7
+      ],
+      "y": -2.4,
+      "style": "yard"
+    },
+    {
+      "id": "a_ramp",
+      "rect": [
+        -50,
+        -22,
+        6,
+        6
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "z",
+        "from": 0,
+        "to": -2.4,
+        "count": 6
+      },
+      "style": "stairs"
+    },
+    {
+      "id": "a_site",
+      "rect": [
+        -57,
+        -45,
+        15,
+        23
+      ],
+      "y": 0,
+      "style": "site_a"
+    },
+    {
+      "id": "ct_a",
+      "rect": [
+        -42,
+        -36,
+        29,
+        5
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "x",
+        "from": 0,
+        "to": -3.5,
+        "count": 29
+      },
+      "style": "plaster"
+    },
+    {
+      "id": "cat_transition",
+      "rect": [
+        -16,
+        -9,
+        6,
+        9
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "x",
+        "from": 2.5,
+        "to": 0,
+        "count": 6
+      },
+      "style": "stairs"
+    },
+    {
+      "id": "catwalk",
+      "rect": [
+        -24,
+        -9,
+        8,
+        9
+      ],
+      "y": 2.5,
+      "style": "plaster"
+    },
+    {
+      "id": "cat_stairs",
+      "rect": [
+        -30,
+        -15,
+        6,
+        12
+      ],
+      "y": 2.5,
+      "stair": {
+        "axis": "x",
+        "from": 2.5,
+        "to": 2.5,
+        "count": 6
+      },
+      "style": "stairs"
+    },
+    {
+      "id": "short_ledge",
+      "rect": [
+        -36,
+        -15,
+        6,
+        12
+      ],
+      "y": 2.5,
+      "style": "plaster"
+    },
+    {
+      "id": "short_ramp",
+      "rect": [
+        -42,
+        -30,
+        6,
+        21
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "x",
+        "from": 0,
+        "to": 2.5,
+        "count": 6
+      },
+      "style": "stairs"
+    },
+    {
+      "id": "outside_tunnels",
+      "rect": [
+        12,
+        38,
+        16,
+        12
+      ],
+      "y": 0,
+      "style": "yard"
+    },
+    {
+      "id": "upper_tunnel",
+      "rect": [
+        18,
+        14,
+        10,
+        24
+      ],
+      "y": 0,
+      "ceiling": 3.25,
+      "style": "tunnel"
+    },
+    {
+      "id": "b_entry",
+      "rect": [
+        23,
+        -6,
+        15,
+        20
+      ],
+      "y": 0,
+      "ceiling": 3.45,
+      "style": "tunnel"
+    },
+    {
+      "id": "b_site",
+      "rect": [
+        34,
+        -29,
+        22,
+        23
+      ],
+      "y": 0,
+      "style": "site_b"
+    },
+    {
+      "id": "b_doors",
+      "rect": [
+        28,
+        -23,
+        6,
+        12
+      ],
+      "y": 0,
+      "style": "gate"
+    },
+    {
+      "id": "ct_b",
+      "rect": [
+        13,
+        -30,
+        15,
+        17
+      ],
+      "y": 0,
+      "style": "plaster"
+    },
+    {
+      "id": "lower_stairs",
+      "rect": [
+        10,
+        -5,
+        6,
+        6
+      ],
+      "y": 0,
+      "stair": {
+        "axis": "x",
+        "from": 0,
+        "to": -1.5,
+        "count": 5
+      },
+      "ceiling": 3,
+      "style": "stairs"
+    },
+    {
+      "id": "lower_tunnel",
+      "rect": [
+        16,
+        -5,
+        6,
+        13
+      ],
+      "y": -1.5,
+      "ceiling": 3,
+      "style": "tunnel"
+    },
+    {
+      "id": "lower_rise",
+      "rect": [
+        17,
+        8,
+        5,
+        6
+      ],
+      "y": -1.5,
+      "stair": {
+        "axis": "z",
+        "from": -1.5,
+        "to": 0,
+        "count": 6
+      },
+      "ceiling": 3,
+      "style": "stairs"
+    }
+  ],
+  "walkableCells": 6637,
+  "navigationNodes": 6568,
+  "colliders": 7763,
+  "spawnCount": 15,
+  "navigation": {
+    "blockedNodes": 69,
+    "blockedLinks": 233,
+    "unclimbableLinks": 1
+  },
+  "routes": [
+    "T Spawn → Outside Long → Long Doors → Long A → Pit → A Ramp → A Site",
+    "T Spawn → Top Mid → Mid Doors → CT Mid → A Short/Catwalk → A Site",
+    "T Spawn → Outside Tunnels → Upper Tunnels → B Tunnels → B Site",
+    "Mid → Lower Tunnels → Upper Tunnels → B Site"
+  ],
+  "references": {
+    "tools/map-source/dust2-layout.mjs": "3ca42f1aebcecd5746126ae98a2174393cd1d41dd3e432c6ad347d4baa1b41d0"
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 1316724,
+      "sha256": "b9a4a2e565a72b972dc898b4a5a9d1b956adb520b6d2366ca5e466902e2cb1a8"
+    },
+    "world.json": {
+      "bytes": 912409,
+      "sha256": "e7190ad17732d67451930c06d4bdc133655be38ed16035fde401fe4741726000"
+    },
+    "gameplay.json": {
+      "bytes": 2486,
+      "sha256": "ac1fa0521c32fb367214189e9717897ef36e915112014124d0cb790a0e020152"
+    }
+  }
+}

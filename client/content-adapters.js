@@ -1,6 +1,7 @@
 import { prepareGltfScene } from "./maps/gltf-scene.js";
 import { prepareMapHud } from "./maps/map-hud.js";
 import { prepareTeamHud, teamLobby } from './modes/teams.js';
+import { prepareDefusalHud, defusalLobby } from './modes/defusal.js';
 
 import { prepareZombies, zombieLobby } from './modes/zombies.js';
 
@@ -49,3 +50,5 @@ registerMapScene("gltf", { async prepare(context) {
 } });
 registerModeAdapter("teams", { async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
 registerModeAdapter('zombies', { prepare: prepareZombies, lobby: zombieLobby });
+
+registerModeAdapter('defusal', { prepare: prepareDefusalHud, lobby: defusalLobby });

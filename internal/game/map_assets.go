@@ -42,7 +42,8 @@ type mapGameplay struct {
 		Team int       `json:"team"`
 		Role string    `json:"role"`
 	} `json:"spawns"`
-	Anchors map[string][][]float64 `json:"anchors"`
+	Sites   map[string][][][5]float64 `json:"sites"`
+	Anchors map[string][][]float64    `json:"anchors"`
 }
 
 // LoadBundledMaps reads one immutable content version per map from assets/maps.
@@ -123,6 +124,7 @@ func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
 		definition.SceneSHA256 = manifest.SceneSHA256
 		definition.SceneBytes = manifest.SceneBytes
 		definition.Environment = manifest.Environment
+		definition.Sites = gameplay.Sites
 		if err := validateMapDefinition(definition); err != nil {
 			return nil, "", "", err
 		}

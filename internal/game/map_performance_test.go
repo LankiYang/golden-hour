@@ -30,7 +30,11 @@ func BenchmarkMapWork(b *testing.B) {
 			})
 			b.Run("RoomTick", func(b *testing.B) {
 				h := NewHub(Hotel())
-				binding, err := h.Join(Hello{Create: true, MapID: definition.ID, ModeID: "tdm"}, &benchPeer{})
+				modeID := "tdm"
+				if len(definition.Sites) > 0 {
+					modeID = "defusal"
+				}
+				binding, err := h.Join(Hello{Create: true, MapID: definition.ID, ModeID: modeID}, &benchPeer{})
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -40,6 +44,9 @@ func BenchmarkMapWork(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
+					if inDefusal(r) && dMatchFinished(r.Mode) {
+						h.Handle(binding, Command{Type: "start"})
+					}
 					h.Tick(h.Started.Add(time.Duration(i+241) * time.Second / 60))
 				}
 			})

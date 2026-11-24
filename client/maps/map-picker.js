@@ -3,6 +3,7 @@ const previews = {
   hotel: { title: '大堂与露台' },
   'sublevel-07': { title: '地下通道', new: true },
   shipment: { title: '集装箱近战', new: true },
+  'sublevel-07-defusal': { title: '开关场与泵房 · 爆破', new: true },
 };
 
 export class MapPicker {
@@ -80,8 +81,8 @@ export class MapPicker {
 
   focus() { this.buttons.get(this.value)?.focus({ preventScroll: true }); }
 
-  // The compact screen still shows all three cards. Left/right moves between
-  // them while the menu keeps its normal up/down navigation to the actions.
+  // Left/right moves between the available cards while the menu keeps its
+  // normal up/down navigation to the actions.
   move(focused, delta) {
     const index = this.maps.findIndex(map => this.buttons.get(map.id) === focused);
     if (index === -1 || this.disabled) return false;

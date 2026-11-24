@@ -83,6 +83,10 @@ class API:
                 return value
         except urllib.error.HTTPError as exc:
             # Avoid echoing server responses, which might contain request headers.
+            if endpoint == "evidence":
+                message = {404: "近期无记录，或服务端尚未启用战斗证据查询",
+                           409: "同名记录对应多个账号，请改用 UID 或房间号与席位编号"}.get(exc.code)
+                raise APIError(message or "战斗证据查询返回 HTTP %d" % exc.code) from None
             raise APIError("后台返回 HTTP %d；未自动重试，请查询封禁表核对" % exc.code) from None
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise APIError("后台连接或响应异常；未自动重试，请查询封禁表核对", uncertain=payload is not None) from None
@@ -97,6 +101,12 @@ def make_parser():
     players = commands.add_parser("players", help="查询真人的 UID、IP 和所在房间")
     players.add_argument("--name-contains", action="append", default=[])
     commands.add_parser("bans", help="查询尚未到期的账号和 IP 封禁")
+    evidence = commands.add_parser("evidence", help="查询最近的对局证据")
+    lookup = evidence.add_mutually_exclusive_group(required=True)
+    lookup.add_argument("--uid")
+    lookup.add_argument("--name", help="完整昵称")
+    lookup.add_argument("--room", help="房间号，须同时传 --player-id")
+    evidence.add_argument("--player-id", type=int, help="房间席位编号")
     for name in ("ban", "unban", "kick"):
         command = commands.add_parser(name)
         command.add_argument("--uid")
@@ -171,6 +181,19 @@ def execute(args, api):
         return [p for p in api.call("players") if name_matches(p, args.name_contains)], 0
     if args.command == "bans":
         return api.call("bans"), 0
+    if args.command == "evidence":
+        if args.room is not None:
+            if not args.room.strip() or not 0 < (args.player_id or 0) <= 0xffffffff:
+                raise ValueError("请提供房间号与有效的 --player-id")
+            target = {"roomId": args.room, "playerId": args.player_id}
+        else:
+            if args.player_id is not None:
+                raise ValueError("--player-id 必须和 --room 一起使用")
+            key, value = ("uid", args.uid) if args.uid is not None else ("name", args.name)
+            if not value.strip():
+                raise ValueError("查询值不能为空")
+            target = {key: value}
+        return api.call("evidence", target), 0
     # Old servers silently ignore an IP field on UID-only requests. Refuse all
     # writes unless the server explicitly advertises independent IP support.
     capabilities = api.call("capabilities")

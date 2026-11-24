@@ -32,9 +32,12 @@ func main() {
 	rtcAddr := flag.String("rtc-addr", ":8444", "UDP WebRTC ICE listen address")
 	rtcPublicIP := flag.String("rtc-public-ip", "", "public IP advertised by WebRTC when behind NAT")
 	iceJSON := flag.String("ice-servers", os.Getenv("GH_ICE_SERVERS"), "WebRTC ICE servers as JSON (or GH_ICE_SERVERS), including optional TURN credentials")
+	defusalPreview := flag.Bool("defusal-preview", false, "loopback Northline defusal preview")
+	dust2Preview := flag.Bool("dust2-preview", false, "loopback Dust II defusal preview")
 	grayharbor := flag.Bool("grayharbor", false, "local Grayharbor cooperative preview")
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
+	combatEvidence := flag.Bool("combat-evidence", true, "keep a bounded combat history for the authenticated admin API")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	playerURL := flag.String("player-url", "", "redirect the standalone production page to this Bilibili Toy URL")
 	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
@@ -101,14 +104,24 @@ func main() {
 		}
 	}
 	var hub *game.Hub
-	if *grayharbor {
+	if (*grayharbor && *defusalPreview) || (*grayharbor && *dust2Preview) || (*defusalPreview && *dust2Preview) {
+		log.Fatal("choose one local preview")
+	}
+	if *grayharbor || *defusalPreview || *dust2Preview {
 		for _, address := range []string{*addr, *httpAddr, *rtcAddr} {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-				log.Fatal("Grayharbor preview listeners must bind to a loopback IP")
+				log.Fatal("preview listeners must bind to a loopback IP")
 			}
 		}
-		hub, err = game.NewGrayharborHub(abs)
+		switch {
+		case *dust2Preview:
+			hub, err = game.NewDust2PreviewHub()
+		case *defusalPreview:
+			hub, err = game.NewDefusalPreviewHub()
+		default:
+			hub, err = game.NewGrayharborHub(abs)
+		}
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -116,6 +129,9 @@ func main() {
 		hub = game.NewHub(game.Hotel())
 	}
 	hub.RequireUID = *requireUID
+	if *combatEvidence && *adminToken != "" {
+		hub.EnableCombatEvidence()
+	}
 	if *banFile != "" {
 		if err := hub.LoadBans(*banFile); err != nil {
 			log.Fatal(err)

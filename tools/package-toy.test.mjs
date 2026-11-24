@@ -77,18 +77,19 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment)\.webp|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|sublevel-07-defusal)\.webp|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   assert.ok(names.includes('assets/models/hotel-carbine.glb'));
   assert.ok(names.includes('assets/models/m200.glb'));
+  assert.ok(names.includes('assets/models/rpk.glb'));
   assert.ok(!names.includes('assets/models/hotel-operator.glb'), 'native characters must not download the retired overlay');
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
-  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment']);
+  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment', 'sublevel-07-defusal', 'dust2']);
   assert.ok(!names.some(name => name.startsWith('assets/maps/port/')), 'retired port assets must not ship');
   const displayNames = await Promise.all(registry.maps.map(async map =>
     (await (await fetch(new URL('./assets/maps/' + map.id + '/' + map.version + '/manifest.json', pageURL))).json()).name));
-  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场']);
+  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场', '北线变电站', '炙热沙城 II（项目素材重建）']);
   const prefix = `./assets/maps/sublevel-07/${registry.maps.find(ref => ref.id === 'sublevel-07').version}`;
   const manifest = await (await fetch(new URL(prefix + '/manifest.json', pageURL))).json();
   const model = Buffer.from(await (await fetch(new URL('./' + manifest.sceneAsset, pageURL))).arrayBuffer());

@@ -14,6 +14,7 @@ export const KEY_ACTIONS = [
   { id: "fire", label: "开火", group: "战斗", code: "Mouse0", defaults: ["Mouse0"] },
   { id: "ads", label: "瞄准", group: "战斗", code: "Mouse1", defaults: ["Mouse2", "Mouse1"] },
   { id: "reload", label: "换弹", group: "战斗", code: "KeyR", defaults: ["KeyR"] },
+  { id: "interact", label: "爆破互动／取消", group: "战斗", code: "KeyH", defaults: ["KeyH"] },
   { id: "melee", label: "近战", group: "战斗", code: "KeyV", defaults: ["KeyV", "KeyF", "Mouse3", "Mouse4"] },
   { id: "grenade", label: "投掷手雷", group: "战斗", code: "KeyG", defaults: ["KeyG", "KeyQ"], training: true },
   { id: "primary", label: "主武器", group: "武器与战绩", code: "Digit1", defaults: ["Digit1"] },

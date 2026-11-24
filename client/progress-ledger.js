@@ -5,24 +5,33 @@ export const LEGACY_KEY = "gh_growth_legacy_v1";
 export const LOADOUT_KEY = "gh_loadout_v1";
 export const LEGACY_PREFIX = "gh_legacy_v1_";
 export const LOADOUT_PREFIX = "gh_loadout_v1_";
-export const WEAPON_IDS = ["ar", "smg", "shotgun", "pistol", "m200"];
+export const WEAPON_IDS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"];
 const COUNTERS = ["xp", "matches", "wins", "kills"];
 const PARTS = ["optic", "muzzle", "underbarrel", "magazine", "stock", "camo"];
+const ATTACHMENT_COUNTERS = ["adsKills", "hipfireKills", "longshots", "multikills"];
 const clone = value => JSON.parse(JSON.stringify(value));
 const number = value => {
   if (!Number.isSafeInteger(value) || value < 0) throw Error("invalid progress counter");
   return value;
 };
 export function emptyProfile() {
-  return { xp: 0, matches: 0, wins: 0, kills: 0, weapons: Object.fromEntries(WEAPON_IDS.map(id => [id, { kills: 0, headshots: 0 }])) };
+  const weapons = Object.fromEntries(WEAPON_IDS.map(id => [id, {
+    kills: 0, headshots: 0, ...Object.fromEntries(ATTACHMENT_COUNTERS.map(field => [field, 0])),
+  }]));
+  return { xp: 0, matches: 0, wins: 0, kills: 0, allAttachmentsUnlocked: false, weapons };
 }
-export function profile(value) {
+export function profile(value, { legacyWhenMissing = false } = {}) {
   if (!value || typeof value !== "object" || !value.weapons) throw Error("invalid progress");
   const out = emptyProfile();
   for (const field of COUNTERS) out[field] = number(value[field]);
+  if (value.allAttachmentsUnlocked !== undefined && typeof value.allAttachmentsUnlocked !== "boolean") throw Error("invalid attachment entitlement");
+  out.allAttachmentsUnlocked = value.allAttachmentsUnlocked ?? legacyWhenMissing;
   for (const id of WEAPON_IDS) {
     const weapon = value.weapons[id] ?? { kills: 0, headshots: 0 };
-    out.weapons[id] = { kills: number(weapon?.kills), headshots: number(weapon?.headshots) };
+    out.weapons[id] = {
+      kills: number(weapon?.kills), headshots: number(weapon?.headshots),
+      ...Object.fromEntries(ATTACHMENT_COUNTERS.map(field => [field, number(weapon?.[field] ?? 0)])),
+    };
     if (weapon.headshots > weapon.kills) throw Error("invalid headshots");
   }
   if (out.wins > out.matches || WEAPON_IDS.reduce((n, id) => n + out.weapons[id].kills, 0) > out.kills) throw Error("inconsistent progress");
@@ -31,7 +40,8 @@ export function profile(value) {
 function combine(a, b, operation) {
   const out = emptyProfile();
   for (const field of COUNTERS) out[field] = operation(a[field], b[field]);
-  for (const id of WEAPON_IDS) for (const field of ["kills", "headshots"]) out.weapons[id][field] = operation(a.weapons[id][field], b.weapons[id][field]);
+  out.allAttachmentsUnlocked = a.allAttachmentsUnlocked || b.allAttachmentsUnlocked;
+  for (const id of WEAPON_IDS) for (const field of ["kills", "headshots", ...ATTACHMENT_COUNTERS]) out.weapons[id][field] = operation(a.weapons[id][field], b.weapons[id][field]);
   return profile(out);
 }
 export const addProfile = (a, b) => combine(a, b, (x, y) => number(x + y));
@@ -41,10 +51,14 @@ export const maxProfile = (a, b) => {
   const totalKills = WEAPON_IDS.reduce((n, id) => n + Math.max(a.weapons[id].kills, b.weapons[id].kills), 0);
   return combine({ ...a, kills: Math.max(a.kills, totalKills) }, b, Math.max);
 };
-export const profileDelta = (after, before) => combine(after, before, (x, y) => Math.max(0, x - y));
+export const profileDelta = (after, before) => {
+  const delta = combine(after, before, (x, y) => Math.max(0, x - y));
+  delta.allAttachmentsUnlocked = after.allAttachmentsUnlocked && !before.allAttachmentsUnlocked;
+  return delta;
+};
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function loadout(value) {
-  if (!value || !["ar", "smg", "shotgun", "m200"].includes(value.primary) || !value.builds || typeof value.builds !== "object") throw Error("invalid loadout");
+  if (!value || !["ar", "smg", "shotgun", "m200", "rpk"].includes(value.primary) || !value.builds || typeof value.builds !== "object") throw Error("invalid loadout");
   const builds = {};
   for (const id of WEAPON_IDS) {
     const build = {};
@@ -67,7 +81,7 @@ function pack(value) {
 function readProfile(raw) {
   const data = JSON.parse(raw);
   if (data.v !== 1) throw Error("unsupported progress schema");
-  return profile(data.p);
+  return profile(data.p, { legacyWhenMissing: true });
 }
 function readLoadout(raw) {
   if (raw === undefined) return null;
@@ -113,8 +127,8 @@ export class ProgressLedger {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved.v !== 1) throw Error("unsupported pending progress");
-    this.own = maxProfile(this.own, profile(saved.own));
-    this.legacyOwn = maxProfile(this.legacyOwn, profile(saved.legacy));
+    this.own = maxProfile(this.own, profile(saved.own, { legacyWhenMissing: true }));
+    this.legacyOwn = maxProfile(this.legacyOwn, profile(saved.legacy, { legacyWhenMissing: true }));
     this.preferencesOwn = newest(this.preferencesOwn, saved.preferences ? readLoadout(JSON.stringify(saved.preferences)) : null);
   }
   mergeCloud(data) {

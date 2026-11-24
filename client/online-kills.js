@@ -15,6 +15,8 @@ export class OnlineKills {
     this.settled = -1;
   }
   event(event, playerID) {
+    // Objective modes may retain cumulative stats across several combat rounds.
+    if (Number.isSafeInteger(event.progressRound)) event = { ...event, round: event.progressRound };
     if (event.type === "welcome") {
       if (event.room !== this.room) {
         this.room = event.room;
@@ -65,7 +67,11 @@ export class OnlineKills {
       // resume/AI baselines out of XP as well as out of the kill leaderboard.
       this.earnedScore += delta * 100;
       this.account.record("online", delta);
-      this.progression?.kill(event.weapon, event.head, delta);
+      const challenge = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(event.weapon) &&
+        typeof event.ads === "boolean" && Number.isFinite(event.range)
+        ? { ads: event.ads, hipfire: !event.ads, longshot: event.range >= 35, multikill: event.multikill === true }
+        : null;
+      this.progression?.kill(event.weapon, event.head, delta, challenge);
     }
     if (event.type === "round-end") {
       this.ending = event;

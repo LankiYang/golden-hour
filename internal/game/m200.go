@@ -47,6 +47,9 @@ func (h *Hub) updateM200Build(r *Room, p *Player, requested *M200Build) {
 
 func (p *Player) weapon(index int) Weapon {
 	w := Weapons[index]
+	if w.ID == "rpk" {
+		return p.rpkWeapon(w)
+	}
 	if w.ID != "m200" {
 		return w
 	}
@@ -64,9 +67,17 @@ func (p *Player) weapon(index int) Weapon {
 	return w
 }
 
+func (p *Player) weaponMovement() (float64, float64) {
+	if p.Weapon == 5 {
+		return p.rpkMovement()
+	}
+	return p.m200Movement()
+}
+
 func (p *Player) weapons() []Weapon {
 	weapons := append([]Weapon(nil), Weapons...)
 	weapons[4] = p.weapon(4)
+	weapons[5] = p.weapon(5)
 	return weapons
 }
 

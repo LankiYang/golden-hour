@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "mapId": "sublevel-07-defusal",
+  "version": "1",
+  "stage": "baked",
+  "groundBake": "Sun occlusion, contact shading and painted plant zones",
+  "colliders": 129,
+  "navigationNodes": 9951,
+  "spawnCount": 16,
+  "drawMeshes": 197,
+  "sourceHashes": {
+    "docs/plans/sublevel-07-defusal-layout.json": "427728e8e1310489a4eda2207ee05f3d91ce77fcaaa5e4c856c38c57a850a068",
+    "tools/map-source/port-prefabs/library.glb": "5f9733b877590d1eb2958fd42b050365342f87e1c7ebabf06f5bc3dc13f4280e",
+    "tools/bake-northline.mjs": "5dcf3ae06129590f94079b49fb2a6f319caa353ee2380301b703562e9c68ffa5",
+    "tools/map-source/grayharbor-architecture.mjs": "b3a5e606d6801800aa34a30bdb4414461a98cc288f35c417476a8742aabc15ff",
+    "tools/map-source/shipment-sky.mjs": "dbbd8db0cd175b590f9412e1ef289c7d75ff6276a1ef163fc101fb888161b16c",
+    "tools/map-source/shipment-lighting.mjs": "fd79b8342ea387defac1aa6f5630cb7f6ff18e45c1475e71561d3454d53c2bf4",
+    "tools/map-source/shipment.mjs": "db4662a3d2ce81861a3040427baf7388991b755e3b639ee46fbde8d1c024f8cc",
+    "tools/map-source/compress-glb.mjs": "eb4d753c866a93f4933b2d47a4eceaa3470ff7dc1fc47b85da27fc0440c31d54"
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 5686472,
+      "sha256": "2b9d87d1d7e29997ecbd938b192a152d05d568c434960017805bf82540309eee"
+    },
+    "world.json": {
+      "bytes": 677454,
+      "sha256": "199b79c43861dbfc1cb1204d758cd058b4faf5612937cf84992db54404efb95e"
+    },
+    "gameplay.json": {
+      "bytes": 2620,
+      "sha256": "0f0c5ba65b621373c42a1e208c2bf8d8b8dd66ef7ac4e697e969c533db51ab6f"
+    }
+  }
+}

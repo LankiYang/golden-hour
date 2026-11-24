@@ -1,0 +1,1 @@
+Fresh Golden Hour Dust II-style layout and all scene geometry are independently authored from public overhead callouts. Elevation proportions were referenced from StarKnightt/counter-strike-in-browser (MIT): https://github.com/StarKnightt/counter-strike-in-browser. No geometry or textures were copied.

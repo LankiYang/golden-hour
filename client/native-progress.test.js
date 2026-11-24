@@ -4,7 +4,7 @@ import { ToyAccount } from "./toy-account.js";
 import { installNativeProgress } from "./native-progress.js";
 import { emptyProfile, GROWTH_PREFIX } from "./progress-ledger.js";
 
-function setup() {
+function setup({ legacy = false, legacyBlank = false } = {}) {
   const disk = new Map(), clouds = new Map();
   let id = "a", deny = false, failRead = false;
   const storage = { getItem: key => disk.get(key) ?? null, setItem: (key, value) => disk.set(key, value) };
@@ -18,8 +18,11 @@ function setup() {
   const account = new ToyAccount({ sdk, storage });
   let native = emptyProfile(), loadout = { primary: "ar", builds: { ar: {}, smg: {}, shotgun: {}, pistol: {} } };
   native.xp = 100; native.kills = native.weapons.ar.kills = 1;
+  if (legacyBlank) { native.xp = native.kills = native.weapons.ar.kills = 0; }
+  if (legacy) delete native.allAttachmentsUnlocked;
   const bridge = {
     profileKey: "guest-profile", buildKey: "guest-builds",
+    savedProfileAtStartup: legacy,
     readProfile: () => structuredClone(native), writeProfile: p => { native = structuredClone(p); },
     readLoadout: () => structuredClone(loadout), writeLoadout: p => { loadout = structuredClone(p); bridge.persist(bridge.buildKey, p); },
     recordKill(w, head) { native.kills++; native.weapons[w].kills++; native.weapons[w].headshots += +head; bridge.persist(bridge.profileKey, native); return []; },
@@ -45,6 +48,42 @@ test("cloud restore updates the native profile without awarding it twice; later 
   assert.equal(s.account.state.progress.weapons.ar.headshots, 1);
   assert.equal(s.disk.has(s.bridge.profileKey), false, "authenticated growth must not contaminate the guest save");
   await s.account.flush(); assert.equal(s.account.state.progressSync, "synced");
+});
+
+test("RPK challenge traits persist on the account without counting a second weapon kill", async () => {
+  const s = setup();
+  await s.account.authorize(); await settle();
+  s.progression.kill("rpk", true, 1, { ads: true, hipfire: false, longshot: true, multikill: false });
+  await settle();
+  s.progression.challengeKill("rpk", { ads: false, hipfire: true, longshot: false, multikill: true });
+  await settle();
+  const rpk = s.account.state.progress.weapons.rpk;
+  assert.equal(rpk.kills, 1);
+  assert.equal(rpk.headshots, 1);
+  assert.equal(rpk.adsKills, 1);
+  assert.equal(rpk.hipfireKills, 1);
+  assert.equal(rpk.longshots, 1);
+  assert.equal(rpk.multikills, 1);
+});
+
+test("M200 and existing weapon challenge traits use the same native progress path", async () => {
+  const s = setup();
+  await s.account.authorize(); await settle();
+  s.progression.kill("m200", true, 1, { ads: true, hipfire: false, longshot: true, multikill: true });
+  await settle();
+  const m200 = s.account.state.progress.weapons.m200;
+  assert.equal(m200.kills, 1);
+  assert.equal(m200.headshots, 1);
+  assert.equal(m200.adsKills, 1);
+  assert.equal(m200.longshots, 1);
+  assert.equal(m200.multikills, 1);
+});
+
+test("old local profiles, including saved profiles with no recorded kills, receive the legacy entitlement", () => {
+  for (const options of [{ legacy: true }, { legacy: true, legacyBlank: true }]) {
+    const s = setup(options);
+    assert.equal(s.bridge.readProfile().allAttachmentsUnlocked, true);
+  }
 });
 
 test("replacement authorization never leaves the old account's native profile behind", async () => {

@@ -113,7 +113,7 @@ export class Engine extends EventTarget {
     await this.ready();
     if (this.active) return;
     this.active = true;
-    this.specs = this.m200Build = null;
+    this.specs = this.m200Build = this.rpkBuild = null;
     this.resetEnding();
     this.resetStairs();
     // Debug/training cameras must never carry into an authoritative session.
@@ -446,11 +446,14 @@ export class Engine extends EventTarget {
     }
   }
   equipCommand(weapon) {
-    return { type: "equip", weapon, m200Build: this.gh?.debug?.m200Art?.build("m200") };
+    const command = { type: "equip", weapon };
+    if (weapon === "m200") command.m200Build = this.gh?.debug?.m200Art?.build("m200");
+    if (weapon === "rpk") command.rpkBuild = this.gh?.debug?.rpkArt?.build("rpk");
+    return command;
   }
   movement() {
     const def = this.ctx.arsenal?.def;
-    return def?.id === "m200" ? def : undefined;
+    return ["m200", "rpk"].includes(def?.id) ? def : undefined;
   }
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
@@ -458,6 +461,11 @@ export class Engine extends EventTarget {
         const build = { ...slot.def.build, ...this.m200Build };
         slot.def = this.gh.debug.m200Art.stats("m200", build);
         if (this.ctx.vm?.id === "m200") this.ctx.vm.show("m200", build);
+      }
+      if (slot.def.id === "rpk" && this.rpkBuild && this.gh?.debug?.rpkArt?.stats) {
+        const build = { ...slot.def.build, ...this.rpkBuild };
+        slot.def = this.gh.debug.rpkArt.stats("rpk", build);
+        if (this.ctx.vm?.id === "rpk") this.ctx.vm.show("rpk", build);
       }
       const spec = this.specs?.find((w) => w.id === slot.def.id);
       if (spec)
@@ -697,7 +705,7 @@ export class Engine extends EventTarget {
     this.player.team = me.team;
     setTeamPerspective(globalThis.document?.body, me.team);
     this.phase = s.phase;
-    if (s.phase === "over") this.beginEnding();
+    if (s.phase === "over" && (this.room?.modeId !== "defusal" || this.room?.modeState?.matchFinished)) this.beginEnding();
     this.lastSnapshot = s;
     this.receivedAt = performance.now();
     const match = this.ctx.match;
@@ -711,7 +719,9 @@ export class Engine extends EventTarget {
       this.ctx.hud.matchStart();
       // PvP only exposes actions implemented by the authoritative server.
       this.ctx.hud.hint(
-        this.room?.modeAdapter === "zombies"
+        this.room?.modeAdapter === "defusal"
+          ? "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>" + (globalThis.GHInput?.keyBindings?.label('interact') || 'H') + "</kbd> 互动</span>"
+          : this.room?.modeAdapter === "zombies"
           ? "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>E</kbd> 互动</span>"
           : "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>TAB</kbd> 战绩</span>",
         6,
@@ -1192,6 +1202,7 @@ export class Engine extends EventTarget {
       this.seq = Math.max(this.seq, e.inputSeq || 0);
       this.specs = e.weapons;
       this.m200Build = e.m200Build;
+      this.rpkBuild = e.rpkBuild;
       this.applySpecs();
     }
     if (e.type === "round-start") {

@@ -4,9 +4,10 @@ import { installTrainingKills } from "./training-kills.js";
 
 function fixture({ ready = true, online = false, flushError = null } = {}) {
   const records = [];
+  const challengeRecords = [];
   const uploads = [];
-  const player = { kills: 0, deaths: 0, name: "YOU" };
-  const enemy = { kills: 0, deaths: 0 };
+  const player = { kills: 0, deaths: 0, name: "YOU", adsK: 0, pos: {} };
+  const enemy = { kills: 0, deaths: 0, pos: { distanceTo: () => 20 } };
   const bot = { kills: 0, deaths: 0 };
   let total = 0;
   const account = {
@@ -38,6 +39,9 @@ function fixture({ ready = true, online = false, flushError = null } = {}) {
   };
   const match = {
     state: "idle",
+    multi: 0,
+    lastKillT: -99,
+    ctx: { time: () => now },
     start() {
       assert.equal(this, match);
       for (const actor of [player, enemy, bot]) actor.kills = actor.deaths = 0;
@@ -47,7 +51,11 @@ function fixture({ ready = true, online = false, flushError = null } = {}) {
     _kill(victim, killer) {
       assert.equal(this, match);
       victim.deaths++;
-      if (killer && killer !== victim) killer.kills++;
+      if (killer && killer !== victim) {
+        killer.kills++;
+        this.multi = now - this.lastKillT < 4 ? this.multi + 1 : 0;
+        this.lastKillT = now;
+      }
       if (player.kills >= 2 && this.state === "live") this._end();
       return victim;
     },
@@ -58,10 +66,13 @@ function fixture({ ready = true, online = false, flushError = null } = {}) {
       if (this.state === "ending") return hud.matchEnd();
     },
   };
-  const gh = { debug: { ctx: { match, player, hud } } };
-  const adapter = installTrainingKills({ gh, account, isOnline: () => online });
+  let now = 1;
+  const gh = { debug: { ctx: { match, player, hud, time: () => now } } };
+  const progression = { challengeKill(...args) { challengeRecords.push(args); } };
+  const adapter = installTrainingKills({ gh, account, progression, isOnline: () => online });
   return {
-    player, enemy, bot, match, hud, callbacks, adapter, records, uploads,
+    player, enemy, bot, match, hud, callbacks, adapter, records, uploads, challengeRecords,
+    setTime(value) { now = value; },
     authorize() { ready = true; },
     setOnline(value) { online = value; },
     start() {
@@ -88,6 +99,23 @@ test("only the local actor's kills count; duplicate hooks and samples share a hi
   assert.equal(f.adapter.sample(), 2);
   assert.deepEqual(f.records, [["training", 1], ["training", 2]]);
   assert.deepEqual(f.uploads, []);
+});
+
+test("training weapon contracts track kills, ADS, hip fire, longshots and short-time multikills per gun", () => {
+  const f = fixture();
+  f.start();
+  f.player.adsK = .8;
+  f.enemy.pos.distanceTo = () => 40;
+  f.match._kill(f.enemy, f.player, { weapon: "m200", head: true });
+  f.setTime(2.5);
+  f.player.adsK = 0;
+  f.match._kill(f.enemy, f.player, { weapon: "m200", head: false });
+  f.match._kill(f.enemy, f.player, { weapon: "ar", head: false });
+  assert.deepEqual(f.challengeRecords, [
+    ["m200", { ads: true, hipfire: false, longshot: true, multikill: false }],
+    ["m200", { ads: false, hipfire: true, longshot: true, multikill: true }],
+    ["ar", { ads: false, hipfire: true, longshot: true, multikill: false }],
+  ]);
 });
 
 test("the last scoring kill and kills during native slow-motion ending are flushed at settlement", () => {

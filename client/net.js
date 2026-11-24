@@ -3,7 +3,7 @@ import { SocketTransport } from "./socket-transport.js";
 import { socketURL } from "./api-config.js";
 
 const PHASES = ["lobby", "countdown", "live", "over"];
-export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200"];
+export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"];
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
 const MAX_RELIABLE_COMMANDS = 128;

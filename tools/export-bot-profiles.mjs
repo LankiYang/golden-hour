@@ -11,10 +11,11 @@ function literal(pattern) {
   if (matches.length !== 1) throw Error(`Expected one native data table: ${pattern}`);
   return vm.runInNewContext(`(${matches[0][1]})`, Object.create(null), { timeout: 1000 });
 }
-const weaponTables = [...source.matchAll(/var Ya=(\{.*?\});(?:Ya\.m200=(\{.*?\});)?var rZ=new Set/g)];
+const weaponTables = [...source.matchAll(/var Ya=(\{.*?\});(?:Ya\.m200=(\{.*?\});)?(?:Ya\.rpk=(\{.*?\});)?var rZ=new Set/g)];
 if (weaponTables.length !== 1) throw Error("Expected one native weapon table");
 const weapons = vm.runInNewContext(`(${weaponTables[0][1]})`, Object.create(null), { timeout: 1000 });
 if (weaponTables[0][2]) weapons.m200 = vm.runInNewContext(`(${weaponTables[0][2]})`, Object.create(null), { timeout: 1000 });
+if (weaponTables[0][3]) weapons.rpk = vm.runInNewContext(`(${weaponTables[0][3]})`, Object.create(null), { timeout: 1000 });
 const difficulties = literal(/Ag=(\{.*?\}),_s=/g);
 const defaultDifficulty = [...source.matchAll(/difficulty:"([a-z]+)",primary:/g)];
 if (defaultDifficulty.length !== 1) throw Error("Missing native default difficulty");
