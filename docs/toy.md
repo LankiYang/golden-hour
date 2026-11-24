@@ -1,6 +1,6 @@
 # B站 Toy：运行模型、SDK 与发布交接
 
-本文说明现有作品的前端包、Toy SDK 行为和更新流程；不是 Toy 发布指令。2026-11-14 17:00 +08 已独立部署宁波 Go 服务及其页面资源，本轮没有重新发布或提交 Toy。GitHub 可见性、提交与推送流程见 [HANDOFF.md](../HANDOFF.md)，服务器运维见 [docs/server.md](server.md)，迭代记录见 [CHANGELOG.md](../CHANGELOG.md)。
+本文说明现有作品的前端包、Toy SDK 行为和更新流程；不是 Toy 发布指令。最新已核验的正式发布为 2026-11-24：Toy `54263300497408-v60115` 已过审并发布；宁波 Go 服务也已更新，详见[发布记录](releases/2026-11-24-m200.md)。GitHub 可见性、提交与推送流程见 [HANDOFF.md](../HANDOFF.md)，服务器运维见 [docs/server.md](server.md)，迭代记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. Toy 是什么，代码在哪里运行
 
@@ -24,11 +24,13 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 | 线上标题 | `随时随地cod` |
 | 稳定 slug | `golden-hour` |
 | 正式分享地址 | <https://www.bilibili.com/toy/golden-hour/index.html> |
-| SDK 迭代提交返回的预览 | <https://www.bilibili.com/toy/preview/author_p45d5dw3/index.html> |
-| 该次提交返回状态 | `auditing`（审核中，**不是审核通过**） |
-| 本次只读作品列表查询 | `2026-11-14 00:24 +08`（服务器本地记录），`status=published`、`visibility=PUBLIC`，标题仍为 `随时随地cod` |
+| 最新正式版本 | `54263300497408-v60115`，2026-11-24 发布 |
+| 最近一次发布预览 | <https://www.bilibili.com/toy/preview/author_RNtgbqy1/index.html> |
+| 最近一次审核提交预览 | <https://www.bilibili.com/toy/preview/author_8m0LB2wZ/index.html> |
+| 最近一次审核提交状态 | `auditing`；后续核验版本 `v60115` 正式 iframe 与送审包一致，审核通过 |
+| 最新核验 | `2026-11-24`，作品 `status=published`，正式入口版本 `v60115`，关键文件校验通过 |
 
-SDK 提交返回 `auditing` 来自此前 README 记录；原记录没有该次提交的精确时间戳，本文不补造。本次只读 `toy mylist --json` 观察到的是**作品级** `published`，不是该次 SDK 提审的逐版本通过回执；因此不能仅凭列表状态断言正式入口已经切换到 SDK 包。正式入口实际资源版本仍需另行比对后记录。后续继续保留查询时间、作品 ID、状态和版本证据，旧的作者预览不应当作当前待审包。
+历史记录：2026-11-14 查询到 `status=published`，但当时没有确认对应的 SDK 送审版本是否已切换到正式入口；同日静态页面也曾返回“该内容已下架”。这些历史状态不代表当前发布状态。2026-11-24 已通过版本化正式 iframe 和关键资源指纹直接核验 `v60115` 与送审包一致，作品列表状态为 `published`。
 
 **正式入口下架差异（2026-11-14）：** 与上述列表查询同一时段，静态读取和真实 Chrome 打开正式分享地址均返回“该内容已下架”，没有加载出游戏 iframe；而 CLI 列表仍为 `published` / `PUBLIC`。两者层级不同，本次未确认是审核、平台处置、缓存还是作品级可见性导致的差异。不要把 `published` 当成本次 SDK 版本已通过或入口已可用，也不要在原因未明时擅自重新提审、删作品或改可见性；先取得平台侧状态 / 原因并单独授权写操作。
 
@@ -57,7 +59,7 @@ npm run package-toy -- --api-origin '' --out bin/toy
 
 参数以 `node tools/package-toy.mjs --help` 为准；空 `data-api-origin` 是关闭标记，不会回退到 Toy 所在域名；原生开发页未设置该属性时仍可使用同源后端。非空 `--api-origin` 必须是完整 Origin，不能含路径、查询参数或登录信息，公网必须 HTTPS（localhost HTTP 开发除外）。更换后端还需要对应服务端来源许可和网络配置，单改包地址不会完成部署。
 
-脚本依据 `tools/package-toy.mjs` 的显式白名单复制 35 个公开文件：入口、汉化、既有 `dist/game.js`、`assets/armoury.json`、`assets/operators.bin`、`assets/grips.json`、浏览器模块及 CSS。它将实际渲染器 SHA-256 写入 `data-bundle`，并注入 `data-api-origin`；不是只手改一个版本标签。它使用临时目录生成完整包再替换输出，旧输出内的杂项不会被保留。
+脚本依据 `tools/package-toy.mjs` 的显式白名单复制入口、汉化、渲染器、武器和地图资源、浏览器模块及 CSS。2026-11-24 的包共 97 个文件、54,397,888 字节，包含三张地图与 M200 模型。它将实际渲染器 SHA-256 写入 `data-bundle`，并注入 `data-api-origin`；不是只手改一个版本标签。它使用临时目录生成完整包再替换输出，旧输出内的杂项不会被保留。
 
 注意事项：
 
