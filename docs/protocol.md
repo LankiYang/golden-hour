@@ -83,7 +83,7 @@ Client → server examples:
 {"type":"team","team":1}
 {"type":"start"}
 {"type":"equip","weapon":"ar"}
-{"type":"loadout","m200Build":{"optic":"m200long","magazine":"m200ext"}}
+{"type":"loadout","m200Build":{"optic":"m200long","magazine":"m200ext"},"rpkBuild":{"magazine":"rpk75"}}
 {"type":"reload"}
 {"type":"shot","tick":120,"yaw":0.5,"pitch":0.1}
 {"type":"melee","tick":120,"yaw":0.5,"pitch":0.1}
@@ -91,7 +91,7 @@ Client → server examples:
 {"type":"leave"}
 ```
 
-Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`, `m200`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
+Both teams always contain five actors: filler bots are ready automatically. All rooms start a three-second countdown on creation; a `ready:true` from any member starts the next round after settlement. Human joins replace filler bots on the assigned team; joining a live/countdown room does not reset its scores or timer. Leave/expiry restores a filler. Bots cannot host. A room is removed when its last human leaves or expires, even if bots remain. Team changes are only allowed between rounds. Weapons: `ar`, `smg`, `shotgun`, `pistol`, `m200`, `rpk`. A shot supplies aim and the last observed server tick, never a victim, origin, damage or hit conclusion. The server verifies phase, life, cooldown, reload, ammunition, solid cover and hitboxes. Target rewind is capped at 12 ticks / 200 ms; shooter origin always comes from the current server state.
 
 On creation, optional `hello.difficulty` selects the native single-player bot profile: `recruit`, `regular`, `hardened`, or `veteran`; omitted/invalid values use the native default `regular`. The native menu sends its existing difficulty setting. Quick join uses it only when creating a new room; joining or resuming an existing room cannot change that room's difficulty. `room.difficulty` and directory summaries expose the effective value. This is a room-wide AI rule, not a client-supplied damage multiplier. Native bot profiles and unchanged JavaScript aim fixtures are exported with `npm run export-bots`; Go tests bind both to the actual renderer hash. Bot combat restores vision/LOS, reacquisition reaction, smooth aim, short bursts, native spread, and difficulty-scaled distance falloff. Human ballistics and the authoritative physics/hitboxes remain the existing PvP rules; native grenades, dogs and penetration are not implemented by this port.
 
@@ -103,9 +103,11 @@ Remote `shot` effects use a separate bounded queue. With `hello.cosmeticDatagram
 
 The little-endian shot packet uses magic `0x4748` at offset 0, version `1` and kind `3` at offsets 2 and 3, actor ID (u32) at offset 4, and the snapshot weapon index (u8) at offset 8. Bytes 9–11 are reserved. The remaining six f32 values are the three origin and three direction coordinates.
 
-`hello`, `equip`, and `loadout` accept `m200Build` with attachment IDs for `optic`, `muzzle`, `underbarrel`, `magazine`, and `stock`. Unknown IDs resolve to factory parts. The server calculates magazine capacity, reserve, reload time, range, aim precision, and movement from those IDs. Changes during an active round apply at the next spawn. `welcome` and `loadout` events return the active `m200Build` and individualized `weapons`, so reconnecting clients can restore the active configuration. The extended magazine uses 8/40 rounds and a 3.164 second reload. The fast magazine uses 5/25 rounds and a 2.324 second reload.
+`hello`, `equip`, and `loadout` accept `m200Build` and `rpkBuild` with attachment IDs for `optic`, `muzzle`, `underbarrel`, `magazine`, and `stock`. Unknown IDs resolve to factory parts. The server calculates magazine capacity, reserve, reload time, range, aim precision, and movement from those IDs. Changes during an active round apply at the next spawn. `welcome` and `loadout` events return the active builds and individualized `weapons`, so reconnecting clients can restore the active configuration. The M200 extended magazine uses 8/40 rounds and a 3.164 second reload; its fast magazine uses 5/25 rounds and a 2.324 second reload. The RPK uses a 40/120 factory magazine at 600 RPM; the 75-round drum uses 75/150 and adds one second to reload, while the fast magazine keeps 40/120 and shortens reload by 20%. Its base damage is 22→15 with a 26→125 meter falloff, so its sustained fire and large reserve compensate for lower per-shot damage.
 
 `room`, `round-start`, `kill` and `round-end` include the monotonically increasing room-local `round` number (zero before the first round). `kill.kills` is the killer's absolute kill count within that round, or zero for an environmental death. The Toy cumulative ledger credits only reliable kills for the local player and uses `(room, round, kills)` as a high-water mark; binary render snapshots never earn a second credit. After a resumed `welcome`, the first room view establishes a new baseline so temporary AI kills are not backfilled. These additions do not change the binary protocol version or datagram layout.
+
+An RPK `kill` event also reports server-computed `range` in meters, whether the killer was aiming (`ads`), and whether the kill continued a four-second RPK streak (`multikill`). These fields only drive client challenge progress; ordinary kill credit still comes from the same reliable killer/count confirmation. RPK attachment and camo challenges are saved in the player's account progress. They include weapon kills, headshots, ADS and hip-fire kills, 35 m longshots, short-time RPK streaks and match wins. The client sanitizes restored loadouts against those unlocks before sending them to a room.
 
 
 ## Public room directory and quick join
@@ -176,7 +178,7 @@ Each 64-byte player entry:
 | 52 / 54 | u16 | Respawn / reload remaining milliseconds |
 | 56 | u8 | Team |
 | 57 | u8 | Flags: alive `1`, crouch `2`, grounded `4`, active actor (human, bot, or grace-period AI) `8`, protected `16`, jump held `32`, filler bot `64` |
-| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4` |
+| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4`, rpk `5` |
 | 59 | u8 | Reserved |
 | 60 / 62 | u16 / u16 | Fire cooldown milliseconds / reserved |
 

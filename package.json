@@ -16,7 +16,8 @@
     "adapt-map-assets": "node tools/adapt-map-assets.mjs",
     "adapt-training-maps": "node tools/adapt-training-maps.mjs",
     "package-toy": "node tools/package-toy.mjs",
-    "optimize": "node tools/optimize-renderer.mjs && node tools/optimize-startup.mjs && node tools/adapt-touch.mjs && node tools/fix-minimap.mjs && node tools/adapt-desktop-input.mjs && node tools/adapt-key-bindings.mjs && node tools/adapt-webgl.mjs && node tools/adapt-mobile-memory.mjs && node tools/adapt-effects.mjs && node tools/optimize-loading.mjs && node tools/adapt-progression.mjs && node tools/adapt-viewmodel.mjs && node tools/adapt-frame-cost.mjs && node tools/adapt-camera-look.mjs && node tools/adapt-team-colors.mjs && node tools/adapt-mobile-resolution.mjs && node tools/adapt-m200.mjs"
+    "optimize": "node tools/optimize-renderer.mjs && node tools/optimize-startup.mjs && node tools/adapt-touch.mjs && node tools/fix-minimap.mjs && node tools/adapt-desktop-input.mjs && node tools/adapt-key-bindings.mjs && node tools/adapt-webgl.mjs && node tools/adapt-mobile-memory.mjs && node tools/adapt-effects.mjs && node tools/optimize-loading.mjs && node tools/adapt-progression.mjs && node tools/adapt-viewmodel.mjs && node tools/adapt-frame-cost.mjs && node tools/adapt-camera-look.mjs && node tools/adapt-team-colors.mjs && node tools/adapt-mobile-resolution.mjs && node tools/adapt-m200.mjs && node tools/adapt-rpk.mjs",
+    "build-rpk-model": "node tools/build-rpk-model.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "0.1.80",

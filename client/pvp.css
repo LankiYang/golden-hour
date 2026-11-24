@@ -389,6 +389,9 @@ body.compact-menu #ui .toy-profile {
 .toy-unlock-checks { padding: 2rem; font-size: var(--f3); }
 .toy-unlock-checks p { padding: 1rem 0; color: rgba(255, 255, 255, .6); }
 .toy-unlock-checks .complete { color: var(--good); }
+.opt.gh-locked { border-color: rgba(255, 179, 92, .26); background: linear-gradient(100deg, rgba(255, 179, 92, .06), rgba(255, 255, 255, .015)); }
+.opt.gh-locked .eqd { color: #ffbd72; }
+.gh-challenge { margin-top: .45rem; color: #ffcb91; font-size: .72rem; letter-spacing: .015em; }
 body.compact-menu #ui .toy-unlock-layout { position: static; padding: 12px; }
 body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
 @media (max-width: 600px) {

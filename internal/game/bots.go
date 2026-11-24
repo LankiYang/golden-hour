@@ -76,14 +76,15 @@ func (h *Hub) fillBots(r *Room) {
 					break
 				}
 			}
-			// Native createBots uses AR, SMG, AR, shotgun, AR per team.
+			// Keep native rifle, SMG and shotgun coverage while giving one filler
+			// seat the RPK's sustained-fire profile.
 			botSlot := 0
 			for _, q := range r.Players {
 				if q.Bot && q.Team == team {
 					botSlot++
 				}
 			}
-			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 0}[botSlot%5]}
+			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 5}[botSlot%5]}
 			r.Players[p.ID] = p
 			if r.Phase == "live" || r.Phase == "countdown" {
 				// Roster snapshots carry a newly filled bot's complete state. Avoid
@@ -293,6 +294,8 @@ func (h *Hub) botReload(r *Room, p *Player) {
 		duration = 2.6
 	} else if w.ID == "m200" {
 		duration = p.weapon(p.Weapon).Reload
+	} else if w.ID == "rpk" {
+		duration = p.weapon(p.Weapon).Reload
 	}
 	p.Reserve[p.Weapon] = max(p.Reserve[p.Weapon], w.Mag)
 	p.ReloadAt, p.FireAt = h.Now+duration, h.Now+duration
@@ -322,7 +325,7 @@ func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
 	spread *= 1.25 - a.Settle*.5
 	weapon := Weapons[p.Weapon]
 	weapon.Damage, weapon.Head, weapon.Range = w.Damage[0], w.Head, 140
-	if w.ID == "m200" {
+	if w.ID == "m200" || w.ID == "rpk" {
 		weapon.Range = w.Range[1]
 	}
 	weapon.Interval, weapon.Pellets = 60/w.RPM, w.Pellets
@@ -389,7 +392,7 @@ func (h *Hub) botInput(r *Room, p *Player) {
 	if q != nil {
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
 		distance := math.Hypot(d.X, d.Z)
-		preferred := [5]float64{17, 11, 6, 17, 35}[p.Weapon]
+		preferred := [6]float64{17, 11, 6, 17, 35, 18}[p.Weapon]
 		if h.Now >= a.StrafeAt {
 			a.Strafe, a.StrafeAt = 0, h.Now+.5+a.random()
 			if a.random() >= .2 {

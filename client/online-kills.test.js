@@ -69,6 +69,19 @@ test("native growth settles once from reliable round results, excluding resume A
   assert.deepEqual(settlement, { room: "ABCDEF12", round: 1, score: 200, won: true, award });
   assert.equal(send({ type: "room", room: "ABCDEF12", round: 1, phase: "over", players: [{ id: 7, kills: 6, score: 600, team: 0 }] }), undefined);
   assert.deepEqual(awards, [[200, true]]);
-  assert.deepEqual(weapons, [["ar", true, 1], ["pistol", false, 1]]);
+  assert.deepEqual(weapons, [["ar", true, 1, null], ["pistol", false, 1, null]]);
   assert.equal(result.saves, 1);
+});
+
+test("weapon challenge inputs are forwarded only from credited server kill events", () => {
+  const { send, tracker } = session();
+  const challenges = [];
+  tracker.progression = { kill(...args) { challenges.push(args); } };
+  send({ type: "kill", round: 1, killer: 8, kills: 4, weapon: "rpk", ads: true, range: 70, multikill: true });
+  send({ type: "kill", round: 1, killer: 7, kills: 1, weapon: "rpk", ads: false, range: 36, multikill: true });
+  send({ type: "kill", round: 1, killer: 7, kills: 2, weapon: "m200", head: true, ads: true, range: 90, multikill: false });
+  assert.deepEqual(challenges, [
+    ["rpk", undefined, 1, { ads: false, hipfire: true, longshot: true, multikill: true }],
+    ["m200", true, 1, { ads: true, hipfire: false, longshot: true, multikill: false }],
+  ]);
 });

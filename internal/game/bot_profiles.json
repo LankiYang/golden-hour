@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "933c5ec61d6d5377aea462153716125c20f932d240cf4210c97e82691a79be3a",
+  "source": "a6681df5eec1c374baa319313c7c9434c134ab4188ea92ebea84636640f52804",
   "defaultDifficulty": "regular",
   "difficulties": {
     "recruit": {
@@ -131,6 +131,26 @@
       "hip": [
         3.2,
         6.5
+      ]
+    },
+    "rpk": {
+      "id": "rpk",
+      "auto": true,
+      "rpm": 600,
+      "dmg": [
+        22,
+        15
+      ],
+      "range": [
+        26,
+        125
+      ],
+      "head": 1.45,
+      "mag": 40,
+      "pellets": 1,
+      "hip": [
+        2,
+        5
       ]
     }
   }

@@ -77,11 +77,12 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment)\.webp|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment)\.webp|client\/(?:(?:maps|modes|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   assert.ok(names.includes('assets/models/hotel-carbine.glb'));
   assert.ok(names.includes('assets/models/m200.glb'));
+  assert.ok(names.includes('assets/models/rpk.glb'));
   assert.ok(!names.includes('assets/models/hotel-operator.glb'), 'native characters must not download the retired overlay');
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
   assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment']);
