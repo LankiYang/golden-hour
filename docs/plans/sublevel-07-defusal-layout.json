@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "status": "whitebox-proposal",
+  "id": "sublevel-07-defusal",
+  "name": "北线变电站",
+  "units": "meters",
+  "axes": "X east, Z south, Y up",
+  "bounds": { "minX": -36, "maxX": 36, "minZ": -27, "maxZ": 27 },
+  "playersPerTeam": 5,
+  "floorY": 0,
+  "regions": [
+    { "id": "A", "name": "西侧开关场", "callout": "变压坪", "rect": [-34, -15, 15, 23], "roof": false },
+    { "id": "B", "name": "东侧泵控间", "callout": "泵房", "rect": [19, -12, 15, 17], "roof": true },
+    { "id": "M", "name": "变电大厅", "callout": "中厅", "rect": [-19, -12, 38, 24], "roof": true },
+    { "id": "T", "name": "南侧检修卸货区", "callout": "卸货坪", "rect": [-10, 17, 20, 10], "roof": false },
+    { "id": "CT", "name": "北侧继保控制区", "callout": "控制区", "rect": [-10, -27, 20, 4], "roof": true },
+    { "id": "west-link", "name": "西侧车道", "rect": [-22, 17, 12, 7], "roof": false },
+    { "id": "west-lane", "name": "西长廊", "rect": [-34, 8, 12, 16], "roof": false },
+    { "id": "east-link", "name": "冷却管廊南段", "rect": [10, 17, 24, 7], "roof": true },
+    { "id": "east-lane", "name": "冷却管廊北段", "rect": [24, 5, 10, 12], "roof": true },
+    { "id": "south-mid", "name": "南检修门", "rect": [-4, 12, 8, 5], "roof": true },
+    { "id": "north-mid", "name": "北检修门", "rect": [-4, -18, 8, 6], "roof": true },
+    { "id": "north-center", "name": "北接线廊", "rect": [-10, -23, 20, 5], "roof": true },
+    { "id": "north-west", "name": "北廊西段", "rect": [-32, -23, 22, 5], "roof": true },
+    { "id": "north-east", "name": "北廊东段", "rect": [10, -23, 24, 5], "roof": true },
+    { "id": "a-rear", "name": "A 回防门", "rect": [-32, -18, 9, 3], "roof": true },
+    { "id": "b-rear", "name": "B 回防门", "rect": [24, -18, 10, 6], "roof": true }
+  ],
+  "gates": [
+    { "id": "t-west", "between": ["T", "west-link"], "center": [-10, 21], "width": 5, "axis": "z" },
+    { "id": "west-bend", "between": ["west-link", "west-lane"], "center": [-22, 21], "width": 5.5, "axis": "z" },
+    { "id": "a-long", "between": ["west-lane", "A"], "center": [-30.5, 8], "width": 5.5, "axis": "x" },
+    { "id": "t-east", "between": ["T", "east-link"], "center": [10, 21], "width": 4.5, "axis": "z" },
+    { "id": "east-bend", "between": ["east-link", "east-lane"], "center": [28, 17], "width": 6, "axis": "x" },
+    { "id": "b-tunnel", "between": ["east-lane", "B"], "center": [30.5, 5], "width": 4.2, "axis": "x" },
+    { "id": "t-mid", "between": ["T", "south-mid"], "center": [0, 17], "width": 4.2, "axis": "x" },
+    { "id": "mid-south", "between": ["south-mid", "M"], "center": [0, 12], "width": 4.2, "axis": "x" },
+    { "id": "mid-a", "between": ["M", "A"], "center": [-19, 0], "width": 3.4, "axis": "z" },
+    { "id": "mid-b", "between": ["M", "B"], "center": [19, -5], "width": 3.4, "axis": "z" },
+    { "id": "ct-hall", "between": ["CT", "north-center"], "center": [0, -23], "width": 4.8, "axis": "x" },
+    { "id": "hall-west", "between": ["north-center", "north-west"], "center": [-10, -20.5], "width": 4.2, "axis": "z" },
+    { "id": "hall-east", "between": ["north-center", "north-east"], "center": [10, -20.5], "width": 4.2, "axis": "z" },
+    { "id": "hall-front", "between": ["north-center", "north-mid"], "center": [0, -18], "width": 4.2, "axis": "x" },
+    { "id": "mid-north", "between": ["north-mid", "M"], "center": [0, -12], "width": 4.2, "axis": "x" },
+    { "id": "a-rear-hall", "between": ["north-west", "a-rear"], "center": [-27, -18], "width": 4.2, "axis": "x" },
+    { "id": "a-rear-site", "between": ["a-rear", "A"], "center": [-27, -15], "width": 3.6, "axis": "x" },
+    { "id": "b-rear-hall", "between": ["north-east", "b-rear"], "center": [27, -18], "width": 4.2, "axis": "x" },
+    { "id": "b-rear-site", "between": ["b-rear", "B"], "center": [28, -12], "width": 3.6, "axis": "x" }
+  ],
+  "initialCover": [
+    { "id": "west-blast-wall", "name": "防爆矮墙", "region": "west-lane", "rect": [-34, 12, 5, 1], "height": 3.2 },
+    { "id": "transformer", "name": "变压器组", "region": "A", "rect": [-29.5, -2, 6.5, 2.7], "height": 2.55 },
+    { "id": "a-barrier", "name": "矮护栏", "region": "A", "rect": [-26, 4, 3, 0.6], "height": 0.81 },
+    { "id": "pumps", "name": "主泵组", "region": "B", "rect": [24, -1.5, 5.5, 3], "height": 2.4 },
+    { "id": "west-cabinets", "name": "西机柜", "region": "M", "rect": [-10, -2, 13, 3], "height": 2.5 },
+    { "id": "east-cabinets", "name": "东机柜", "region": "M", "rect": [-2, -7, 12, 5], "height": 2.5 },
+    { "id": "rear-west-screen", "name": "北廊西隔墙", "region": "north-center", "rect": [-6, -23, 0.6, 1.6], "height": 5 },
+    { "id": "rear-east-screen", "name": "北廊东隔墙", "region": "north-center", "rect": [5.4, -19.6, 0.6, 1.6], "height": 5 },
+    { "id": "loading-container", "name": "封闭值班箱", "region": "T", "rect": [3.2, 17.6, 6.06, 2.44], "height": 2.59, "asset": "container-grey" }
+  ],
+  "sites": {
+    "A": { "anchor": [-26, 0, -8], "plantPolygon": [[-31, -12], [-21, -12], [-21, -4], [-31, -4]] },
+    "B": { "anchor": [27, 0, -7.5], "plantPolygon": [[22, -11], [32, -11], [32, -3], [22, -3]] }
+  },
+  "spawns": {
+    "attack": {
+      "routeOrigin": [0, 24],
+      "candidates": [[-5.25, 23], [-1.75, 23], [1.75, 23], [5.25, 23], [-5.25, 26], [-1.75, 26], [1.75, 26], [5.25, 26]]
+    },
+    "defend": {
+      "routeOrigin": [0, -25],
+      "candidates": [[-5.25, -26], [-1.75, -26], [1.75, -26], [5.25, -26], [-5.25, -24], [-1.75, -24], [1.75, -24], [5.25, -24]]
+    }
+  },
+  "routes": [
+    { "id": "attack-west", "name": "西长廊进 A", "group": "attack", "from": "T", "to": "A", "points": [[0, 24], [-10, 21], [-22, 21], [-27.5, 16], [-27.5, 10], [-30.5, 8], [-31.5, -5], [-26, -8]] },
+    { "id": "attack-mid-a", "name": "中厅进 A", "group": "attack", "from": "T", "to": "A", "points": [[0, 24], [0, 17], [0, 12], [-7, 6], [-13, 3], [-16, 0], [-19, 0], [-21, 0], [-22, -5], [-26, -8]] },
+    { "id": "attack-east", "name": "冷却管廊进 B", "group": "attack", "from": "T", "to": "B", "points": [[0, 24], [10, 21], [28, 21], [28, 17], [30.5, 5], [31.8, 2], [31.5, -3], [27, -7.5]] },
+    { "id": "attack-mid-b", "name": "中厅进 B", "group": "attack", "from": "T", "to": "B", "points": [[0, 24], [0, 17], [0, 12], [6, 6], [12, 2], [13, -5], [19, -5], [27, -7.5]] },
+    { "id": "defend-a", "name": "北廊守 A", "group": "defend", "from": "CT", "to": "A", "points": [[0, -25], [0, -23], [0, -21], [-4, -20], [-10, -20.5], [-27, -20.5], [-27, -18], [-27, -15], [-26, -8]] },
+    { "id": "defend-b", "name": "北廊守 B", "group": "defend", "from": "CT", "to": "B", "points": [[0, -25], [0, -23], [0, -21], [4, -21], [10, -20.5], [27, -20.5], [27, -18], [28, -12], [27, -7.5]] },
+    { "id": "defend-mid", "name": "北检修门进中厅", "group": "defend", "from": "CT", "to": "M", "points": [[0, -25], [0, -23], [0, -18], [0, -12], [-5, -9], [-6, -4], [-11, -3]] },
+    { "id": "rotate-mid", "name": "中厅转点", "group": "rotate", "from": "A", "to": "B", "points": [[-26, -8], [-22, -5], [-21, 0], [-19, 0], [-13, 3], [8, 3], [13, 0], [13, -5], [19, -5], [27, -7.5]] },
+    { "id": "rotate-rear", "name": "北接线廊转点", "group": "rotate", "from": "A", "to": "B", "points": [[-26, -8], [-27, -15], [-27, -18], [-27, -20.5], [-10, -20.5], [-4, -20], [0, -21], [4, -21], [10, -20.5], [27, -20.5], [27, -18], [28, -12], [27, -7.5]] }
+  ]
+}

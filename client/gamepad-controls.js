@@ -116,6 +116,7 @@ export class GamepadControls {
         const online = this.doc?.body?.classList.contains("online-session");
         if (press(3) || press(15)) this.input.pulse(this.gh.debug.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
         if (press(12)) this.input.pulse("KeyT");
+        if (online && this.doc?.body?.dataset.modeId === 'defusal' && press(4)) this.input.pulse("KeyH");
         if (!online && press(4)) this.input.pulse("KeyG");
         if (!online && press(13)) this.input.pulse("KeyX");
         this.input.move(-left.y || 0, left.x);

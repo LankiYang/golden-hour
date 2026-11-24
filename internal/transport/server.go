@@ -106,6 +106,7 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/unban", s.admin(http.MethodPost, s.adminUnban))
 	mux.HandleFunc("/api/admin/bans", s.admin(http.MethodGet, s.adminBans))
 	mux.HandleFunc("/api/admin/players", s.admin(http.MethodGet, s.adminPlayers))
+	mux.HandleFunc("/api/admin/evidence", s.admin(http.MethodPost, s.adminEvidence))
 	mux.HandleFunc("/api/admin/capabilities", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, game.Event{"version": 1, "targets": []string{"uid", "ip"}, "dualMatch": "any", "persistent": hub.BansPersistent()})
 	}))
@@ -319,6 +320,27 @@ func (s *Server) adminBans(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminPlayers(w http.ResponseWriter, r *http.Request) {
 	s.json(w, s.Hub.AdminPlayers())
+}
+
+// POST keeps private selectors out of URLs. This handler only reads evidence.
+func (s *Server) adminEvidence(w http.ResponseWriter, r *http.Request) {
+	var target game.EvidenceTarget
+	if err := decodeAdminJSON(w, r, &target); err != nil {
+		http.Error(w, "JSON evidence target required", http.StatusBadRequest)
+		return
+	}
+	evidence, err := s.Hub.CombatEvidence(target)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, game.ErrEvidenceUnavailable) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, game.ErrEvidenceAmbiguous) {
+			status = http.StatusConflict
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	s.json(w, evidence)
 }
 
 func adminBanError(w http.ResponseWriter, err error) {

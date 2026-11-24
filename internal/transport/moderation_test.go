@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,51 @@ import (
 
 	"github.com/LankiYang/golden-hour/internal/game"
 )
+
+func TestCombatEvidenceRouteIsPrivate(t *testing.T) {
+	h := adminHub()
+	h.EnableCombatEvidence()
+	s := New(h, Config{Root: "../..", AdminToken: "test-secret", TLS: &tls.Config{}})
+	uid := transportToyUID("v")
+	binding, err := h.Join(game.Hello{Create: true, Name: "Sample", UID: uid, SourceIP: "203.0.113.11"}, testTransportPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Handle(binding, game.Command{Type: "start"})
+	for i := range game.TickRate {
+		h.Tick(h.Started.Add(6*time.Second + time.Duration(i)*time.Second/game.TickRate))
+	}
+	for _, tc := range []struct {
+		method, body, token string
+		status              int
+	}{
+		{http.MethodPost, `{"name":"sample"}`, "", http.StatusUnauthorized},
+		{http.MethodGet, "", "test-secret", http.StatusMethodNotAllowed},
+		{http.MethodPost, `{"uid":"sample","roomId":"ROOM","playerId":1}`, "test-secret", http.StatusBadRequest},
+		{http.MethodPost, `{"uid":"sample"}`, "test-secret", http.StatusNotFound},
+		{http.MethodPost, `{"name":"Sample"}`, "test-secret", http.StatusOK},
+	} {
+		req := httptest.NewRequest(tc.method, "/api/admin/evidence", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", toyTestOrigin)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		out := httptest.NewRecorder()
+		s.TCP.Handler.ServeHTTP(out, req)
+		if out.Code != tc.status || out.Header().Get("Cache-Control") != "no-store" || out.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("evidence request returned %d %v, expected %d", out.Code, out.Header(), tc.status)
+		}
+		if tc.status == http.StatusOK {
+			var evidence game.CombatEvidence
+			if err := json.Unmarshal(out.Body.Bytes(), &evidence); err != nil || evidence.UID != uid ||
+				evidence.PlayerID != binding.ID || len(evidence.Samples) == 0 {
+				t.Fatalf("wrong evidence response: %+v, %v", evidence, err)
+			}
+			if strings.Contains(out.Body.String(), "203.0.113.11") || strings.Contains(out.Body.String(), "resume") {
+				t.Fatal("evidence leaked connection details")
+			}
+		}
+	}
+}
 
 func moderationRequest(s *Server, method, endpoint, body, token string) *httptest.ResponseRecorder {
 	handlers := map[string]http.HandlerFunc{"ban": s.adminBan, "unban": s.adminUnban, "kick": s.adminKick, "bans": s.adminBans, "players": s.adminPlayers}

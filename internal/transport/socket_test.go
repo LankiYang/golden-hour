@@ -156,11 +156,12 @@ func TestSocketM200LoadoutAndExtendedSnapshot(t *testing.T) {
 		ID        uint32
 		Weapons   []game.Weapon
 		M200Build game.M200Build
+		RPKBuild  game.RPKBuild
 	}
 	if err := json.Unmarshal(readEvent("welcome"), &welcome); err != nil {
 		t.Fatal(err)
 	}
-	if len(welcome.Weapons) != 5 || welcome.Weapons[4].Mag != 8 || welcome.M200Build.Magazine != "m200ext" {
+	if len(welcome.Weapons) != 6 || welcome.Weapons[4].Mag != 8 || welcome.M200Build.Magazine != "m200ext" || welcome.Weapons[5].Mag != 40 || welcome.RPKBuild.Magazine != "rpk40" {
 		t.Fatalf("loadout was lost in transport: %+v", welcome)
 	}
 	write(`{"type":"equip","weapon":"m200"}`)

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "sublevel-07-defusal",
+  "name": "北线变电站",
+  "version": "1",
+  "clientScene": "gltf",
+  "training": false,
+  "sceneAsset": "assets/maps/sublevel-07-defusal/1/scene.glb",
+  "sceneBytes": 5686472,
+  "sceneSHA256": "2b9d87d1d7e29997ecbd938b192a152d05d568c434960017805bf82540309eee",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "a4a7a2",
+    "fogColor": "acafa8",
+    "fogDensity": 0.01
+  }
+}

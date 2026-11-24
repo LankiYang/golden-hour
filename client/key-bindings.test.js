@@ -42,7 +42,7 @@ test("malformed storage and forbidden keys fall back safely without modifying ot
   for (const raw of ["{", "null", "[]", '{"version":3}', '{"version":1,"bindings":null}'])
     assert.deepEqual(new KeyBindings({ storage: memory(raw) }).bindings, normalizeBindings());
   const b = new KeyBindings({ storage: { getItem() { throw Error(); }, setItem() { throw Error(); } } });
-  assert.deepEqual(b.assign("reload", 0, "KeyH"), { saved: false });
+  assert.deepEqual(b.assign("reload", 0, "KeyH", { replace: true }), { saved: false });
   assert.equal(b.byCode.get("KeyH").id, "reload");
   for (const code of ["Escape", "F5", "F6", "F10", "F11", "F12", "AltLeft", "MetaLeft", "Delete", "Backspace", "bad", null]) {
     assert.equal(validBinding(code), false);
@@ -75,7 +75,7 @@ test("two physical alternatives hold one action until both release, repeats add 
 
 test("rebinding removes the old physical key while preserving canonical native, touch and gamepad inputs", () => {
   const b = new KeyBindings(), i = input(), bound = new BoundInput(i, b);
-  b.assign("reload", 0, "KeyH");
+  b.assign("reload", 0, "KeyH", { replace: true });
   bound.press("KeyR"); assert.equal(i.keys.size, 0);
   bound.press("KeyH"); assert.ok(i.keys.has("KeyR")); assert.ok(i.down.has("KeyR"));
   i.touchKeys.add("KeyR"); bound.release("KeyH");
@@ -95,7 +95,7 @@ test("wheel pulses survive one simulation frame and release, mouse release canno
 
 test("remapped physical movement, sprint, slide, jump and ADS reach authoritative PvP inputs", () => {
   const b = new KeyBindings(), i = input(), bound = new BoundInput(i, b);
-  for (const [id, code] of [["forward", "KeyI"], ["sprint", "KeyU"], ["crouch", "KeyO"], ["jump", "KeyP"], ["ads", "KeyH"]]) b.assign(id, 0, code);
+  for (const [id, code] of [["forward", "KeyI"], ["sprint", "KeyU"], ["crouch", "KeyO"], ["jump", "KeyP"], ["ads", "KeyH"]]) b.assign(id, 0, code, { replace: true });
   const engine = new Engine({ writer: {} });
   Object.assign(engine, { input: i, phase: "live", player: { alive: true, yaw: 0, pitch: 0 }, predicted: { ground: true } });
   bound.press("KeyI"); bound.press("KeyU"); bound.press("KeyO");

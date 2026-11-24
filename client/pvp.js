@@ -20,6 +20,7 @@ import { installTrainingKills } from "./training-kills.js";
 import { installTouchSettings } from "./touch-settings.js";
 import { installInputSettings } from "./input-settings.js";
 import { installNativeProgress } from "./native-progress.js";
+import { installWeaponChallenges } from "./rpk-challenges.js";
 import { ToyWeaponAccess, installWeaponGate } from "./toy-weapons.js";
 
 const net = new Connection();
@@ -427,6 +428,7 @@ dragButton.dataset.act = "online-drag";
 dragButton.innerHTML = "<b>拖动瞄准</b><em>当前窗口的备用操作</em>";
 menus.pages.pause.querySelector(".vnav").append(dragButton);
 const progression = installNativeProgress({ gh: engine.gh, account });
+installWeaponChallenges({ gh: engine.gh, progression });
 const access = new ToyWeaponAccess(account);
 onlineKills.progression = progression;
 const toyMenus = installToyMenus({ account, engine, progression, access });
@@ -434,7 +436,7 @@ installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize }
 void autoAuthorizeToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt })
   .catch(() => {});
 installMenuPages(menus);
-const trainingKills = installTrainingKills({ gh: engine.gh, account, isOnline: () => engine.active });
+const trainingKills = installTrainingKills({ gh: engine.gh, account, progression, isOnline: () => engine.active });
 function saveKills() {
   trainingKills.sample();
   void account.flush();
@@ -450,6 +452,7 @@ function updateLoadout() {
     smg: "VESPER 9",
     shotgun: "M12 BREACHER",
     m200: "M200 INTERVENTION",
+    rpk: "RPK LIGHT MACHINE GUN",
   };
   label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
   const loadout = engine.equipCommand(ctx.settings.primary);
@@ -462,7 +465,7 @@ function updateLoadout() {
       engine.applySpecs();
     }
     if (!inMatch()) command(loadout);
-    else command({ type: "loadout", m200Build: loadout.m200Build });
+    else command({ type: "loadout", m200Build: loadout.m200Build, rpkBuild: loadout.rpkBuild });
   }
 }
 function openRoom() {
@@ -725,6 +728,7 @@ async function join(mode, roomID) {
     const name = account.playerName;
     const hello = joinHello(mode, name, roomID, selection, { uid });
     hello.m200Build = engine.equipCommand(ctx.settings.primary).m200Build;
+    hello.rpkBuild = engine.equipCommand(ctx.settings.primary).rpkBuild;
     if (mode !== "listed") hello.difficulty = selection.modeId === 'zombie-coop'
       ? $('online-coop-select').value : ctx.settings.difficulty;
     await net.connect(hello, config);
@@ -963,7 +967,7 @@ net.addEventListener("event", ({ detail: e }) => {
     void setupRoomWorld(e, joinGeneration);
     renderRoom();
     const me = room.players.find((player) => player.id === net.id);
-    if (engine.active && me && reportGate.claim(room)) {
+    if (engine.active && me && (room.modeId !== "defusal" || room.modeState?.matchFinished) && reportGate.claim(room)) {
       const match = ctx.match;
       match.scores = room.scores;
       match.scoreLimit = room.scoreLimit || 40;

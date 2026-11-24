@@ -6,7 +6,13 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
   if (!bridge) throw Error("原型缺少成长存档接入，请重新运行 optimize。");
   const menus = gh.debug.ctx.hud.menus;
   let applying = false, pending = 0, epoch = 0, wasReady = false;
-  let baseline = profile(bridge.readProfile());
+  const initialProfile = bridge.readProfile();
+  const oldProfileHasProgress = initialProfile.xp > 0 || initialProfile.kills > 0 || initialProfile.matches > 0 ||
+    Object.values(initialProfile.weapons ?? {}).some(weapon => (weapon?.kills ?? 0) > 0);
+  const legacyWhenMissing = initialProfile.allAttachmentsUnlocked === undefined &&
+    (bridge.savedProfileAtStartup === true || oldProfileHasProgress);
+  let baseline = profile(initialProfile, { legacyWhenMissing });
+  if (!same(initialProfile, baseline)) bridge.writeProfile(baseline);
   let legacy = structuredClone(baseline), restoringGuest = false;
   let guestLoadout = loadout(bridge.readLoadout());
   let allowWeapon = () => true;
@@ -38,6 +44,20 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
       pending--;
       apply();
     });
+  }
+  function recordWeaponChallenges(weapon, challenge) {
+    if (!challenge || typeof challenge !== "object") return false;
+    const next = profile(bridge.readProfile());
+    const stats = next.weapons[weapon];
+    if (!stats) return false;
+    let changed = false;
+    for (const [field, key] of [["adsKills", "ads"], ["hipfireKills", "hipfire"], ["longshots", "longshot"], ["multikills", "multikill"]]) {
+      if (challenge[key] === true) { stats[field]++; changed = true; }
+    }
+    if (!changed) return false;
+    bridge.writeProfile(next);
+    bridge.persist?.(bridge.profileKey, next);
+    return true;
   }
   bridge.persist = (key, value) => {
     if (applying) return true;
@@ -90,20 +110,35 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
     importLegacy: async () => { await account.importLegacy(legacy); await account.saveLoadout(guestLoadout); apply(); await account.flush(); },
     setWeaponPolicy(policy) { allowWeapon = policy; apply(); },
     refresh: apply,
-    kill(weapon, head, delta = 1) {
+    kill(weapon, head, delta = 1, challenge = null) {
       // A gap's missing kills cannot truthfully be attributed to the last weapon.
       if (delta > 1) {
         const next = profile(bridge.readProfile()); next.kills += delta - 1;
         bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
       }
-      if (["ar", "smg", "shotgun", "pistol", "m200"].includes(weapon)) {
-        const unlocked = bridge.recordKill(weapon, !!head);
+      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(weapon)) {
+        const beforeChallenges = structuredClone(bridge.readProfile().weapons[weapon]);
+        const unlocked = bridge.recordKill(weapon, !!head, delta === 1 ? challenge : null);
         for (const camo of unlocked) gh.debug.ctx.hud.unlock?.(weapon, camo);
+        const afterChallenges = bridge.readProfile().weapons[weapon];
+        const handled = challenge && ["adsKills", "hipfireKills", "longshots", "multikills"].some(key => afterChallenges[key] !== beforeChallenges[key]);
+        if (!handled && delta === 1) recordWeaponChallenges(weapon, challenge);
+        this.onChallengesChanged?.();
       } else {
         const next = profile(bridge.readProfile()); next.kills++;
         bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
       }
     },
-    finish(score, won) { return bridge.awardMatch(score, won); },
+    challengeKill(weapon, challenge) {
+      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(weapon)) {
+        recordWeaponChallenges(weapon, challenge);
+        this.onChallengesChanged?.();
+      }
+    },
+    finish(score, won) {
+      const result = bridge.awardMatch(score, won);
+      this.onChallengesChanged?.();
+      return result;
+    },
   };
 }

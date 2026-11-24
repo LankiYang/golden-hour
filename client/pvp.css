@@ -389,6 +389,9 @@ body.compact-menu #ui .toy-profile {
 .toy-unlock-checks { padding: 2rem; font-size: var(--f3); }
 .toy-unlock-checks p { padding: 1rem 0; color: rgba(255, 255, 255, .6); }
 .toy-unlock-checks .complete { color: var(--good); }
+.opt.gh-locked { border-color: rgba(255, 179, 92, .26); background: linear-gradient(100deg, rgba(255, 179, 92, .06), rgba(255, 255, 255, .015)); }
+.opt.gh-locked .eqd { color: #ffbd72; }
+.gh-challenge { margin-top: .45rem; color: #ffcb91; font-size: .72rem; letter-spacing: .015em; }
 body.compact-menu #ui .toy-unlock-layout { position: static; padding: 12px; }
 body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
 @media (max-width: 600px) {
@@ -438,6 +441,13 @@ body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+#online-map { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 700px) and (orientation: portrait) {
+  body.compact-menu #ui #online-map { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body.compact-menu #ui #online-map .map-card { height: 56px; min-height: 52px; padding: 5px; }
+  body.compact-menu #ui #online-map .map-card b { font-size: 12px; }
+  body.compact-menu #ui #online-map .map-card small { display: none; }
 }
 #pg-training .map-card { height: clamp(86px, 21vh, 210px); }
 .map-card img,
@@ -627,3 +637,46 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
 .bilibili-login-actions .nv { min-width: 18rem; min-height: 5.2rem; display: flex; align-items: center; justify-content: center; padding: 0 2rem; text-decoration: none; }
 .bilibili-login-actions .btn { min-height: 4.4rem; padding: 0 1.6rem; }
 @media (max-width: 600px), (max-height: 520px) { .bilibili-login-dialog { padding: 2.4rem; } .bilibili-login-actions { align-items: stretch; flex-direction: column; } .bilibili-login-actions .nv, .bilibili-login-actions .btn { width: 100%; } }
+
+/* Compact objective status sits below the native round score. */
+#gh-defusal {
+  position: fixed;
+  z-index: 40;
+  top: max(70px, calc(env(safe-area-inset-top) + 54px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 90vw;
+  padding: 6px 9px;
+  border: 1px solid #d1b88064;
+  border-radius: 4px;
+  background: #111719df;
+  color: #eee9dd;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#gh-defusal[hidden], .ghd-action[hidden] { display: none; }
+.ghd-round { color: #e5c88d; }
+.ghd-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid #bf9b5f;
+  border-radius: 3px;
+  background: #765529;
+  color: white;
+  font: inherit;
+  pointer-events: auto;
+}
+.ghd-action kbd { color: #ffe2a3; font: inherit; }
+@media (max-width: 700px) {
+  #gh-defusal { font-size: 11px; gap: 6px; max-width: calc(100vw - 20px); white-space: normal; }
+  .ghd-status { min-width: 0; }
+  .ghd-round, .ghd-action { flex-shrink: 0; }
+}
+body.input-touch .ghd-action { min-height: 44px; min-width: 70px; touch-action: manipulation; }
+body.input-touch .ghd-action kbd { display: none; }

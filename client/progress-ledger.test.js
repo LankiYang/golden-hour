@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ProgressLedger, emptyProfile, GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX } from "./progress-ledger.js";
+import { ProgressLedger, emptyProfile, profileDelta, GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX } from "./progress-ledger.js";
 
 const progress = (xp, kills = 0) => {
   const p = emptyProfile(); p.xp = xp; p.kills = p.weapons.ar.kills = kills;
@@ -62,12 +62,47 @@ test("malformed, future-schema and overflowing cloud records are never silently 
 test("legacy progress without the newly added M200 counter still loads", () => {
   const legacy = progress(120, 3);
   delete legacy.weapons.m200;
+  delete legacy.allAttachmentsUnlocked;
   const storage = store();
   const ledger = open(storage, "legacy", {
     [GROWTH_PREFIX + "old-device"]: JSON.stringify({ v: 1, p: legacy }),
   });
   assert.equal(ledger.total().weapons.m200.kills, 0);
   assert.equal(ledger.total().weapons.ar.kills, 3);
+  assert.equal(ledger.total().allAttachmentsUnlocked, true, "an existing cloud profile is migrated as a veteran profile");
+});
+
+test("RPK challenge counters migrate from older saves and merge with the growth ledger", () => {
+  const old = progress(80, 4);
+  delete old.allAttachmentsUnlocked;
+  old.kills = 8;
+  old.weapons.rpk.kills = 4;
+  const ledger = open(store(), "rpk-challenges", { [GROWTH_PREFIX + "old"]: JSON.stringify({ v: 1, p: old }) });
+  assert.deepEqual(ledger.total().weapons.rpk, { kills: 4, headshots: 0, adsKills: 0, hipfireKills: 0, longshots: 0, multikills: 0 });
+  assert.equal(ledger.total().allAttachmentsUnlocked, true);
+  const delta = emptyProfile();
+  delta.kills = delta.weapons.rpk.kills = 3;
+  delta.weapons.rpk.adsKills = 2;
+  delta.weapons.rpk.longshots = 1;
+  ledger.record(delta);
+  const merged = open(store(), "rpk-challenges-next", { [GROWTH_PREFIX + "old"]: JSON.stringify({ v: 1, p: old }), ...ledger.writes() });
+  assert.equal(merged.total().weapons.rpk.kills, 7);
+  assert.equal(merged.total().weapons.rpk.adsKills, 2);
+  assert.equal(merged.total().weapons.rpk.longshots, 1);
+  assert.equal(merged.total().allAttachmentsUnlocked, true, "a new device cannot remove the one-time entitlement");
+});
+
+test("new profiles start locked and the legacy entitlement merges monotonically", () => {
+  const fresh = emptyProfile();
+  assert.equal(fresh.allAttachmentsUnlocked, false);
+  const updated = { ...fresh, allAttachmentsUnlocked: true };
+  const legacyDelta = profileDelta(updated, fresh);
+  assert.equal(legacyDelta.allAttachmentsUnlocked, true);
+  assert.equal(profileDelta(updated, updated).allAttachmentsUnlocked, false);
+  const ledger = open(store(), "entitlement");
+  ledger.record(legacyDelta);
+  ledger.record(fresh);
+  assert.equal(ledger.total().allAttachmentsUnlocked, true);
 });
 
 test("two same-browser ledgers reread durable counters before adding new work", () => {

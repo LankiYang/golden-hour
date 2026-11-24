@@ -196,6 +196,109 @@ function installM200(GH, { scene, scenes = [] }) {
   if (menus.page === 'gunsmith' && menus.gs.w === 'm200') menus._gsRender(false);
 }
 
+const rpkSlots = {
+  Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock',
+};
+
+function installRPK(GH, { scene, scenes = [] }) {
+  const { vm, ctx, rpkArt, m200Art } = GH.debug;
+  const factory = scene.getObjectByName('RPK_74');
+  if (!factory) throw Error('RPK 模型缺少工厂外观。');
+  const variants = scenes.find(candidate => candidate.name === 'RPK attachments');
+  const projected = new WeakMap();
+  function buildModel(build) {
+    const model = factory.clone(false);
+    for (const source of factory.children) {
+      const variant = variants?.getObjectByName(build[rpkSlots[source.name]]) ?? source;
+      const copy = variant.clone(true);
+      copy.name = source.name;
+      model.add(copy);
+    }
+    if (m200Art && build.camo && build.camo !== 'factory') {
+      model.traverse(mesh => {
+        const surface = mesh.userData.camoSurface;
+        if (!mesh.isMesh || !surface) return;
+        const material = m200Art.camo(build.camo, surface);
+        if (!material) return;
+        const source = mesh.geometry;
+        if (!projected.has(source)) projected.set(source, m200Art.project(source.clone()));
+        mesh.geometry = projected.get(source);
+        mesh.material = material;
+      });
+    }
+    return model;
+  }
+  const menus = ctx?.hud?.menus;
+  const studio = menus?.studio;
+  function apply(gun, build = {}) {
+    if (gun.root.name === 'RPK') return gun;
+    for (const child of [...gun.root.children]) {
+      if (['armR', 'armL', 'frag', 'fragInHand', 'mag'].includes(child.name) || child === vm.flashGroup || child === vm.laserBeam) continue;
+      child.visible = false;
+      const meshes = [];
+      child.traverse(object => { if (object.isMesh) meshes.push(object); });
+      for (const mesh of meshes) mesh.removeFromParent();
+    }
+    gun.id = 'rpk';
+    gun.root.name = 'RPK';
+    gun.build = build;
+    gun.root.add(buildModel(build));
+    const magazine = gun.root.getObjectByName('Magazine');
+    if (gun.parts?.mag && magazine) {
+      gun.parts.mag.clear();
+      gun.root.updateWorldMatrix(true, true);
+      gun.parts.mag.attach(magazine);
+    }
+    gun.anchors.muzzle.set(0, .066, build.muzzle === 'rpkquiet' ? -1.073 : -.975);
+    gun.anchors.sight.set(0, build.optic === 'rpkscope' ? .163 : .145, -.145);
+    gun.anchors.gripR?.position.set(.014, -.044, .13);
+    gun.anchors.gripL?.position.set(-.023, -.022, -.30);
+    gun.hip?.pos.set(.08, -.14, -.39);
+    gun.adsDist = .08;
+    return gun;
+  }
+  function patchBuilder(owner, key) {
+    const build = owner[key].bind(owner);
+    owner[key] = (id, options) => {
+      if (id !== 'rpk') return build(id, options);
+      const body = { optic: 'irons', muzzle: 'none', underbarrel: 'rpkbipod', magazine: 'rpk40', stock: 'rpkwood', camo: 'factory' };
+      if (key === 'worldGun') return apply(build('ar', body), options ?? {});
+      return apply(build('ar', { ...options, build: body }), options?.build ?? rpkArt?.build(id));
+    };
+  }
+  patchBuilder(vm.ctx, 'buildGun');
+  if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
+  const activeBuild = vm.id === 'rpk' ? vm.gun.build : null;
+  for (const [key, gun] of Object.entries(vm.guns)) {
+    if (gun.id !== 'rpk') continue;
+    const build = gun.build ?? rpkArt?.build('rpk') ?? {};
+    if (vm.build && vm.show) {
+      gun.root.removeFromParent();
+      delete vm.guns[key];
+      vm.build(['rpk'], { rpk: build });
+    } else apply(gun, build);
+  }
+  if (activeBuild && vm.show) vm.show('rpk', activeBuild);
+  if (!studio) return;
+  patchBuilder(studio, 'buildGun');
+  for (const key of studio.items.keys()) {
+    if (!key.startsWith('rpk|')) continue;
+    studio.pivot.remove(studio.items.get(key).holder);
+    studio.items.delete(key);
+    studio.flat.delete(key);
+    studio.cards.delete(key);
+  }
+  studio.flat.delete('rpk');
+  delete studio.shaded.rpk;
+  const icon = studio.icons('rpk');
+  if (icon) {
+    studio.flat.set('rpk', icon);
+    const tab = menus.pages.gunsmith.querySelector('[data-w="rpk"] img');
+    if (tab) tab.src = icon.line;
+  }
+  if (menus.page === 'gunsmith' && menus.gs.w === 'rpk') menus._gsRender(false);
+}
+
 export function installCombatModels(GH, injected = {}) {
   const loader = injected.load ? null : Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
     .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
@@ -207,5 +310,6 @@ export function installCombatModels(GH, injected = {}) {
   GH.combatModels = Promise.all([
     report('卡宾枪', load('hotel-carbine.glb').then(({scene}) => installCarbine(GH.debug.vm, scene))),
     report('M200', load('m200.glb').then(asset => installM200(GH, asset))),
-  ]).then(([carbine, m200]) => ({ operator: true, carbine, m200 }));
+    report('RPK', load('rpk.glb').then(asset => installRPK(GH, asset))),
+  ]).then(([carbine, m200, rpk]) => ({ operator: true, carbine, m200, rpk }));
 }

@@ -34,7 +34,7 @@ func legacyWeaponSnapshot(snapshot []byte) []byte {
 	var compatible []byte
 	for i := 0; i < count; i++ {
 		offset := SnapshotHeader + i*SnapshotPlayer + 58
-		if snapshot[offset] == 4 {
+		if snapshot[offset] >= 4 {
 			if compatible == nil {
 				compatible = append([]byte(nil), snapshot...)
 			}
