@@ -1,5 +1,7 @@
 # 服务器部署与运维
 
+**当前发布（2026-11-24）**：Toy `54263300497408`（slug `golden-hour`）审核通过，正式版 `54263300497408-v60115` 的入口配置及渲染器、M200、联机模块和地图目录均与送审包校验一致。宁波正式服已切换至 `/opt/golden-hour/releases/m200-shot-ack-20261124-b6e166a`，运行源码 `b6e166a1c79426e9851ba25d85f4b0ffa430d7ed`，二进制 SHA-256 `ee0dee845e104753c8e38beeb8de955aa6d4beae4b4001bcf43fa3a7124eacbb`。切换前 11 名玩家 / 3 个房间；按用户授权中断并更新。切换后健康检查、TLS 指纹、systemd 重启计数和正式公网对局通过；回退目录 `/opt/golden-hour/backups/production-m200-shot-ack-20261124-b6e166a`。预览三图桌面与 WebKit 触屏流程通过；正式环境三图 WebRTC、酒店中途加入 WebSocket 及 M200 首枪确认通过。丢包模拟为独立本地验收，不代表公网链路的丢包实测。测试仅使用隔离合成身份和内存云档，未写入真实玩家存档。详见[本次发布记录](releases/2026-11-24-m200.md)。
+
 443 WebSocket 备用通道已于 2026-11-22 上线。156.225.18.250 仅代理游戏 HTTPS 信令和 WebSocket；WebRTC 对局仍通过 UDP 直连宁波。备用入口覆盖来源头，Go 仅信任该代理 IP。下面为已生效的游戏精确路由：
 
 ```nginx
@@ -22,7 +24,7 @@ location = /api/socket {
 }
 ```
 
-**当前发布（2026-11-22 02:32:14 +08:00）**：Toy v57485 已通过审核且正式 iframe 资源与送审包一致。随后切换宁波至 gameplay-20261122-eff37bb，源码 eff37bb548fb46337dc5d704c520f384228b023a（GitHub PR #7 已合并，main a5ba8a71dd966896b2111db21f91f81d90bbbe37，代码树一致）。切换前 36 玩家 / 5 房间，按用户明确授权中断；新进程 PID 809016、NRestarts=0，TLS 指纹未变。持久封禁目录 /var/lib/golden-hour/moderation，管理令牌仅存服务器受限环境文件；可信代理仅 156.225.18.250/32。回退目录 /opt/golden-hour/backups/production-20261122-eff37bb。详见 [本次发布记录](releases/2026-11-22-regression.md)。
+**前次发布（2026-11-22 02:32:14 +08:00）**：Toy v57485 已通过审核且正式 iframe 资源与送审包一致。随后切换宁波至 gameplay-20261122-eff37bb，源码 eff37bb548fb46337dc5d704c520f384228b023a（GitHub PR #7 已合并，main a5ba8a71dd966896b2111db21f91f81d90bbbe37，代码树一致）。切换前 36 玩家 / 5 房间，按用户明确授权中断；新进程 PID 809016、NRestarts=0，TLS 指纹未变。持久封禁目录 /var/lib/golden-hour/moderation，管理令牌仅存服务器受限环境文件；可信代理仅 156.225.18.250/32。回退目录 /opt/golden-hour/backups/production-20261122-eff37bb。详见 [本次发布记录](releases/2026-11-22-regression.md)。
 
 公网三图 WebRTC 开局退出、WebKit 触屏尺寸强制 WebSocket 中途加入通过；另外十个协议客户端（5 RTC + 5 WS）同房各 300 轮输入全部确认、发送队列归零，测试点 RTC RTT 37–48ms、WS RTT 97–112ms。测试仅使用独立合成身份、不写真实云档，房间清理通过。这不是全网延迟保证，也不是手机 App 实机测试。旧页面需刷新载入新版后再联机。
 
@@ -58,9 +60,9 @@ B 站网络修复预览为 <https://www.bilibili.com/toy/preview/author_fT576s92
 | 系统 | Ubuntu 24.04.4 LTS，主机 `ser039721921423` |
 | 独立游戏入口 | <https://cod.apikeygame.top:8008/>；受信任证书针对域名 |
 | 服务账号 / 单元 | `golden-hour` / `golden-hour.service` |
-| 页面根目录 | /opt/golden-hour/app → /opt/golden-hour/releases/gameplay-20261122-eff37bb/source |
-| 正在使用的二进制 | /opt/golden-hour/releases/gameplay-20261122-eff37bb/server |
-| 运维文件 | /opt/golden-hour/ops；当前版本由 golden-hour.service.d/zzzzzz-release-20261122.conf 选择，受限 EnvironmentFile 为 /etc/golden-hour/admin.env |
+| 页面根目录 | /opt/golden-hour/app → /opt/golden-hour/releases/m200-shot-ack-20261124-b6e166a/source |
+| 正在使用的二进制 | /opt/golden-hour/releases/m200-shot-ack-20261124-b6e166a/server |
+| 运维文件 | /opt/golden-hour/ops；当前版本由 golden-hour.service.d/zzzzzzzzzz-m200-shot-ack-20261124.conf 选择；管理令牌仍位于受限 `/etc/golden-hour/admin.env` |
 | TLS 状态 | `/var/lib/golden-hour/tls/current`；发布目录的 `.local` 链接到此处 |
 | 编译工具链 | `/opt/golden-hour/toolchain/go/bin/go`，实测 Go 1.27.4 linux/amd64；模块要求 Go 1.26+ |
 | Node | 服务器实测 v24.19.0；不是 Go 游戏服务的运行时依赖 |
@@ -71,9 +73,9 @@ B 站网络修复预览为 <https://www.bilibili.com/toy/preview/author_fT576s92
 
 ## 核查结果与启动边界
 
-- `golden-hour` 为 `active/running`，游戏服务和证书 timer 均为 `enabled`。本次成功切换后健康快照为 0 玩家 / 0 房间；状态随玩家加入和退出变化。
+- `golden-hour` 最近核查为 `active/running`，游戏服务和证书 timer 均为 `enabled`。2026-11-24 切换后新进程为 PID `892928`、`NRestarts=0`；玩家与房间数量会随在线活动变化。
 - `/api/health` 报告 `status=ok` 和 `tickRate=60`，支持 WebTransport 与 WebRTC。只有新发布前实时确认 0 玩家 / 0 房间，才可进行重启；这里记录的值不是持续可用性保证。
-- `ss` 确认 TCP/UDP 8008 和 UDP 8009 正在监听。本轮公网 Chrome 双客户端实际使用 WebRTC：创建时 1 真人 / 9 人机，加入后 2 真人 / 8 人机，收到 651 个快照、140 次射击、3 次换弹和 4 次击杀，比分 1:3。原生画布鼠标锁定、移动约 7.38 米、射击弹药 30→28、输入 ack 106 均通过；SSE 目录同步，退出后 0 玩家 / 0 房间，无页面异常或 Toy SDK 请求。WebTransport 本轮没有公网成功建链证明；此前已知混合 WT / RTC 偶发握手超时仍未解决。
+- `ss` 确认 TCP/UDP 8008 和 UDP 8009 正在监听。2026-11-24 正式包验收覆盖三张地图、M200 武器状态、WebRTC 开局、酒店中途加入时的 WebSocket 回退、服务端弹药确认及缺失 UID 拒绝；测试房间退出后已确认清理。独立本地验收另模拟状态丢包，并检查开火确认、换弹后首枪和重连首枪。此模拟不等于公网链路丢包或延迟测试；本轮没有完成真实 Toy 账号云档写入验收。
 - 服务仅允许已配置的精确来源，包括 `https://114.66.0.56:8008` 与 `https://www.bilibilitoy.com`。不要为了跨域报错放开 `*`。
 - systemd 使用 `Restart=on-failure`、独立用户、只读系统保护、`/var/lib/golden-hour` 写权限及启动前证书检查。当前完整参数以 [服务文件](../ops/golden-hour.service) 和机器实际配置为准。
 - 房间、比分与断线保留状态都在单进程内存中；重启会中断连接并清空房间。不能直接加第二个进程做无状态负载均衡，需先实现房间粘性路由。
