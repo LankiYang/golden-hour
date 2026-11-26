@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { Group, Vector3 } from 'three';
-import { installCombatModels } from './combat-models.js';
+import { installCombatModels, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 
 function rpkAsset() {
   const scene = new Group(), factory = new Group(); factory.name = 'RPK_74'; scene.add(factory);
@@ -137,4 +138,105 @@ test('a saved M200 primary is rebuilt with both arms after optional art loads', 
   assert.ok(vm.gun.root.getObjectByName('armR'));
   assert.ok(vm.gun.root.getObjectByName('armL'));
   assert.equal(saved.root.parent, null);
+});
+
+test('M200 optics maintain camera near-plane eye relief and crossfade ocular portal smoothly into scope overlay', async () => {
+  for (const [id, spec] of [['m200scope', m200FactorySight], ...Object.entries(m200Sights)]) {
+    const smooth = x => x * x * (3 - 2 * x);
+    for (let step = 0; step <= 100; step++) {
+      const c = smooth(step / 100);
+      const H = smooth(c) * .6 + c * .4;
+      const gunZ = -.32 * (1 - H) + (-spec.line[2] - spec.adsDist) * H;
+      const rearCameraZ = gunZ + spec.rearZ;
+      assert.ok(rearCameraZ <= -.05, `${id} rear ocular must stay well in front of vmCamera near plane (-0.01m), got ${rearCameraZ}`);
+    }
+  }
+
+  let prevBlend = 0;
+  for (let i = 0; i <= 100; i++) {
+    const k = i / 100;
+    const state = m200ScopeState(k, true);
+    assert.ok(state.scopeBlend >= prevBlend - 1e-9, 'scopeBlend must increase monotonically');
+    prevBlend = state.scopeBlend;
+  }
+  assert.equal(m200ScopeState(.5, true).hideRig, false);
+  assert.equal(m200ScopeState(1, true).hideRig, true);
+  assert.equal(m200ScopeState(1, false).scopeBlend, 0);
+
+  const m200Scene = new Group();
+  const factory = new Group();
+  factory.name = 'M200_Intervention';
+  const optic = new Group();
+  optic.name = 'Optic';
+  const lensMat = new THREE.MeshStandardMaterial({ name: 'Blue-green optical coating' });
+  const lensMesh = new THREE.Mesh(new THREE.PlaneGeometry(.02, .02), lensMat);
+  lensMesh.name = 'Optic / Blue-green optical coating';
+  optic.add(lensMesh);
+  factory.add(optic);
+  m200Scene.add(factory);
+
+  const carbine = new Group();
+  for (const name of ['Frame', 'Magazine', 'Stock', 'Muzzle']) { const p = new Group(); p.name = name; carbine.add(p); }
+
+  const scopeEl = {
+    id: '', hidden: false, dataset: {},
+    style: { opacity: '', vars: {}, setProperty(k, v) { this.vars[k] = v; } },
+    setAttribute() {},
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    getElementById: id => id === 'hud' ? { prepend() {} } : null,
+    createElement: () => scopeEl,
+  };
+  try {
+    const pose = new Group();
+    pose.position.set(.08, -.15, -.28);
+    const rig = new Group();
+    rig.add(pose);
+    const vm = {
+      id: 'm200', guns: {}, gun: null, rig, pose, adsPrev: 0, adsArc: .4,
+      ctx: {
+        buildGun(id, options) {
+          return {
+            id, root: new Group(), build: options?.build ?? {},
+            parts: { mag: new Group() },
+            anchors: { muzzle: new Vector3(), sight: new Vector3(), eject: new Vector3() },
+            hip: { pos: new Vector3() },
+            update() {},
+          };
+        },
+      },
+      update(_dt, player) { this.rig.visible = player.alive; },
+    };
+    const GH = { G: { state: 'playing' }, three: THREE, debug: { vm } };
+    installCombatModels(GH, { load: async name => name === 'rpk.glb' ? rpkAsset() : ({ scene: name === 'm200.glb' ? m200Scene : carbine }) });
+    await GH.combatModels;
+
+    const gun = vm.ctx.buildGun('m200', { detail: 'view', build: { optic: 'm200scope' } });
+    vm.gun = gun;
+    assert.ok(gun.m200Portal?.apertureMask, 'viewmodel M200 attaches ocular depth mask');
+    assert.ok(gun.m200Portal?.lensVeil, 'viewmodel M200 attaches ocular veil');
+    assert.equal(gun.m200Portal.apertureMask.material[0].transparent, true, 'vmBlur filter skips aperture mask');
+    assert.equal(gun.m200Portal.apertureMask.material[1].depthWrite, true, 'aperture mask punches depth in vmPass');
+
+    vm.update(.016, { alive: true, adsK: .4 }, {});
+    assert.equal(gun.m200Portal.apertureMask.visible, true);
+    assert.equal(scopeEl.hidden, true);
+    assert.equal(vm.rig.visible, true);
+
+    vm.update(.016, { alive: true, adsK: .82 }, {});
+    assert.equal(scopeEl.hidden, false);
+    const midOpacity = Number(scopeEl.style.opacity);
+    assert.ok(midOpacity > .15 && midOpacity < .85, `expected smooth mid-transition opacity, got ${midOpacity}`);
+    assert.equal(vm.rig.visible, true, '3D rifle stays visible while crossfading into scope');
+
+    gun.update(.016, { ads: .85, sprint: 0 });
+    assert.ok(Math.abs(pose.position.x) < .03, 'cheek-weld alignment centers X toward optical axis');
+
+    vm.update(.016, { alive: true, adsK: 1 }, {});
+    assert.equal(scopeEl.style.opacity, '1.000');
+    assert.equal(vm.rig.visible, false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

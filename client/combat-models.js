@@ -42,31 +42,147 @@ function installCarbine(vm, scene) {
 const m200Slots = {
   Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock',
 };
-const m200Sights = {
-  m200prism: { line: [0, .1025, -.068], eye: [0, .1025, .126] },
-  m200long: { line: [0, .1201, -.15], eye: [0, .1201, .23] },
+// Eye-relief distances (adsDist) stop each optic's rear ocular ring 6.4-7.1 cm
+// in front of vmCamera (near = 0.01 m) so the 3D scope never clips the camera
+// near plane and matches the #m200-scope overlay aperture diameter at full ADS.
+export const m200Sights = {
+  m200prism: { line: [0, .1025, -.068], eye: [0, .1025, .126], adsDist: .172, rearZ: .0394, lensZ: .0370, lensR: .0118 },
+  m200long: { line: [0, .1201, -.15], eye: [0, .1201, .23], adsDist: .360, rearZ: .1393, lensZ: .1348, lensR: .0146 },
 };
-const m200FactorySight = { line: [0, .1113, -.13], eye: [0, .1113, .23] };
+export const m200FactorySight = { line: [0, .1113, -.13], eye: [0, .1113, .23], adsDist: .393, rearZ: .1987, lensZ: .1715, lensR: .0142 };
 const m200MuzzleEnds = { m200quiet: -.945, m200brake: -.86 };
 
+const smoothStep = (start, end, value) => {
+  const k = Math.max(0, Math.min(1, (value - start) / (end - start)));
+  return k * k * (3 - 2 * k);
+};
+
+export function m200ScopeState(adsK, active = true) {
+  const k = active && Number.isFinite(adsK) ? Math.max(0, Math.min(1, adsK)) : 0;
+  const portalOpen = smoothStep(.16, .64, k);
+  const scopeBlend = smoothStep(.68, .94, k);
+  return {
+    portalActive: k > .14,
+    veilOpacity: 1 - portalOpen * .94,
+    lensOpacity: .92 * (1 - portalOpen * .9),
+    scopeBlend,
+    scopeScale: .93 + .07 * scopeBlend,
+    hideRig: scopeBlend >= .985,
+  };
+}
+
+function attachM200OcularPortal(GH, model, sight) {
+  const opticGroup = model.getObjectByName('Optic');
+  if (!opticGroup) return null;
+  let lensMesh = null;
+  opticGroup.traverse(node => {
+    if (node.isMesh && (node.material?.name === 'Blue-green optical coating' || String(node.name).includes('Blue-green optical coating'))) {
+      lensMesh = node;
+    }
+  });
+  if (lensMesh?.material?.clone) {
+    lensMesh.material = lensMesh.material.clone();
+    lensMesh.material.transparent = true;
+    lensMesh.material.depthWrite = false;
+    lensMesh.material.opacity = .92;
+    lensMesh.renderOrder = 9;
+  }
+  let apertureMask = null;
+  let lensVeil = null;
+  const T = GH?.three;
+  if (T?.CircleGeometry && T?.Mesh && T?.MeshBasicMaterial) {
+    const maskGeo = new T.CircleGeometry(sight.lensR, 32);
+    maskGeo.clearGroups();
+    maskGeo.addGroup(0, Infinity, 1);
+    // Material[0] is transparent so vmBlur skips velocity writes inside the
+    // ocular aperture; group 0->material[1] writes depth first in vmPass so
+    // solid interior scope geometry behind the rear lens is cleanly culled.
+    const skipBlurMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+    const depthPunchMat = new T.MeshBasicMaterial({ transparent: false, colorWrite: false, depthWrite: true, depthTest: true });
+    apertureMask = new T.Mesh(maskGeo, [skipBlurMat, depthPunchMat]);
+    apertureMask.name = 'M200OcularMask';
+    apertureMask.position.set(0, sight.line[1], sight.lensZ);
+    apertureMask.renderOrder = -10;
+    apertureMask.frustumCulled = false;
+    apertureMask.visible = false;
+
+    const veilMat = new T.MeshBasicMaterial({
+      color: 0x0e1920, transparent: true, opacity: 1, depthWrite: false, depthTest: true, fog: false,
+    });
+    lensVeil = new T.Mesh(new T.CircleGeometry(sight.lensR, 32), veilMat);
+    lensVeil.name = 'M200OcularVeil';
+    lensVeil.position.set(0, sight.line[1], sight.lensZ + .0004);
+    lensVeil.renderOrder = 8;
+    lensVeil.frustumCulled = false;
+    lensVeil.visible = false;
+    opticGroup.add(apertureMask, lensVeil);
+  }
+  return {
+    lensMesh,
+    apertureMask,
+    lensVeil,
+    apply(state) {
+      if (apertureMask) apertureMask.visible = state.portalActive;
+      if (lensVeil) {
+        lensVeil.visible = state.portalActive;
+        lensVeil.material.opacity = state.veilOpacity;
+      }
+      if (lensMesh?.material) lensMesh.material.opacity = state.lensOpacity;
+    },
+  };
+}
+
 function installM200Scope(GH, vm) {
-  const hud = globalThis.document?.getElementById('hud');
-  if (!hud || !vm.update) return;
-  const scope = document.createElement('div');
-  scope.id = 'm200-scope';
-  scope.hidden = true;
-  scope.setAttribute('aria-hidden', 'true');
-  hud.prepend(scope);
+  const doc = globalThis.document;
+  const hud = doc?.getElementById('hud');
+  if (!vm.update) return;
+  let scope = null;
+  if (hud && doc?.createElement) {
+    scope = doc.createElement('div');
+    scope.id = 'm200-scope';
+    scope.hidden = true;
+    scope.setAttribute('aria-hidden', 'true');
+    hud.prepend(scope);
+  }
+  let lastPortal = null;
   const update = vm.update.bind(vm);
   vm.update = (dt, player, arsenal) => {
-    update(dt, player, arsenal);
-    const scoped = vm.id === 'm200' && player.alive && player.adsK >= .94 && GH.G.state === 'playing';
-    if (scope.hidden === scoped) scope.hidden = !scoped;
-    if (scoped) {
-      const optic = vm.gun.build.optic ?? 'm200scope';
-      if (scope.dataset.optic !== optic) scope.dataset.optic = optic;
-      vm.rig.visible = false;
+    if (vm.id === 'm200' && player?.alive) {
+      // Replace the sharp iron-sight shoulder jolt at ADS endpoints with a
+      // subtle heavy-rifle settle so the ocular ring does not kick off-axis.
+      if (player.adsK >= 1 && vm.adsPrev < 1) {
+        vm.adsPrev = 1;
+        vm.sp?.rz?.hit(.035);
+        vm.sp?.py?.hit(-.008);
+      } else if (player.adsK <= 0 && vm.adsPrev > 0) {
+        vm.adsPrev = 0;
+        vm.sp?.rz?.hit(-.04);
+        vm.sp?.py?.hit(-.01);
+      }
     }
+    update(dt, player, arsenal);
+    if (vm.id === 'm200' && Number.isFinite(vm.adsArc)) {
+      vm.adsArc *= 1 - .58 * smoothStep(.32, .85, player?.adsK ?? 0);
+    }
+    const active = vm.id === 'm200' && Boolean(player?.alive) && GH.G?.state === 'playing';
+    const state = m200ScopeState(player?.adsK ?? 0, active);
+    const portal = active ? vm.gun?.m200Portal ?? null : null;
+    if (lastPortal && lastPortal !== portal) lastPortal.apply(m200ScopeState(0, false));
+    if (portal) portal.apply(state);
+    lastPortal = portal;
+    if (scope) {
+      const visible = state.scopeBlend > .001;
+      if (scope.hidden === visible) scope.hidden = !visible;
+      if (visible) {
+        const optic = vm.gun?.build?.optic ?? 'm200scope';
+        if (scope.dataset.optic !== optic) scope.dataset.optic = optic;
+        scope.style.opacity = state.scopeBlend.toFixed(3);
+        scope.style.setProperty('--scope-scale', state.scopeScale.toFixed(4));
+      } else {
+        scope.style.opacity = '0';
+      }
+    }
+    if (state.hideRig && vm.rig) vm.rig.visible = false;
   };
 }
 
@@ -101,7 +217,7 @@ function installM200(GH, { scene, scenes = [] }) {
   const menus = ctx?.hud?.menus;
   const studio = menus?.studio;
   const keepNative = new Set(['armR', 'armL', 'frag', 'fragInHand', 'mag']);
-  function apply(gun, build = {}) {
+  function apply(gun, build = {}, isViewModel = false) {
     if (gun.root.name === 'M200 Intervention') return gun;
     for (const child of [...gun.root.children]) {
       if (keepNative.has(child.name) || child === vm.flashGroup || child === vm.laserBeam) continue;
@@ -135,7 +251,31 @@ function installM200(GH, { scene, scenes = [] }) {
     gun.anchors.gripR?.position.set(0.014, -0.044, 0.13);
     gun.anchors.gripL?.position.set(-0.023, -0.022, -0.26);
     gun.hip?.pos.set(0.1, -0.16, -0.32);
-    gun.adsDist = 0.08;
+    gun.adsDist = sight.adsDist;
+    if (isViewModel) {
+      gun.m200Portal = attachM200OcularPortal(GH, model, sight);
+      if (typeof gun.update === 'function') {
+        const baseUpdate = gun.update.bind(gun);
+        const levelQuat = vm.pose?.quaternion?.clone?.() ?? null;
+        if (levelQuat) levelQuat.identity();
+        gun.update = (dt, gs) => {
+          const ars = GH.debug?.arsenal;
+          const canAlign = !ars || ars.state === 'ready' || ars.state === 'draw';
+          const ads = canAlign ? (gs?.ads ?? 0) : 0;
+          const sinceFire = ars?.sinceFire ?? 9;
+          const settle = smoothStep(.24, .86, ads) * smoothStep(.06, .24, sinceFire) * (1 - Math.min(1, gs?.sprint ?? 0));
+          if (settle > 1e-3 && vm.pose) {
+            // Bring cheek-weld X/Y onto the optical axis slightly ahead of Z
+            // eye relief so the 3D ocular ring frames screen center cleanly.
+            vm.pose.position.x += (-sight.line[0] - vm.pose.position.x) * settle * .8;
+            vm.pose.position.y += (-sight.line[1] - vm.pose.position.y) * settle * .8;
+            if (levelQuat && vm.pose.quaternion?.slerp) vm.pose.quaternion.slerp(levelQuat, settle * .72);
+            vm.rig?.updateMatrixWorld?.(true);
+          }
+          return baseUpdate(dt, gs);
+        };
+      }
+    }
     if (gun.clips && gun.anchors.gripR) prepareM200Gun(gun);
     return gun;
   }
@@ -146,14 +286,15 @@ function installM200(GH, { scene, scenes = [] }) {
       // The native shell only supplies movement and animation. The chosen
       // M200 parts and camo come from its own build and shared finish library.
       const body = { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'std', stock: 'std', camo: 'factory' };
-      if (key === 'worldGun') return apply(build('ar', body), options ?? {});
-      return apply(build('ar', { ...options, build: body }), options?.build ?? m200Art?.build(id));
+      if (key === 'worldGun') return apply(build('ar', body), options ?? {}, false);
+      const isViewModel = owner === vm.ctx && options?.detail === 'view';
+      return apply(build('ar', { ...options, build: body }), options?.build ?? m200Art?.build(id), isViewModel);
     };
   }
   patchBuilder(vm.ctx, 'buildGun');
   if (GH.debug.arsenal) installM200Handling(GH);
   installM200Scope(GH, vm);
-  const activeBuild = vm.id === 'm200' ? vm.gun.build : null;
+  const activeBuild = vm.id === 'm200' ? vm.gun?.build : null;
   for (const [key, gun] of Object.entries(vm.guns)) {
     if (gun.id !== 'm200') continue;
     const build = gun.build ?? m200Art?.build('m200') ?? {};
@@ -163,7 +304,7 @@ function installM200(GH, { scene, scenes = [] }) {
       gun.root.removeFromParent();
       delete vm.guns[key];
       vm.build(['m200'], { m200: build });
-    } else apply(gun, build);
+    } else apply(gun, build, true);
   }
   if (activeBuild && vm.show) {
     vm.show('m200', activeBuild);
@@ -177,23 +318,38 @@ function installM200(GH, { scene, scenes = [] }) {
   if (!studio) return;
 
   patchBuilder(studio, 'buildGun');
-  // The menu can warm up its card and silhouette before the GLB finishes.
-  for (const key of studio.items.keys()) {
-    if (!key.startsWith('m200|')) continue;
-    studio.pivot.remove(studio.items.get(key).holder);
-    studio.items.delete(key);
-    studio.flat.delete(key);
-    studio.cards.delete(key);
+  const refreshM200Studio = () => {
+    for (const key of studio.items.keys()) {
+      if (!key.startsWith('m200|')) continue;
+      studio.pivot.remove(studio.items.get(key).holder);
+      studio.items.delete(key);
+      studio.flat.delete(key);
+      studio.cards.delete(key);
+    }
+    studio.flat.delete('m200');
+    delete studio.shaded.m200;
+    const icon = studio.icons('m200');
+    if (icon) {
+      studio.flat.set('m200', icon);
+      const tab = menus.pages?.gunsmith?.querySelector?.('[data-w="m200"] img');
+      if (tab) tab.src = icon.line;
+    }
+    if (menus.page === 'gunsmith' && menus.gs?.w === 'm200') menus._gsRender?.(false);
+  };
+  if (menus.page === 'gunsmith') {
+    refreshM200Studio();
+  } else if (typeof menus.go === 'function') {
+    const baseGo = menus.go.bind(menus);
+    let refreshed = false;
+    menus.go = (page, ...rest) => {
+      const result = baseGo(page, ...rest);
+      if (page === 'gunsmith' && !refreshed) {
+        refreshed = true;
+        refreshM200Studio();
+      }
+      return result;
+    };
   }
-  studio.flat.delete('m200');
-  delete studio.shaded.m200;
-  const icon = studio.icons('m200');
-  if (icon) {
-    studio.flat.set('m200', icon);
-    const tab = menus.pages.gunsmith.querySelector('[data-w="m200"] img');
-    if (tab) tab.src = icon.line;
-  }
-  if (menus.page === 'gunsmith' && menus.gs.w === 'm200') menus._gsRender(false);
 }
 
 const rpkSlots = {
@@ -281,22 +437,38 @@ function installRPK(GH, { scene, scenes = [] }) {
   if (activeBuild && vm.show) vm.show('rpk', activeBuild);
   if (!studio) return;
   patchBuilder(studio, 'buildGun');
-  for (const key of studio.items.keys()) {
-    if (!key.startsWith('rpk|')) continue;
-    studio.pivot.remove(studio.items.get(key).holder);
-    studio.items.delete(key);
-    studio.flat.delete(key);
-    studio.cards.delete(key);
+  const refreshRPKStudio = () => {
+    for (const key of studio.items.keys()) {
+      if (!key.startsWith('rpk|')) continue;
+      studio.pivot.remove(studio.items.get(key).holder);
+      studio.items.delete(key);
+      studio.flat.delete(key);
+      studio.cards.delete(key);
+    }
+    studio.flat.delete('rpk');
+    delete studio.shaded.rpk;
+    const icon = studio.icons('rpk');
+    if (icon) {
+      studio.flat.set('rpk', icon);
+      const tab = menus.pages?.gunsmith?.querySelector?.('[data-w="rpk"] img');
+      if (tab) tab.src = icon.line;
+    }
+    if (menus.page === 'gunsmith' && menus.gs?.w === 'rpk') menus._gsRender?.(false);
+  };
+  if (menus.page === 'gunsmith') {
+    refreshRPKStudio();
+  } else if (typeof menus.go === 'function') {
+    const baseGo = menus.go.bind(menus);
+    let refreshed = false;
+    menus.go = (page, ...rest) => {
+      const result = baseGo(page, ...rest);
+      if (page === 'gunsmith' && !refreshed) {
+        refreshed = true;
+        refreshRPKStudio();
+      }
+      return result;
+    };
   }
-  studio.flat.delete('rpk');
-  delete studio.shaded.rpk;
-  const icon = studio.icons('rpk');
-  if (icon) {
-    studio.flat.set('rpk', icon);
-    const tab = menus.pages.gunsmith.querySelector('[data-w="rpk"] img');
-    if (tab) tab.src = icon.line;
-  }
-  if (menus.page === 'gunsmith' && menus.gs.w === 'rpk') menus._gsRender(false);
 }
 
 export function installCombatModels(GH, injected = {}) {

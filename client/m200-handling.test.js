@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Group } from 'three';
-import { installM200Handling, prepareM200Gun } from './m200-handling.js';
+import { installM200Handling, m200EffectiveZoom, prepareM200Gun } from './m200-handling.js';
 
 test('M200 reloads finish at the authoritative duration and bolt poses restore the grip', () => {
   const root = new Group(), bolt = new Group(), gripR = new Group();
@@ -58,4 +58,44 @@ test('M200 ejects one case during the bolt cycle and switching cancels pending e
   assert.equal(effects.filter(event => event[0] === 'case').length, 1);
   arsenal._fire(arsenal.slot, arsenal.slot.def, 0);
   assert.deepEqual(effects.at(-1), ['case', 'pistol']);
+});
+
+test('M200 stages magnification smoothly and avoids ads_in foley spam while holding ADS through bolt cycle', () => {
+  for (const zoom of [2.34, 3, 4.65]) {
+    let prevMag = 1;
+    for (let i = 1; i <= 100; i++) {
+      const k = i / 100;
+      const eff = m200EffectiveZoom(zoom, k);
+      const mag = 1 + (eff - 1) * k;
+      assert.ok(mag >= prevMag - 1e-9, `magnification must be monotonic at k=${k}`);
+      prevMag = mag;
+    }
+    assert.ok(Math.abs(1 + (m200EffectiveZoom(zoom, .35) - 1) * .35) < 1.15, 'early hip-to-shoulder lift avoids premature world zoom');
+    assert.ok(Math.abs(m200EffectiveZoom(zoom, 1) - zoom) < 1e-9, 'full ADS reaches exact authored zoom');
+  }
+
+  const foley = [];
+  const slot = { def: { id: 'm200', adsTime: .4, zoom: 3 }, ammo: 5 };
+  const player = { alive: true, adsK: 1, zoom: 3 };
+  const arsenal = {
+    slot, get def() { return this.slot.def; },
+    state: 'ready', sinceFire: 9, ads: 1, adsHeld: true,
+    _fire(round) { round.ammo--; this.sinceFire = 0; },
+    _eject() {},
+    update(dt) {
+      this.sinceFire += dt;
+      const prev = this.ads;
+      this.ads = Math.max(0, Math.min(1, this.ads + (this.adsHeld ? 1 : -1.25) * dt / this.def.adsTime));
+      if (this.adsHeld && prev === 0) foley.push('ads_in');
+      player.adsK = this.ads * this.ads * (3 - 2 * this.ads);
+      player.zoom = this.def.zoom;
+    },
+    startReload() {},
+    reset() {},
+  };
+  installM200Handling({ debug: { arsenal, ctx: { player, audio: { reload() {} } } } });
+  arsenal._fire(slot, slot.def, 1);
+  for (let step = 0; step < 80; step++) arsenal.update(1 / 60);
+  assert.equal(foley.length, 1, 'holding RMB across the bolt cycle should trigger ads_in exactly once upon re-scoping');
+  assert.ok(arsenal.ads > .5, 'holding RMB smoothly re-enters ADS after chambering');
 });

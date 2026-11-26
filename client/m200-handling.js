@@ -3,6 +3,17 @@ const smooth = (start, end, time) => {
   return k * k * (3 - 2 * k);
 };
 
+// Stage world magnification so lifting the heavy rifle from hip does not surge
+// the background before the ocular aligns with the eye, then ramp smoothly to
+// full optical magnification in lockstep with the scope reticle crossfade.
+export function m200EffectiveZoom(baseZoom, adsK) {
+  if (!(adsK > 1e-4) || !(baseZoom > 1)) return baseZoom;
+  const shoulder = Math.min(baseZoom, 1.24);
+  const optical = smooth(.46, .96, adsK);
+  const targetMag = 1 + (shoulder - 1) * adsK + Math.max(0, baseZoom - shoulder) * optical;
+  return 1 + (targetMag - 1) / adsK;
+}
+
 export function prepareM200Gun(gun) {
   const bolt = gun.root.getObjectByName('Bolt');
   const grip = gun.anchors.gripR;
@@ -69,11 +80,18 @@ export function installM200Handling({ debug: { arsenal, ctx } }) {
   arsenal._fire = function (slot, def, ads) {
     fire.call(this, slot, def, ads);
     queuedReload = null;
-    shot = def.id === 'm200' ? { slot, ejected: false, closed: false } : null;
+    shot = def.id === 'm200' ? { slot, ejected: false, closed: false, rescoped: false } : null;
   };
   arsenal.update = function (dt) {
     const previousADS = this.ads;
+    if (shot && !shot.rescoped && this.sinceFire + dt >= 1.04 && this.ads <= 2e-4) {
+      shot.rescoped = true;
+      this.ads = 0;
+    }
     update.call(this, dt);
+    if (this.def?.id === 'm200' && Number.isFinite(this.def.zoom) && Number.isFinite(ctx.player?.adsK)) {
+      ctx.player.zoom = m200EffectiveZoom(this.def.zoom, ctx.player.adsK);
+    }
     if (!shot) return;
     if (this.slot !== shot.slot || this.state === 'holster' || !ctx.player.alive) { shot = queuedReload = null; return; }
     if (!shot.ejected && this.sinceFire >= .32) {
@@ -85,9 +103,11 @@ export function installM200Handling({ debug: { arsenal, ctx } }) {
       shot.closed = true;
       if (this.state === 'ready') ctx.audio.reload('m200', 'pump_fwd');
     }
-    if (this.sinceFire >= .1 && this.sinceFire < 1.1 && this.state === 'ready') {
-      this.ads = Math.max(0, previousADS - dt * 1.25 / this.def.adsTime);
+    if (this.sinceFire >= .06 && this.sinceFire < 1.04 && this.state === 'ready') {
+      const floor = this.adsHeld ? 1e-4 : 0;
+      this.ads = Math.max(floor, previousADS - dt * 1.35 / this.def.adsTime);
       ctx.player.adsK = this.ads * this.ads * (3 - 2 * this.ads);
+      if (Number.isFinite(this.def.zoom)) ctx.player.zoom = m200EffectiveZoom(this.def.zoom, ctx.player.adsK);
     }
     if (queuedReload === this.slot && this.sinceFire >= 1.25 && this.state === 'ready') this.startReload();
   };

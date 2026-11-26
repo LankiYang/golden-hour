@@ -40,11 +40,11 @@
 
   /* --- crosshair --- */
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .07s linear; --xc: #fff; --tw: max(2px, .2rem); --tl: 1rem; }
-  #m200-scope { position: absolute; inset: 0; pointer-events: none; --scope-size: min(68vh, 72vw); }
+  #m200-scope { position: absolute; inset: 0; pointer-events: none; --scope-size: min(68vh, 72vw); --scope-scale: 1; opacity: 0; will-change: opacity; }
   #m200-scope[data-optic="m200prism"] { --scope-size: min(77vh, 81vw); }
   #m200-scope[data-optic="m200long"] { --scope-size: min(62vh, 66vw); }
   #m200-scope[hidden], body:has(#ui:not(.hidden)) #m200-scope { display: none; }
-  #m200-scope::before, #m200-scope::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #m200-scope::before, #m200-scope::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--scope-scale, 1)); will-change: transform; }
   #m200-scope::before { width: var(--scope-size); height: var(--scope-size); border-radius: 50%;
     box-shadow: 0 0 0 2px #919396, 0 0 0 8px #131519, 0 0 0 160vmax #08090bdc, inset 0 0 26px 12px #0e1319dc;
     background: radial-gradient(circle, #8ea4ab10 42%, #233a4518 69%, #08090b80); }
