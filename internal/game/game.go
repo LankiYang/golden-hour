@@ -414,14 +414,14 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		// The first datagram snapshot is the joiner's authoritative initial
 		// state. Do not broadcast spawn before welcome assigns the client ID.
 		h.spawnState(room, p)
-		if _, coop := room.Mode.(*zombieCoop); coop {
+		if _, coop := room.Mode.(*zombieCoop); coop || inDefusal(room) {
 			p.Alive, p.HP = false, 0
 			p.Ammo, p.Reserve = [6]int{}, [6]int{}
 		}
 	}
 	h.fillBots(room)
 	h.welcome(room, p)
-	if room.StartPolicy == StartAutomatic && (room.Phase == "lobby" || room.Phase == "over") {
+	if room.StartPolicy == StartAutomatic && (room.Phase == "lobby" || room.Phase == "over" && (!inDefusal(room) || dMatchFinished(room.Mode))) {
 		h.startRound(room)
 	}
 	h.broadcastRoom(room)
@@ -444,7 +444,7 @@ func (h *Hub) roomEvent(r *Room) Event {
 	}
 	mode := h.mode(r)
 	state := mode.Snapshot(r)
-	return Event{"type": "room", "glass": h.world(r).glassState(), "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": roomDifficulty(r)}
+	return Event{"type": "room", "progressRound": progressionRound(r), "glass": h.world(r).glassState(), "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": roomDifficulty(r)}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
 	for _, p := range r.Players {
@@ -551,12 +551,12 @@ func (h *Hub) Handle(b Binding, c Command) {
 	case "ready":
 		// Readiness never grants start authority. Older clients sending this
 		// command cannot bypass the host's explicit start action.
-		if r.Phase == "lobby" || r.Phase == "over" {
+		if r.Phase == "lobby" || r.Phase == "over" && (!inDefusal(r) || dMatchFinished(r.Mode)) {
 			p.Ready = c.Ready
 			h.broadcastRoom(r)
 		}
 	case "team":
-		if r.Phase != "lobby" && r.Phase != "over" {
+		if r.Phase != "lobby" && (r.Phase != "over" || inDefusal(r) && !dMatchFinished(r.Mode)) {
 			fail("对局中不能换队")
 			return
 		}
@@ -583,7 +583,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 			fail("只有房主可以开始对局")
 			return
 		}
-		if r.Phase != "lobby" && r.Phase != "over" {
+		if r.Phase != "lobby" && (r.Phase != "over" || inDefusal(r) && !dMatchFinished(r.Mode)) {
 			return
 		}
 		h.startRound(r)
@@ -630,11 +630,15 @@ func (h *Hub) Handle(b Binding, c Command) {
 }
 func (h *Hub) startRound(r *Room) {
 	h.fillBots(r)
+	d, defusalRound := r.Mode.(*defusal)
+	newMatch := defusalRound && d.matchFinished
 	r.Round++
 	// Recreate only this room's destructible state; map geometry is shared.
 	r.world = nil
 	h.world(r)
-	r.Scores = [2]int{}
+	if !defusalRound || r.Round == 1 || newMatch {
+		r.Scores = [2]int{}
+	}
 	r.Winner = -1
 	r.Phase = "countdown"
 	r.EndAt = h.Now + 3
@@ -643,15 +647,15 @@ func (h *Hub) startRound(r *Room) {
 		q.Alive = false
 	}
 	for _, q := range r.Players {
-		q.Kills = 0
-		q.Deaths = 0
-		q.Score = 0
+		if !defusalRound || r.Round == 1 || newMatch {
+			q.Kills, q.Deaths, q.Score = 0, 0, 0
+		}
 		q.Input = Input{}
 		q.History = nil
 		h.spawn(r, q)
 	}
 	h.mode(r).OnRoundStart(h, r)
-	h.broadcast(r, Event{"type": "round-start", "round": r.Round, "countdown": 3})
+	h.broadcast(r, Event{"type": "round-start", "progressRound": progressionRound(r), "round": r.Round, "countdown": 3})
 }
 func (h *Hub) spawn(r *Room, p *Player) {
 	h.spawnState(r, p)
@@ -786,7 +790,7 @@ func (h *Hub) Tick(now time.Time) {
 					h.kill(r, p, nil, false)
 					continue
 				}
-				if !coop && p.HP < 100 && h.Now-p.HurtAt > 5 {
+				if !coop && !inDefusal(r) && p.HP < 100 && h.Now-p.HurtAt > 5 {
 					p.HP = math.Min(100, p.HP+22*Step)
 				}
 				if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
@@ -1061,7 +1065,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	victim.Motion.Vel = Vec{}
 	killerID := uint32(0)
 	kills := 0
-	killEvent := Event{"type": "kill", "round": r.Round, "killer": uint32(0), "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores}
+	killEvent := Event{"type": "kill", "progressRound": progressionRound(r), "round": r.Round, "killer": uint32(0), "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores}
 	if killer != nil {
 		killerID = killer.ID
 		killer.Kills++
@@ -1101,7 +1105,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	}
 }
 func (h *Hub) end(r *Room) {
-	if r.Phase != "live" {
+	if inDefusal(r) && !dMatchFinished(r.Mode) || !inDefusal(r) && r.Phase != "live" {
 		return
 	}
 	r.Phase = "over"
@@ -1114,7 +1118,7 @@ func (h *Hub) end(r *Room) {
 		p.Ready = p.Bot
 		p.pendingShot = nil
 	}
-	h.broadcast(r, Event{"type": "round-end", "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": h.mode(r).Snapshot(r)})
+	h.broadcast(r, Event{"type": "round-end", "progressRound": progressionRound(r), "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": h.mode(r).Snapshot(r)})
 	h.broadcastRoom(r)
 }
 func (h *Hub) Info() Event {

@@ -41,6 +41,24 @@ export function prepareMapHud({ engine, mapData, room }) {
     canvas.style.height = `calc(var(--mpm) * ${map.hm})`;
     canvas.style.opacity = level ? 0 : 1;
     map._plan(canvas, { cols }, {}, 0, null);
+    if (mapData.sites) {
+      const paint = canvas.getContext('2d');
+      paint.save();
+      paint.textAlign = 'center';
+      paint.textBaseline = 'middle';
+      paint.font = 'bold ' + Math.max(14, pixelsPerMeter * 2.6) + 'px sans-serif';
+      for (const [name, color] of [['A', '#ebbb56'], ['B', '#83d2b9']]) {
+        const point = mapData.anchors?.[name]?.[0];
+        if (!point) continue;
+        const x = (point.X - map.minx) * pixelsPerMeter, y = (point.Z - map.minz) * pixelsPerMeter;
+        paint.strokeStyle = '#142020';
+        paint.lineWidth = 3;
+        paint.strokeText(name, x, y);
+        paint.fillStyle = color;
+        paint.fillText(name, x, y);
+      }
+      paint.restore();
+    }
     return canvas;
   });
   saved.cv.forEach((old, i) => old.replaceWith(canvases[i]));

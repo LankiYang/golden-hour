@@ -15,6 +15,8 @@ export class OnlineKills {
     this.settled = -1;
   }
   event(event, playerID) {
+    // Objective modes may retain cumulative stats across several combat rounds.
+    if (Number.isSafeInteger(event.progressRound)) event = { ...event, round: event.progressRound };
     if (event.type === "welcome") {
       if (event.room !== this.room) {
         this.room = event.room;

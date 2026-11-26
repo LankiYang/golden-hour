@@ -25,7 +25,7 @@ export async function loadTrainingCatalog(fetcher = fetch) {
       throw Error('单人训练地图配置无效。');
     return manifest;
   }));
-  const available = maps.filter(map => ['hotel', 'gltf'].includes(map.clientScene));
+  const available = maps.filter(map => map.training !== false && ['hotel', 'gltf'].includes(map.clientScene));
   if (!available.some(map => map.id === registry.defaultMap)) throw Error('缺少默认训练地图。');
   return { defaultMap: registry.defaultMap, maps: available };
 }

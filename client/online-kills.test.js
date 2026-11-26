@@ -85,3 +85,26 @@ test("weapon challenge inputs are forwarded only from credited server kill event
     ["m200", true, 1, { ads: true, hipfire: false, longshot: true, multikill: false }],
   ]);
 });
+
+test("defusal cumulative kills and XP settle once across sub-rounds, halftime and rematch", () => {
+  const { send, tracker, result } = session();
+  const awards = [];
+  tracker.progression = { kill() {}, finish(score, won) { awards.push([score, won]); } };
+  send({ type: "kill", round: 1, progressRound: 1, killer: 7, kills: 2 });
+  send({ type: "round-start", round: 2, progressRound: 1 });
+  send({ type: "room", room: "ABCDEF12", round: 2, progressRound: 1, phase: "countdown", players: [{id: 7, kills: 2, team: 0}] });
+  send({ type: "kill", round: 2, progressRound: 1, killer: 7, kills: 3 });
+  send({ type: "round-start", round: 13, progressRound: 1 });
+  send({ type: "welcome", room: "ABCDEF12" });
+  send({ type: "room", room: "ABCDEF12", round: 13, progressRound: 1, phase: "live", players: [{id: 7, kills: 6, team: 1}] });
+  send({ type: "kill", round: 13, progressRound: 1, killer: 7, kills: 7 });
+  send({ type: "round-end", round: 24, progressRound: 1, winner: 1 });
+  const over = { type: "room", room: "ABCDEF12", round: 24, progressRound: 1, phase: "over", players: [{id: 7, kills: 7, team: 1}] };
+  send(over); send(over);
+  assert.equal(result.kills, 4);
+  assert.deepEqual(awards, [[400, true]]);
+  send({ type: "round-start", round: 25, progressRound: 25 });
+  send({ type: "kill", round: 24, progressRound: 1, killer: 7, kills: 8 });
+  send({ type: "kill", round: 25, progressRound: 25, killer: 7, kills: 1 });
+  assert.equal(result.kills, 5);
+});

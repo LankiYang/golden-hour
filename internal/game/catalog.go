@@ -25,6 +25,7 @@ type MapDefinition struct {
 	Environment MapEnvironment
 	World       *World
 	Spawns      []Spawn
+	Sites       map[string][][][5]float64
 	Anchors     map[string][]Vec
 }
 
@@ -280,7 +281,7 @@ func (c *Catalog) PublicMap(id string) (Event, bool) {
 	return Event{"mapId": definition.ID, "name": definition.Name, "version": definition.Version,
 		"clientScene": definition.ClientScene, "sceneAsset": definition.SceneAsset, "sceneSHA256": definition.SceneSHA256, "sceneBytes": definition.SceneBytes, "environment": definition.Environment, "bounds": definition.World.Bounds,
 		"colliders": definition.World.Colliders, "nodes": definition.World.Nodes, "glass": definition.World.Glass,
-		"spawns": definition.Spawns, "anchors": definition.Anchors}, true
+		"spawns": definition.Spawns, "anchors": definition.Anchors, "sites": definition.Sites}, true
 }
 
 func (c *Catalog) Public() Event {
@@ -331,7 +332,7 @@ func DefaultCatalog(world *World) *Catalog {
 		}
 	}
 	catalog, err := NewCatalog(definitions,
-		[]ModeRegistration{{Info: ModeInfo{ID: "tdm", Name: "团队死斗", ClientAdapter: "teams"}, New: func() ModeRuntime { return TeamDeathmatch{} }}},
+		[]ModeRegistration{{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }}},
 		defaultMap, defaultMode,
 	)
 	if err != nil {
@@ -349,6 +350,9 @@ func (TeamDeathmatch) Rules() ModeRules {
 	return ModeRules{Capacity: 10, TeamCount: 2, TeamSize: 5, TimeLimit: 480, ScoreLimit: 40, BotFill: true}
 }
 func (TeamDeathmatch) ValidateMap(definition MapDefinition) error {
+	if len(definition.Sites) > 0 {
+		return errors.New("此地图仅支持爆破模式")
+	}
 	teams := make(map[int]bool, 2)
 	for _, spawn := range definition.Spawns {
 		if spawn.Team >= 0 && spawn.Team < 2 {

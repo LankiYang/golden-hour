@@ -346,6 +346,13 @@ func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
 }
 
 func (h *Hub) botPickGoal(r *Room, p *Player) {
+	if d, ok := r.Mode.(*defusal); ok {
+		goal := d.botObjective(r, p)
+		if delta := goal.Sub(p.AI.Goal); delta.Dot(delta) > .01 {
+			p.AI.Goal, p.AI.RouteAt = goal, 0
+		}
+		return
+	}
 	a := p.AI
 	var nearest *Player
 	distance := math.MaxFloat64
@@ -377,6 +384,10 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		p.AI = a
 	}
 	a, difficulty := p.AI, r.botDifficulty()
+	if d, ok := r.Mode.(*defusal); ok && p.Bot && d.botInteract(h, r, p) {
+		p.Input = Input{Yaw: p.Yaw, Pitch: p.Pitch}
+		return
+	}
 	if h.Now >= a.ThinkAt {
 		a.ThinkAt = h.Now + .14 + a.random()*.06
 		h.botPerceive(r, p)
@@ -448,6 +459,11 @@ func (h *Hub) botInput(r *Room, p *Player) {
 			}
 		}
 		d := goal.Sub(p.Motion.Pos)
+		// Arriving at an objective must let velocity settle for planting or
+		// defusing. Repath only on the normal timer or an actual goal change.
+		if inDefusal(r) && math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .6 && math.Abs(a.Goal.Y-p.Motion.Pos.Y) < .5 {
+			d = Vec{}
+		}
 		if length := math.Hypot(d.X, d.Z); length > .1 {
 			worldX, worldZ = d.X/length, d.Z/length
 			a.AimYaw = turnAngle(a.AimYaw, math.Atan2(-worldX, -worldZ), 6)
