@@ -5,8 +5,8 @@
   "version": "3",
   "clientScene": "hotel",
   "sceneAsset": "assets/maps/hotel/3/scene.glb",
-  "sceneSHA256": "dc908e2a59ca29ad946f572cf4a0a5774c7801790f635252cad0d1b2338d2fcd",
-  "sceneBytes": 18964776,
+  "sceneSHA256": "29f4455b1333908bd757e0a24087c7f4709467dcb27e61a5f9ee50a5668c1164",
+  "sceneBytes": 22635516,
   "worldAsset": "world.json",
   "gameplayAsset": "gameplay.json",
   "environment": {

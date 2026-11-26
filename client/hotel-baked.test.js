@@ -337,9 +337,10 @@ test('baked Hotel v3 1:1 bundle hydrates exact meshes, shaders, colliders, glass
         }
       }
     });
-    assert.ok(checkedRenderables > 450, `expected >450 audited renderables, got ${checkedRenderables}`);
-    assert.ok(culledEnabledCount > 400, `expected >400 meshes using safe padded frustum culling, got ${culledEnabledCount}`);
-    assert.ok(quadrantMeshes >= 40, `expected heavy static batches split into >=40 spatial quadrant meshes, got ${quadrantMeshes}`);
+    assert.ok(checkedRenderables > 350 && checkedRenderables < 500, `expected compact draw-call renderable count (350..500), got ${checkedRenderables}`);
+    assert.ok(culledEnabledCount > 320, `expected >320 meshes using safe padded frustum culling, got ${culledEnabledCount}`);
+    assert.equal(quadrantMeshes, 0, `expected zero negative-optimization quadrant splits, got ${quadrantMeshes}`);
+    assert.ok(world.meshes.length <= 140, `expected compact static world mesh batches <=140, got ${world.meshes.length}`);
     assert.ok(waterMesh && waterMesh.frustumCulled === false && waterMesh.material.side === THREE.DoubleSide, 'pool water is DoubleSide and never culled');
     for (const bName of ['bottleGreen', 'bottleAmber', 'bottleClear']) {
       const bMat = findMat(bName);

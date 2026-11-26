@@ -245,10 +245,8 @@ body.compact-menu #ui #pg-main :is(.nv, .lockup, #pcard, #mastery, #loadcard) { 
 #ui [hidden] { display: none !important; }
 .report-tabs { display: none; }
 #pg-gunsmith > .gs-actions { position: absolute; right: 4.8rem; bottom: 9.6rem; width: 35rem; }
-#pg-touch-layout > .touch-layout-actions { position: absolute; bottom: 3rem; right: 6rem; width: 38rem; }
 @media (min-width: 1100px) and (min-height: 620px) {
   #pg-gunsmith .gs-right { bottom: 23rem; }
-  #pg-touch-layout .touch-layout-content { bottom: 11rem; }
 }
 body.compact-menu { --menu-gap: 12px; --menu-pad: 16px; }
 body.compact-menu #ui { z-index: 30; }
@@ -427,14 +425,9 @@ body.compact-menu #ui .toy-rank-table :is(th,td):first-child { width: 44px; }
 body.compact-menu #ui .toy-rank-table :is(th,td):last-child { width: 64px; }
 body.compact-menu #ui .toy-unlock-layout h3 { font-size: 22px; }
 
-/* Layout editing: controls may overlap by design; the picker and sliders
-   always provide a separate way to select/move every one of them. */
-body.compact-menu #ui #pg-touch-layout .touch-layout-content { flex: 1; position: static; inset: auto; display: grid; grid-template-columns: minmax(0,1fr) 230px; gap: 12px; min-height: 0; overflow: hidden; }
-body.compact-menu #ui .touch-layout-preview { min-width: 0; overflow-y: auto; }
-body.compact-menu #ui .touch-layout-options { max-height: none; min-height: 0; overflow-y: auto; }
-body.compact-menu #ui #pg-touch-layout > .touch-layout-actions { position: static; flex: none; width: auto; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
-body.compact-menu #ui .touch-layout-actions .btn { flex: 1; min-width: 0; padding: 8px; }
-body.compact-menu #ui .touch-layout-options .touch-setting { grid-template-columns: 60px minmax(0,1fr) 42px; }
+/* Fullscreen 1:1 touch layout editor keeps compact-menu padding disabled so the
+   editable canvas matches real combat safe bounds pixel-for-pixel. */
+body.compact-menu #ui #pg-touch-layout { display: block; padding: 0; }
 
 @media (max-width: 700px) {
   body.compact-menu #ui .topbar .tabs { flex-basis: 100%; }
@@ -467,9 +460,6 @@ body.compact-menu #ui .touch-layout-options .touch-setting { grid-template-colum
   body.compact-menu #ui :is(.toy-rank-layout,.toy-unlock-layout) { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
   body.compact-menu #ui .toy-rank-layout > .online-commands { max-height: 34vh; }
   body.compact-menu #ui .toy-unlock-layout { display: block; overflow-y: auto; }
-  body.compact-menu #ui #pg-touch-layout .touch-layout-content { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
-  body.compact-menu #ui .touch-layout-preview { max-height: 28vh; }
-  body.compact-menu #ui .touch-layout-options { display: block; padding: 0; }
 }
 @media (min-width: 1100px) and (min-height: 620px) {
   body.compact-menu #ui #pg-gunsmith { grid-template-columns: minmax(200px,.8fr) minmax(0,1.6fr) minmax(200px,.8fr); grid-template-rows: auto minmax(0,1fr) auto; grid-template-areas: 'header header header' 'options preview stats' 'upgrade actions actions'; }
@@ -507,8 +497,6 @@ body.compact-menu[data-menu-density="short"] #ui .e-stats { grid-template-column
   body.compact-menu #ui #pg-training .map-card { height: clamp(80px,34vh,150px); }
   body.compact-menu #ui .training-actions { grid-row: 1; grid-column: 2; padding: 0; margin: 0; }
   body.compact-menu #ui #training-status { display: none; }
-  body.compact-menu #ui #pg-touch-layout .touch-layout-content { grid-template-columns: minmax(0,1fr) 230px; grid-template-rows: minmax(0,1fr); }
-  body.compact-menu #ui .touch-layout-preview { max-height: none; }
 }
 @media (min-width: 740px) and (max-height: 520px) {
   body.compact-menu #ui #pg-online .online-layout:has(#online-maps:not([hidden])) { grid-template-columns: minmax(150px,.8fr) minmax(180px,1fr) minmax(0,1.2fr); grid-template-rows: minmax(0,1fr); }

@@ -91,8 +91,10 @@ export function canStartLook(x, bounds, hasLookOwner = false) {
 
 export function touchLookDelta(dx, dy, sensitivity, ads = false, out = {}) {
   // Touch distance is in CSS pixels, independent of DPR and render resolution.
+  // 3.4x base gain gives a crisp ~70 deg turn per natural 160px thumb swipe;
+  // ADS keeps a light 15% trim because the engine already scales by adsSens & FOV.
   const aim = typeof ads === "number" ? finite(ads, 0, 0, 1) : Number(ads);
-  const scale = finite(sensitivity, 1, 0.25, 3) * 2 * (1 - 0.35 * aim);
+  const scale = finite(sensitivity, 1, 0.25, 3) * 3.4 * (1 - 0.15 * aim);
   out.x = dx * scale;
   out.y = dy * scale;
   return out;

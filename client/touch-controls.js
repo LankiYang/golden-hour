@@ -326,17 +326,27 @@ export class TouchControls {
     const pointer = this.pointers.get(event.pointerId);
     if (!pointer) return;
     event.preventDefault();
-    if (pointer.kind === "stick") this.moveStick(pointer, event);
+    const samples = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : null;
+    const events = samples && samples.length ? samples : [event];
+    if (pointer.kind === "stick") {
+      this.moveStick(pointer, events[events.length - 1]);
+      return;
+    }
     if (pointer.kind === "look") {
       if (this.lookOwner === null) this.lookOwner = event.pointerId;
-      if (this.lookOwner === event.pointerId) {
+      let totalDx = 0, totalDy = 0;
+      for (const sample of events) {
+        totalDx += sample.clientX - pointer.x;
+        totalDy += sample.clientY - pointer.y;
+        pointer.x = sample.clientX;
+        pointer.y = sample.clientY;
+      }
+      if (this.lookOwner === event.pointerId && (totalDx || totalDy)) {
         const { player } = this.gh.debug;
-        const delta = touchLookDelta(event.clientX - pointer.x, event.clientY - pointer.y,
+        const delta = touchLookDelta(totalDx, totalDy,
           this.layout.sensitivity, player.adsK, this.lookVector);
         this.addLook(delta.x, delta.y);
       }
-      pointer.x = event.clientX;
-      pointer.y = event.clientY;
     }
   }
   canGyroAim(mode) {

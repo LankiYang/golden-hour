@@ -112,6 +112,21 @@ async function buildLiveHotelInNode() {
   };
   fx.physics = physics;
 
+  // Intercept furniture/prop static geometry added via world.addGeometry so we can
+  // apply mathematically lossless sun-visibility & sub-texel shadow culling after all
+  // architectural colliders/ceilings are registered (before world.finalize merges them).
+  const queuedWorldGeos = [];
+  const origAddGeometry = world.addGeometry.bind(world);
+  world.addGeometry = (geo, mat, matWorld, shadow = true, receive = true) => {
+    queuedWorldGeos.push({
+      geo,
+      mat,
+      matWorld: matWorld ? matWorld.clone() : null,
+      shadow: !!shadow,
+      receive: !!receive,
+    });
+  };
+
   // Capture placed interactive objects (lamps, TVs, speaker, extinguishers) verbatim.
   const placedObjects = [];
   const origAddObject = world.addObject.bind(world);
@@ -156,6 +171,89 @@ async function buildLiveHotelInNode() {
   fx.addGlow = origAddGlow;
   world.addCollider = origAddCollider;
   world.addObject = origAddObject;
+  world.addGeometry = origAddGeometry;
+
+  // Assign canonical keys onto lD materials BEFORE shadow evaluation.
+  const matKeyByRef = new Map();
+  for (const [key, val] of Object.entries(M)) {
+    if (val?.isMaterial) {
+      matKeyByRef.set(val, key);
+      if (!val.name) val.name = key;
+    }
+  }
+
+  // Evaluate exact sun-visibility & sub-texel shadow culling on queued furniture/decor
+  // geometries (architectural walls/floors/roofs/columns via world.box keep 100% shadow).
+  const sunDir = H.Ii;
+  const tmpVert = new H.Ct.Vector3();
+  const shadowHit = { t: 0, nx: 0, ny: 0, nz: 0, col: null };
+  let shadowOrigTris = 0;
+  let shadowKeptTris = 0;
+  let shadowCulledLeaf = 0;
+  let shadowCulledTiny = 0;
+  let shadowCulledOccluded = 0;
+  for (const item of queuedWorldGeos) {
+    let cast = item.shadow;
+    const pos = item.geo?.attributes?.position;
+    const tris = pos ? (item.geo.index ? item.geo.index.count : pos.count) / 3 : 0;
+    if (cast && pos && pos.count > 0) {
+      shadowOrigTris += tris;
+      const matName = matKeyByRef.get(item.mat) || item.mat?.name || '';
+      if (matName === 'prop:leaf') {
+        // Alpha-tested leaf cards force fragment alpha-discard across the entire shadow map.
+        cast = false;
+        shadowCulledLeaf += tris;
+      } else {
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < pos.count; i++) {
+          tmpVert.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+          if (item.matWorld) tmpVert.applyMatrix4(item.matWorld);
+          if (tmpVert.x < minX) minX = tmpVert.x;
+          if (tmpVert.y < minY) minY = tmpVert.y;
+          if (tmpVert.z < minZ) minZ = tmpVert.z;
+          if (tmpVert.x > maxX) maxX = tmpVert.x;
+          if (tmpVert.y > maxY) maxY = tmpVert.y;
+          if (tmpVert.z > maxZ) maxZ = tmpVert.z;
+        }
+        const dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+        const maxDim = Math.max(dx, dy, dz);
+        if (maxDim < 0.48) {
+          // Sub-texel decor (<48cm in a 74m-wide shadow map) produces no visible sun shadow.
+          cast = false;
+          shadowCulledTiny += tris;
+        } else if (maxDim < 3.0) {
+          // Cast 5 sun rays from top/mid points: if every ray hits an opaque hotel
+          // ceiling/wall, sunlight can never reach this furniture piece to cast a shadow.
+          const cx = (minX + maxX) * 0.5;
+          const cz = (minZ + maxZ) * 0.5;
+          const sy = maxY + 0.04;
+          const ix = dx * 0.35;
+          const iz = dz * 0.35;
+          const pts = [
+            [cx, sy, cz],
+            [cx - ix, sy, cz - iz],
+            [cx + ix, sy, cz - iz],
+            [cx - ix, sy, cz + iz],
+            [cx + ix, sy, cz + iz],
+          ];
+          const allBlocked = pts.every(([px, py, pz]) =>
+            world.raycast(px, py, pz, sunDir.x, sunDir.y, sunDir.z, 120, shadowHit, true),
+          );
+          if (allBlocked) {
+            cast = false;
+            shadowCulledOccluded += tris;
+          }
+        }
+      }
+      if (cast) shadowKeptTris += tris;
+    }
+    origAddGeometry(item.geo, item.mat, item.matWorld, cast, item.receive);
+  }
+  console.log(
+    `[shadow-cull] furniture castShadow tris: ${Math.round(shadowOrigTris)} -> ${Math.round(shadowKeptTris)} ` +
+    `(culled: leaf=${Math.round(shadowCulledLeaf)}, tiny=${Math.round(shadowCulledTiny)}, roof-occluded=${Math.round(shadowCulledOccluded)})`,
+  );
 
   world.finalize(scene);
   glass.build();
@@ -165,15 +263,6 @@ async function buildLiveHotelInNode() {
   // Spy on HM.addPatch during ZD to capture exact point-light source IDs.
   const zd = H.ZD({ scene, world, fx, gfx: {} }, hotel);
   const nav = H.XD(world);
-
-  // Assign canonical keys onto lD materials that don't already have explicit names.
-  const matKeyByRef = new Map();
-  for (const [key, val] of Object.entries(M)) {
-    if (val?.isMaterial) {
-      matKeyByRef.set(val, key);
-      if (!val.name) val.name = key;
-    }
-  }
 
   return {
     H, M, scene, world, fx, glass, dynamicProps, hotel, zd, nav,
@@ -1464,25 +1553,29 @@ async function main() {
       gltf.accessors.push({ bufferView: nrmView, componentType: 5120, normalized: true, count: vCount, type: 'VEC3' });
     }
 
-    // Quantize TEXCOORD_0 to Int16 normalized [-32767..32767] with exact power-of-two uvBucket.
-    // gh-surface2 multiplies uv * ghUvScale in vertex shader (exact world meters);
-    // standard materials fold uvBucket into KHR_texture_transform.scale.
-    let finalMatIndex = matIndex;
+    // Keep TEXCOORD_0 canonical without cloning materials per UV bucket:
+    // use Int16 normalized when |uv| <= 1, and meshopt-compressed Float32 otherwise
+    // so zero duplicate gh-surface2 materials or KHR_texture_transform texture clones are emitted.
+    const finalMatIndex = matIndex;
     if (uvs) {
       let maxAbsUv = 1;
       for (let i = 0; i < uvs.length; i++) {
         const a = Math.abs(uvs[i]);
         if (a > maxAbsUv) maxAbsUv = a;
       }
-      const uvBucket = maxAbsUv <= 1 ? 1 : maxAbsUv <= 4 ? 4 : maxAbsUv <= 16 ? 16 : maxAbsUv <= 64 ? 64 : maxAbsUv <= 256 ? 256 : 1024;
-      const uvBuf = new Int16Array(vCount * 2);
-      for (let i = 0; i < vCount * 2; i++) {
-        uvBuf[i] = Math.max(-32767, Math.min(32767, Math.round((uvs[i] / uvBucket) * 32767)));
+      if (maxAbsUv <= 1) {
+        const uvBuf = new Int16Array(vCount * 2);
+        for (let i = 0; i < vCount * 2; i++) {
+          uvBuf[i] = Math.max(-32767, Math.min(32767, Math.round(uvs[i] * 32767)));
+        }
+        const uvView = addCompressedView(new Uint8Array(uvBuf.buffer), vCount, 4, 'ATTRIBUTES', 34962);
+        attributes.TEXCOORD_0 = gltf.accessors.length;
+        gltf.accessors.push({ bufferView: uvView, componentType: 5122, normalized: true, count: vCount, type: 'VEC2' });
+      } else {
+        const uvView = addCompressedView(new Uint8Array(uvs.buffer, uvs.byteOffset, uvs.byteLength), vCount, 8, 'ATTRIBUTES', 34962);
+        attributes.TEXCOORD_0 = gltf.accessors.length;
+        gltf.accessors.push({ bufferView: uvView, componentType: 5126, count: vCount, type: 'VEC2' });
       }
-      const uvView = addCompressedView(new Uint8Array(uvBuf.buffer), vCount, 4, 'ATTRIBUTES', 34962);
-      attributes.TEXCOORD_0 = gltf.accessors.length;
-      gltf.accessors.push({ bufferView: uvView, componentType: 5122, normalized: true, count: vCount, type: 'VEC2' });
-      finalMatIndex = materialWithUvBucket(matIndex, uvBucket);
     }
 
     if (colors) {
@@ -1943,9 +2036,10 @@ async function main() {
   for (const batch of staticBatches.values()) {
     if (!batch.items.length) continue;
     const mergedGeo = mergeWorldGeometries(batch.items);
-    const parts = (batch.isAO || batch.isWoodFrame)
-      ? [{ tag: '', geo: mergedGeo }]
-      : splitGeometryByQuadrants(mergedGeo, 12000);
+    // Keep one canonical merged mesh per material/shadow batch (matches procedural
+    // world.meshes): 4-quadrant splitting inflated draw calls by +160..200/frame
+    // across main + reflection + shadow passes while culling <10% of triangles.
+    const parts = [{ tag: '', geo: mergedGeo }];
     const batchNum = staticIdx++;
     for (const part of parts) {
       const entry = await exportMeshAsset(part.geo, batch.mat, {

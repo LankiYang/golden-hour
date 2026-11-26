@@ -617,6 +617,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   // Hydrate material flags & attach gh-surface2 / special shaders ONCE per material instance.
   const hydratedMats = new WeakSet();
   const recombinedDataTexCache = new Map();
+  const supersededRgbTexes = new Set();
 
   const hydrateMaterial = mat => {
     if (!mat || hydratedMats.has(mat)) return;
@@ -645,6 +646,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
           combined = combineOpaqueRGBAndAlpha(THREE, rgbTex, alphaTex, reuseCanvas, maxAniso);
           recombinedDataTexCache.set(cKey, combined);
         }
+        supersededRgbTexes.add(rgbTex);
         mat[slot] = combined;
       }
     }
@@ -711,7 +713,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     }
   };
 
-  // 5. Mount static hotel geometry with O(1) padded bounds for fast, pop-out-free frustum culling.
+  // 5. Mount static hotel geometry with O(1) padded bounds and frozen static matrices.
   gltf.scene.traverse(obj => {
     applyObjectFlags(obj);
     if (obj.isMesh) {
@@ -720,12 +722,13 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       if (obj.userData?.ghWorldMesh) {
         world.meshes.push(obj);
       }
-      obj.matrixAutoUpdate = false;
-      obj.updateMatrix();
     }
+    obj.matrixAutoUpdate = false;
+    obj.updateMatrix();
   });
   scene.add(gltf.scene);
   gltf.scene.updateMatrixWorld(true);
+  gltf.scene.matrixWorldAutoUpdate = false;
 
   // 6. Hydrate authoritative colliders (preserving exact indices for interactive bindings) + pool water + glass.
   const worldCols = [];
@@ -826,12 +829,15 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   });
 
   // 8. Register all 101 dynamic physics props & resetDress hooks.
+  // Keep dynamic shadows on sunlit / terrace / large lobby props while skipping tiny or
+  // deep roof-covered backroom props to keep per-frame shadow passes fast.
   for (const node of propNodes) {
     const spec = node.userData.ghProp;
     const initPos = node.position.clone();
     const initQuat = node.quaternion.clone();
     const maxDim = Math.max(spec.size?.[0] || 0, spec.size?.[1] || 0, spec.size?.[2] || 0);
-    const allowShadow = maxDim >= 0.28;
+    const sunlitZone = initPos.z >= 3.0 || initPos.y >= 3.5;
+    const allowShadow = maxDim >= 0.60 && sunlitZone;
     node.traverse(child => {
       applyObjectFlags(child);
       if (child.isMesh) {
@@ -1027,7 +1033,8 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     const col = worldCols[lamp.colliderIndex];
     if (!col) continue;
     const bulbMeshes = [];
-    const initEm = [];
+    const origMats = [];
+    let clonedMats = null;
     for (const bName of lamp.bulbNodes || []) {
       const node = interactiveNodes.get(bName);
       if (!node) continue;
@@ -1035,10 +1042,8 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
         applyObjectFlags(c);
         ensureReliableBounds(c, { disableCulling: false });
         if (c.isMesh && c.material) {
-          // Clone bulb material per fixture so shooting one lamp doesn't dim all others.
-          c.material = c.material.clone();
           bulbMeshes.push(c);
-          initEm.push(c.material.emissiveIntensity ?? 1);
+          origMats.push(c.material);
         }
       });
       scene.add(node);
@@ -1048,7 +1053,14 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     const kill = () => {
       if (broken) return;
       broken = true;
-      for (const b of bulbMeshes) b.material.emissiveIntensity = 0;
+      if (!clonedMats) {
+        clonedMats = origMats.map(m => {
+          const c = m.clone();
+          c.emissiveIntensity = 0;
+          return c;
+        });
+      }
+      bulbMeshes.forEach((b, i) => { b.material = clonedMats[i]; });
       for (const gIdx of lamp.glowIndices || []) fx?.setGlow?.(gIdx, 0);
       fx?.sparks?.(pos.x, pos.y, pos.z, 0, -0.3, 0, 14, { speed: 4 });
       fx?.glowPuff?.(pos.x, pos.y, pos.z, 0.8, [4, 3, 2], 0.07);
@@ -1062,7 +1074,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     resets.push(() => {
       broken = false;
       col.off = false;
-      bulbMeshes.forEach((b, i) => { b.material.emissiveIntensity = initEm[i]; });
+      bulbMeshes.forEach((b, i) => { b.material = origMats[i]; });
       for (const gIdx of lamp.glowIndices || []) fx?.setGlow?.(gIdx, 1);
     });
   }
@@ -1690,6 +1702,17 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     hotel.update.push(updateVista);
   }
 
+  // Release superseded raw RGB & companion alpha WebP textures once DataTextures are built.
+  for (const tex of supersededRgbTexes) {
+    tex?.image?.close?.();
+    tex?.dispose?.();
+  }
+  for (const tex of dataAlphaTexByKey.values()) {
+    tex?.image?.close?.();
+    tex?.dispose?.();
+  }
+  dataAlphaTexByKey.clear();
+
   // Match original As0 layer-1 pass AFTER glass, shafts, glows, props, and
   // interactive nodes are mounted so planar floor reflections (layer 0) skip them.
   scene.updateMatrixWorld(true);
@@ -1764,6 +1787,15 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
           mat.envMap = emptyTex;
           mat.needsUpdate = true;
         }
+        if (typeof gfx.renderer.compileAsync === 'function' && gfx.camera) {
+          const prevRT = gfx.renderer.getRenderTarget?.() ?? null;
+          try {
+            gfx.renderer.setRenderTarget?.(cubeRT);
+            await gfx.renderer.compileAsync(scene, gfx.camera);
+          } finally {
+            gfx.renderer.setRenderTarget?.(prevRT);
+          }
+        }
         if (gfx.renderer.shadowMap) gfx.renderer.shadowMap.needsUpdate = true;
 
         cubeCam.position.set(0, 2.6, 5.2);
@@ -1786,6 +1818,11 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
         cubeCam.position.set(0, 1.9, 12.6);
         cubeCam.update(gfx.renderer, scene);
         targetOut = pmrem.fromCubemap(cubeRT.texture);
+        // Free fallback equirectangular env textures once CubeCamera PMREM succeeds.
+        envInTex?.image?.close?.();
+        envInTex?.dispose?.();
+        envOutTex?.image?.close?.();
+        envOutTex?.dispose?.();
       } else {
         const inSrc = envInTex || envOutTex;
         const outSrc = envOutTex || envInTex;
@@ -1801,10 +1838,12 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
         gfx.vmScene.environment = texIn;
         gfx.vmScene.environmentIntensity = 1.5;
       }
-      for (const [mat, intensity] of floorEnvMats) {
-        mat.envMap = texIn;
-        mat.envMapIntensity = intensity;
-        mat.needsUpdate = true;
+      if (!useCube) {
+        for (const [mat, intensity] of floorEnvMats) {
+          mat.envMap = texIn;
+          mat.envMapIntensity = intensity;
+          mat.needsUpdate = true;
+        }
       }
       if (glass?.material) {
         glass.material.envMap = texOut;

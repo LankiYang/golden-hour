@@ -56,38 +56,59 @@ export function installTouchSettings({ menus, controls }) {
   gyro.addEventListener("change", renderGyro);
   renderGyro();
   const page = menus._page("touch-layout", `
-    <header class="topbar"><button class="backb" data-nav data-touch-cancel>‹ 返回设置</button><h2>触屏布局</h2></header>
-    <div class="touch-layout-content">
-      <div class="touch-layout-preview">
-        <p>拖动摇杆或按键调整位置；选中后可调整大小与透明度。右半屏为转向区域。</p>
-        <div class="touch-layout-screen" aria-label="触屏布局预览">
-          <span class="touch-layout-zone">右半屏 · 滑动转向</span><span class="touch-layout-cross" aria-hidden="true">＋</span>
-        </div>
+    <div class="touch-layout-screen" aria-label="全屏 1:1 触屏键位编辑器">
+      <span class="touch-layout-zone">右半屏 · 滑动转向</span>
+      <span class="touch-layout-cross" aria-hidden="true">＋</span>
+    </div>
+    <aside class="touch-layout-panel" data-dock="top" data-collapsed="true" aria-label="键位编辑工具栏">
+      <div class="touch-layout-bar">
+        <button class="btn touch-bar-btn" type="button" data-nav data-touch-cancel>‹ 返回</button>
+        <select aria-label="选中控件" class="touch-bar-select" data-touch-select>${CONTROL_DEFS.map(([id, label]) => `<option value="${id}">${label}</option>`).join("")}</select>
+        <button class="btn touch-bar-btn" type="button" data-touch-toggle-panel aria-expanded="false">属性 ▾</button>
+        <button class="btn touch-bar-btn" type="button" data-touch-dock title="切换工具栏位置">移到底部</button>
+        <button class="btn touch-bar-btn" type="button" data-nav data-touch-reset>重置</button>
+        <button class="btn primary touch-bar-btn" type="button" data-nav data-touch-save>保存</button>
       </div>
-      <section class="touch-layout-options">
-        <label class="touch-setting">选中控件<select aria-label="选中控件" data-touch-select>${CONTROL_DEFS.map(([id, label]) => `<option value="${id}">${label}</option>`).join("")}</select></label>
-        <label class="touch-setting">大小<input aria-label="控件大小" type="range" min="44" max="120" step="2" data-touch-prop="size"><output></output></label>
-        <label class="touch-setting">透明度<input aria-label="控件透明度" type="range" min="0.25" max="1" step="0.05" data-touch-prop="opacity"><output></output></label>
-        <label class="touch-setting">水平位置<input aria-label="控件水平位置" type="range" min="0" max="1" step="0.01" data-touch-prop="x"><output></output></label>
-        <label class="touch-setting">垂直位置<input aria-label="控件垂直位置" type="range" min="0" max="1" step="0.01" data-touch-prop="y"><output></output></label>
-        <p class="touch-layout-status" role="status">预览包含全部按键，联机中仅显示已支持的动作。</p>
-        <div class="touch-layout-actions"><button class="btn" data-nav data-touch-reset>恢复默认</button><button class="btn" data-nav data-touch-cancel>取消</button><button class="btn primary" data-nav data-touch-save>保存布局</button></div>
+      <section class="touch-layout-options" hidden>
+        <p class="touch-layout-hint">全屏 1:1 实机比例：直接拖动摇杆或按键到舒适位置，可点上方按钮切换工具栏上下位置。</p>
+        <div class="touch-layout-sliders">
+          <label class="touch-setting">大小<input aria-label="控件大小" type="range" min="44" max="120" step="2" data-touch-prop="size"><output></output></label>
+          <label class="touch-setting">透明度<input aria-label="控件透明度" type="range" min="0.25" max="1" step="0.05" data-touch-prop="opacity"><output></output></label>
+          <label class="touch-setting">水平<input aria-label="控件水平位置" type="range" min="0" max="1" step="0.01" data-touch-prop="x"><output></output></label>
+          <label class="touch-setting">垂直<input aria-label="控件垂直位置" type="range" min="0" max="1" step="0.01" data-touch-prop="y"><output></output></label>
+        </div>
+        <p class="touch-layout-status" role="status">全屏 1:1 预览包含全部按键，联机中仅显示已支持的动作。</p>
       </section>
-    </div>`);
+    </aside>`);
   const screen = page.querySelector(".touch-layout-screen");
+  const panel = page.querySelector(".touch-layout-panel");
+  const optionsPanel = page.querySelector(".touch-layout-options");
+  const toggleBtn = page.querySelector("[data-touch-toggle-panel]");
+  const dockBtn = page.querySelector("[data-touch-dock]");
   const select = page.querySelector("[data-touch-select]");
   const keys = new Map();
   let draft, selected = "stick", drag;
+  const setPanelExpanded = expanded => {
+    panel.dataset.collapsed = expanded ? "false" : "true";
+    optionsPanel.hidden = !expanded;
+    toggleBtn.setAttribute("aria-expanded", String(expanded));
+    toggleBtn.textContent = expanded ? "收起 ▴" : "属性 ▾";
+  };
+  const setPanelDock = dock => {
+    panel.dataset.dock = dock;
+    dockBtn.textContent = dock === "top" ? "移到底部" : "移到顶部";
+  };
   const previewViewport = () => {
     const { width, height } = controls.viewport();
-    return { width: Math.max(width, height), height: Math.min(width, height) };
+    return { width: Math.max(1, width), height: Math.max(1, height) };
   };
   for (const [id, label] of CONTROL_DEFS) {
     const key = document.createElement("button");
+    key.type = "button";
     key.className = "touch-layout-key";
     key.dataset.control = id;
     key.dataset.label = label;
-    key.textContent = label.slice(0, 2);
+    key.textContent = label;
     key.setAttribute("aria-label", `调整${label}位置`);
     key.setAttribute("aria-pressed", "false");
     screen.append(key);
@@ -101,25 +122,25 @@ export function installTouchSettings({ menus, controls }) {
   }
   function render() {
     if (!draft) return;
+    const rectScreen = screen.getBoundingClientRect();
     const viewport = previewViewport();
-    screen.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
-    const scale = screen.getBoundingClientRect().width / viewport.width;
+    const w = rectScreen.width > 0 ? rectScreen.width : viewport.width;
+    const h = rectScreen.height > 0 ? rectScreen.height : viewport.height;
     for (const [id, key] of keys) {
-      const item = draft.controls[id], rect = controlRect(item, viewport.width, viewport.height);
-      key.style.left = `${rect.left * scale}px`;
-      key.style.top = `${rect.top * scale}px`;
-      key.style.width = key.style.height = `${rect.size * scale}px`;
-      const diameter = rect.size * scale;
-      key.textContent = Array.from(key.dataset.label).slice(0, diameter < 24 ? 1 : 2).join("");
-      key.style.fontSize = `${Math.max(8, Math.min(12, diameter * 0.24))}px`;
+      const item = draft.controls[id], rect = controlRect(item, w, h);
+      key.style.left = `${rect.left}px`;
+      key.style.top = `${rect.top}px`;
+      key.style.width = key.style.height = `${rect.size}px`;
+      key.textContent = rect.size < 40 ? Array.from(key.dataset.label).slice(0, 2).join("") : key.dataset.label;
+      key.style.fontSize = `${Math.max(11, Math.min(15, rect.size * 0.23))}px`;
       key.style.setProperty("--control-opacity", item.opacity);
       key.setAttribute("aria-pressed", String(id === selected));
     }
     select.value = selected;
-    const overlaps = overlappingControls(draft, selected, viewport.width, viewport.height);
+    const overlaps = overlappingControls(draft, selected, w, h);
     page.querySelector(".touch-layout-status").textContent = overlaps.length
       ? `当前控件与${overlaps.join("、")}重叠，可能误触；可继续拖动调整。`
-      : "预览包含全部按键，联机中仅显示已支持的动作。";
+      : "全屏 1:1 预览包含全部按键，联机中仅显示已支持的动作。";
     for (const input of page.querySelectorAll("[data-touch-prop]")) {
       const prop = input.dataset.touchProp, value = draft.controls[selected][prop];
       if (prop === "size") { input.min = selected === "stick" ? 80 : 44; input.max = selected === "stick" ? 180 : 120; }
@@ -136,8 +157,11 @@ export function installTouchSettings({ menus, controls }) {
   function open() {
     controls.suspend();
     draft = normalizeLayout(controls.layout, previewViewport().width, previewViewport().height);
+    setPanelDock("top");
+    setPanelExpanded(false);
     menus.go("touch-layout");
     render();
+    requestAnimationFrame(() => render());
     select.focus({ preventScroll: true });
   }
   settings.querySelector("[data-touch-edit]").addEventListener("click", open);
@@ -189,6 +213,14 @@ export function installTouchSettings({ menus, controls }) {
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) screen.addEventListener(type, endDrag);
   page.addEventListener("click", event => {
+    if (event.target.closest("[data-touch-toggle-panel]")) {
+      setPanelExpanded(panel.dataset.collapsed === "true");
+      return;
+    }
+    if (event.target.closest("[data-touch-dock]")) {
+      setPanelDock(panel.dataset.dock === "top" ? "bottom" : "top");
+      return;
+    }
     if (event.target.closest("[data-touch-cancel]")) return menus.back();
     if (event.target.closest("[data-touch-reset]")) {
       endDrag();

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { CONTROL_DEFS, defaultLayout, normalizeLayout, controlRect, overlappingControls, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
 import { TouchControls } from "./touch-controls.js";
 import { TouchInput } from "./touch-input.js";
@@ -41,14 +42,16 @@ test("invalid or unavailable storage falls back without losing playable minimum 
   assert.deepEqual(normalizeLayout({ version: 999 }), defaultLayout());
 });
 
-test("look begins only on the right half and uses CSS-pixel sensitivity with slower ADS", () => {
+test("look begins only on the right half and uses crisp CSS-pixel sensitivity with gentle ADS trim", () => {
   const bounds = { left: 24, width: 800 };
   assert.equal(canStartLook(423, bounds), false);
   assert.equal(canStartLook(424, bounds), true);
   assert.equal(canStartLook(700, bounds, true), false);
   assert.equal(canStartLook(825, bounds), false);
-  assert.deepEqual(touchLookDelta(10, -5, 1), { x: 20, y: -10 });
-  assert.deepEqual(touchLookDelta(10, -5, 2, true), { x: 26, y: -13 });
+  const hip = touchLookDelta(10, -5, 1);
+  assert.ok(Math.abs(hip.x - 34) < 1e-6 && Math.abs(hip.y + 17) < 1e-6);
+  const ads = touchLookDelta(10, -5, 2, true);
+  assert.ok(Math.abs(ads.x - 57.8) < 1e-6 && Math.abs(ads.y + 28.9) < 1e-6);
 });
 
 test("editor can warn about overlapping hit boxes before saving a relocated control", () => {
@@ -91,7 +94,7 @@ test("a movement pointer cannot turn, and a captured right-side gesture can cros
   assert.ok(input.touchForward > 0);
   c.pointerDown(event(c.look, 2, 600));
   c.pointerMove(event(c.look, 2, 400));
-  assert.equal(input.touchMx, -400);
+  assert.ok(Math.abs(input.touchMx - (-680)) < 1e-6);
   c.pointerDown(event(c.look, 3, 700));
   assert.equal(c.pointers.has(3), false);
   c.pointerEnd(event(c.look, 2, 400));
@@ -108,10 +111,10 @@ test("simultaneous fire and free-look own separate inputs and never double camer
   c.pointerMove(event(fire, 2, 760));
   assert.equal(input.touchMx, 0);
   c.pointerMove(event(c.look, 1, 610));
-  assert.equal(input.touchMx, 20);
+  assert.ok(Math.abs(input.touchMx - 34) < 1e-6);
   c.pointerEnd(event(c.look, 1, 610));
   c.pointerMove(event(fire, 2, 765));
-  assert.equal(input.touchMx, 30, "fire takes over from its last coordinate, without a jump");
+  assert.ok(Math.abs(input.touchMx - 51) < 1e-6, "fire takes over from its last coordinate, without a jump");
   c.reset();
   assert.equal(input.touchKeys.size, 0);
   assert.equal(input.touchMx, 0);
@@ -130,8 +133,36 @@ test("a relocated left fire button can opt out of turning while the right half s
   assert.ok(input.touchKeys.has("Mouse0"));
   c.pointerDown(event(c.look, 2, 600));
   c.pointerMove(event(c.look, 2, 610));
-  assert.equal(input.touchMx, 20);
+  assert.ok(Math.abs(input.touchMx - 34) < 1e-6);
   c.pointerEnd(event(fire, 1, 150));
   assert.equal(input.touchKeys.has("Mouse0"), false);
   assert.equal(c.lookOwner, 2);
+});
+
+test("pointerMove accumulates high-polling getCoalescedEvents samples accurately", () => {
+  const { controls: c, input, event } = harness();
+  c.pointerDown(event(c.look, 1, 600, 200));
+  const move = {
+    ...event(c.look, 1, 615, 195),
+    getCoalescedEvents: () => [
+      { clientX: 605, clientY: 198 },
+      { clientX: 610, clientY: 196 },
+      { clientX: 615, clientY: 195 },
+    ],
+  };
+  c.pointerMove(move);
+  assert.ok(Math.abs(input.touchMx - 51) < 1e-6);
+  assert.ok(Math.abs(input.touchMy - (-17)) < 1e-6);
+});
+
+test("touch layout editor renders 1:1 fullscreen canvas with dockable collapsible toolbar", () => {
+  const settingsJs = readFileSync(new URL("./touch-settings.js", import.meta.url), "utf8");
+  const touchCss = readFileSync(new URL("./touch-controls.css", import.meta.url), "utf8");
+  const menuCss = readFileSync(new URL("./menu-layout.css", import.meta.url), "utf8");
+  assert.match(settingsJs, /data-touch-toggle-panel/, "includes collapsible property drawer toggle");
+  assert.match(settingsJs, /data-touch-dock/, "includes top/bottom toolbar dock toggle");
+  assert.doesNotMatch(settingsJs, /touch-layout-content/, "removes legacy shrunk left-column wrapper");
+  assert.match(touchCss, /\.touch-layout-screen\s*\{\s*position:\s*fixed;\s*inset:\s*var\(--touch-safe-top/, "editor canvas spans exact full combat safe viewport");
+  assert.match(touchCss, /\.touch-layout-panel\[data-dock="bottom"\]/, "floating toolbar supports bottom docking");
+  assert.doesNotMatch(menuCss, /touch-layout-content/, "compact menu CSS never squeezes layout editor into a side column");
 });
