@@ -5,7 +5,7 @@ const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export function validSceneDescriptor(map) {
-  if (map.clientScene !== 'gltf') return true;
+  if (map.clientScene !== 'gltf' && !map.sceneAsset) return true;
   const env = map.environment;
   return map.sceneAsset === `assets/maps/${map.mapId || map.id}/${map.version}/scene.glb` &&
     /^[0-9a-f]{64}$/.test(map.sceneSHA256 || '') && Number.isInteger(map.sceneBytes) && map.sceneBytes >= 20 && map.sceneBytes <= 64 * 1024 * 1024 &&

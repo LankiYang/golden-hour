@@ -42,7 +42,8 @@ type mapGameplay struct {
 		Team int       `json:"team"`
 		Role string    `json:"role"`
 	} `json:"spawns"`
-	Anchors map[string][][]float64 `json:"anchors"`
+	Sites   map[string][][][5]float64 `json:"sites"`
+	Anchors map[string][][]float64    `json:"anchors"`
 }
 
 // LoadBundledMaps reads one immutable content version per map from assets/maps.
@@ -84,7 +85,7 @@ func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
 		if manifest.Schema != 1 || manifest.ID != ref.ID || manifest.Version != ref.Version || manifest.Name == "" || !catalogID.MatchString(manifest.ClientScene) || manifest.WorldAsset != "world.json" || manifest.GameplayAsset != "gameplay.json" {
 			return nil, "", "", fmt.Errorf("invalid map %q manifest", ref.ID)
 		}
-		if manifest.ClientScene == "gltf" && manifest.SceneAsset != path.Join("assets", "maps", ref.ID, ref.Version, "scene.glb") {
+		if (manifest.ClientScene == "gltf" || manifest.SceneAsset != "") && manifest.SceneAsset != path.Join("assets", "maps", ref.ID, ref.Version, "scene.glb") {
 			return nil, "", "", fmt.Errorf("map %q has an invalid scene asset path", ref.ID)
 		}
 		worldJSON, err := fs.ReadFile(fsys, path.Join(root, manifest.WorldAsset))
@@ -123,6 +124,7 @@ func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
 		definition.SceneSHA256 = manifest.SceneSHA256
 		definition.SceneBytes = manifest.SceneBytes
 		definition.Environment = manifest.Environment
+		definition.Sites = gameplay.Sites
 		if err := validateMapDefinition(definition); err != nil {
 			return nil, "", "", err
 		}

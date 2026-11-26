@@ -364,6 +364,7 @@
     'FIELD NOTES': '战地笔记',
     'INITIALISING RENDERER': '初始化渲染器',
     'PAINTING MATERIALS': '绘制材质',
+    'LOADING HOTEL': '载入酒店场景',
     'BUILDING FURNITURE': '构建家具',
     'RAISING THE HOTEL': '搭建酒店',
     'DRESSING THE LOBBY': '布置大堂',

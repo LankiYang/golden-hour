@@ -9,10 +9,10 @@ import { mapPublicFiles } from './map-bundles.mjs';
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "https://156.225.18.250";
 const publicFiles = [
-  "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json",
-  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js",
+  "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json", "assets/startup-pack.bin",
+  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js",
   "assets/models/hotel-carbine.glb", "assets/models/m200.glb", "assets/models/rpk.glb", "client/combat-models.js", "client/m200-handling.js",
-  "client/api-config.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
+  "client/api-config.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
   "client/maps/previews/hotel.webp", "client/maps/previews/sublevel-07.webp", "client/maps/previews/shipment.webp",
   "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/zombies.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
@@ -22,7 +22,7 @@ const publicFiles = [
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js",
   "client/input-devices.js", "client/input-settings.js", "client/aim-input.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
-  "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js",
+  "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js", "client/startup-pack.js",
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",
   "client/toy-account.js", "client/toy-menu.js", "client/toy-play-auth.js", "client/training-kills.js",
   "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
@@ -87,7 +87,7 @@ export async function packageToy({
   let html = await fs.readFile(path.join(root, "index.html"), "utf8");
   if (!/<html\b[^>]*\bdata-bundle="[^"]*"/i.test(html)) throw Error("index.html is missing its data-bundle attribute.");
   html = html.replace(/<html\b[^>]*>/i, tag => tag
-    .replace(/\sdata-(?:api-origin|preferred-transport|share-url)=(?:"[^"]*"|'[^']*')/gi, "")
+    .replace(/\sdata-(?:api-origin|preferred-transport|share-url|local-dev)=(?:"[^"]*"|'[^']*')/gi, "")
     .replace(/\bdata-bundle="[^"]*"/i, `data-bundle="${bundleHash}"`)
     .replace(/>$/, ` data-api-origin="${escapeAttribute(origin)}"${transportAttribute}>`));
   if (html.includes("__GH_BUNDLE_VERSION__")) throw Error("Unresolved bundle hash placeholder.");

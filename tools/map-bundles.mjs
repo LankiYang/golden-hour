@@ -35,7 +35,7 @@ export async function mapPublicFiles(root) {
           Array.isArray(point) && point.length === 3 && point.every(Number.isFinite) && point[0] >= bounds.minX && point[0] <= bounds.maxX && point[2] >= bounds.minZ && point[2] <= bounds.maxZ)))
       throw Error(`Invalid gameplay anchors ${prefix}`);
     files.push(`${prefix}/manifest.json`, `${prefix}/world.json`, `${prefix}/gameplay.json`);
-    if (manifest.clientScene === 'gltf') {
+    if (manifest.clientScene === 'gltf' || manifest.sceneAsset) {
       const data = await read(manifest.sceneAsset);
       if (data.length !== manifest.sceneBytes || createHash('sha256').update(data).digest('hex') !== manifest.sceneSHA256 ||
           data.readUInt32LE(0) !== 0x46546c67 || data.readUInt32LE(4) !== 2 || data.readUInt32LE(8) !== data.length)

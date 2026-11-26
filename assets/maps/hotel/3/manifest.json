@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "hotel",
+  "name": "暮色酒店",
+  "version": "3",
+  "clientScene": "hotel",
+  "sceneAsset": "assets/maps/hotel/3/scene.glb",
+  "sceneSHA256": "dc908e2a59ca29ad946f572cf4a0a5774c7801790f635252cad0d1b2338d2fcd",
+  "sceneBytes": 18964776,
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "4d3326",
+    "fogColor": "4d3326",
+    "fogDensity": 0.0048
+  }
+}

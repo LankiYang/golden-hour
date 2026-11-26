@@ -31,7 +31,9 @@ type staticFiles struct {
 
 // Only public runtime files enter this map. Read/compress once at startup,
 // never on a simulation tick or an asset request. Tests and sources stay private.
-func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
+func loadStatic(root string, flags ...bool) (*staticFiles, error) {
+	grayharbor := len(flags) > 0 && flags[0]
+	localDev := len(flags) > 1 && flags[1]
 	files := map[string][]byte{}
 	for _, name := range []string{"index.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
@@ -66,7 +68,7 @@ func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 		return nil, err
 	}
 	for _, name := range []string{
-		"armoury.json", "operators.bin", "grips.json", "hotel-wood-color.webp", "hotel-wood-surface.webp",
+		"armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp",
 		"models/hotel-carbine.glb", "models/m200.glb", "models/rpk.glb",
 	} {
 		if data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name))); err == nil {
@@ -106,7 +108,7 @@ func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 		return nil, err
 	}
 	for _, definition := range maps {
-		if definition.ClientScene != "gltf" {
+		if definition.SceneAsset == "" {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(definition.SceneAsset)))
@@ -126,7 +128,7 @@ func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 			files[file] = data
 		}
 	}
-	if len(grayharbor) != 0 && grayharbor[0] {
+	if grayharbor {
 		if err := loadGrayharborStatic(root, files); err != nil {
 			return nil, err
 		}
@@ -143,6 +145,9 @@ func loadStatic(root string, grayharbor ...bool) (*staticFiles, error) {
 	}
 	s := &staticFiles{assets: make(map[string]staticAsset), version: fmt.Sprintf("%x", hash.Sum(nil)[:12]), bundle: fmt.Sprintf("%x", sha256.Sum256(files["dist/game.js"]))}
 	html := strings.ReplaceAll(string(files["index.html"]), "__GH_BUNDLE_VERSION__", s.bundle)
+	if localDev {
+		html = strings.Replace(html, `data-bundle="`+s.bundle+`"`, `data-bundle="`+s.bundle+`" data-local-dev="1"`, 1)
+	}
 	for _, prefix := range []string{"./client/", "./i18n-zh.js"} {
 		html = strings.ReplaceAll(html, prefix, "/assets/"+s.version+"/"+strings.TrimPrefix(prefix, "./"))
 	}

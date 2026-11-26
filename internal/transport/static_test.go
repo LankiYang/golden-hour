@@ -29,8 +29,17 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 		return out
 	}
 	page := get("/", "", "")
-	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") {
+	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
+	}
+	devAssets, err := loadStatic(root, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devOut := httptest.NewRecorder()
+	devAssets.ServeHTTP(devOut, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(devOut.Body.String(), `data-local-dev="1"`) {
+		t.Fatal("expected local dev server HTML to expose data-local-dev=1")
 	}
 	url := "/assets/" + assets.version + "/dist/game.js"
 	compressed := get(url, "gzip", "")
@@ -98,9 +107,6 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	}
 	mapResources := []string{"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt"}
 	for _, ref := range registry.Maps {
-		if ref.ID == "hotel" {
-			continue
-		}
 		for _, file := range []string{"manifest.json", "scene.glb", "LICENSE.txt"} {
 			mapResources = append(mapResources, "assets/maps/"+ref.ID+"/"+ref.Version+"/"+file)
 		}

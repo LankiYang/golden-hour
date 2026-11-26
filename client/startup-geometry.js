@@ -134,6 +134,7 @@ export function hydrateGrips(kind, gun, packs, createVector, createQuaternion) {
   }
   const grips = visit(pack.grips);
   if (!grips?.fire || !(grips.support || grips.pump)) return false;
+  if (kind === "pistol" && (!grips.mag || !grips.rack || !grips.frag)) return false;
   for (const grip of Object.values(grips)) {
     if (!grip.pos?.isVector3 || !grip.quat?.isQuaternion || !Array.isArray(grip.pose) ||
         grip.pose.length !== 22 || !grip.pose.every(Number.isFinite)) return false;
@@ -145,6 +146,8 @@ export function hydrateGrips(kind, gun, packs, createVector, createQuaternion) {
   gun.bakeTimes = {};
   gun.bakeMs = 0;
   gun.miss = {};
+  gun.need = () => gun.grips;
+  gun.bakeAll = () => gun.grips;
   return true;
 }
 
