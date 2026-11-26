@@ -529,7 +529,7 @@ func TestAPICORS(t *testing.T) {
 					if payload["defaultMap"] != "hotel" || payload["defaultMode"] != "tdm" {
 						t.Fatalf("invalid game catalog: %v", payload)
 					}
-				} else if payload["mapId"] != "hotel" || payload["version"] != "2" {
+				} else if payload["mapId"] != "hotel" || payload["version"] != "3" {
 					t.Fatalf("invalid public map asset: %v", payload)
 				}
 			})

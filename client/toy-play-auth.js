@@ -1,4 +1,21 @@
 const TOY_PLAY_AUTH_ERROR = "游玩《随时随地COD》需要登录 B站并授权 Toy 身份。请在授权弹窗中完成登录与授权后重试。";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function isLocalDevSession({ account = null, document = globalThis.document, location = globalThis.location } = {}) {
+  if (account?.isToy) return false;
+  if (document?.documentElement?.dataset?.localDev !== "1") return false;
+  const hostname = String(location?.hostname || "").toLowerCase();
+  if (!LOOPBACK_HOSTS.has(hostname)) return false;
+  const apiOrigin = document?.documentElement?.dataset?.apiOrigin;
+  if (apiOrigin) {
+    try {
+      if (!LOOPBACK_HOSTS.has(new URL(apiOrigin).hostname.toLowerCase())) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 export async function autoAuthorizeToyIdentity({ account, authorize, promptLogin }) {
   if (!account?.isToy || account.onlineIdentityKey && account.state?.status !== "authorizing") return account?.state;
@@ -7,7 +24,8 @@ export async function autoAuthorizeToyIdentity({ account, authorize, promptLogin
   return state;
 }
 
-export async function requireToyIdentity({ account, authorize, promptLogin }) {
+export async function requireToyIdentity({ account, authorize, promptLogin, localDev = false }) {
+  if (localDev && !account?.isToy) return "";
   if (!account?.isToy) throw Error(TOY_PLAY_AUTH_ERROR);
   if (account.onlineIdentityKey && account.state?.status !== "authorizing") return account.onlineIdentityKey;
   const state = await authorize({ explicit: true });

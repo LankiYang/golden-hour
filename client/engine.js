@@ -23,6 +23,8 @@ const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
 const INITIAL_EVENT_MAX_AGE = 1500;
 const RELOAD_CONFIRM_TIMEOUT = 2500;
+const WEAPON_IMPULSE = { ar: 7, smg: 5, shotgun: 6, pistol: 6, m200: 9, rpk: 6 };
+const colliderKey = (min, max) => [...min, ...max].map(v => v.toFixed(4)).join(",");
 const playerId = value => {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -62,6 +64,16 @@ export class Engine extends EventTarget {
     this.slideRequestUntil = 0;
     this.lockAttempt = 0;
     this.deploymentRequested = false;
+    this._propHit = { t: 0, body: null, nx: 0, ny: 0, nz: 0 };
+  }
+  resetHotelState({ muteLounge = false } = {}) {
+    const ctx = this.ctx || globalThis.GH?.debug?.ctx;
+    if (!ctx) return;
+    ctx.fx?.reset?.();
+    if (!this.active) ctx.glass?.reset?.();
+    ctx.physics?.reset?.();
+    ctx.resetWorld?.();
+    if (muteLounge) ctx.audio?.lounge?.kill?.();
   }
   async ready() {
     if (this.gh) return;
@@ -95,23 +107,29 @@ export class Engine extends EventTarget {
     if (!this.ctx?.botCtx?.createCharacter || !this.player?._camera)
       throw Error("当前游戏构建与联机适配器不兼容。");
     this.sceneLayers = nativeSceneLayers(this.debug);
+    const nativeColliders = this.debug.world.cols.filter((c) => !c.pane);
     this.world = new World(
-      this.debug.world.cols
-        .filter((c) => !c.off && !c.pane)
+      nativeColliders
+        .filter((c) => !c.off)
         .map((c) => ({
           min: [c.x0, c.y0, c.z0],
           max: [c.x1, c.y1, c.z1],
           noMove: !!c.noMove,
           noRay: !!c.noRay,
           surf: c.surf,
+          nativeCol: c,
         })),
     );
-    this.nativeSurfaces = new Map(this.world.colliders.map(box =>
-      [[...box.min, ...box.max].map(v => v.toFixed(4)).join(','), box.surf]));
+    this.nativeSurfaces = new Map(nativeColliders.map(c =>
+      [colliderKey([c.x0, c.y0, c.z0], [c.x1, c.y1, c.z1]), c.surf]));
+    this.nativeCols = new Map(nativeColliders.map(c =>
+      [colliderKey([c.x0, c.y0, c.z0], [c.x1, c.y1, c.z1]), c]));
   }
   async enter(primary = "ar") {
     await this.ready();
     if (this.active) return;
+    // Clear any single-player/training destruction before mounting an online room.
+    this.resetHotelState({ muteLounge: true });
     this.active = true;
     this.specs = this.m200Build = this.rpkBuild = null;
     this.resetEnding();
@@ -142,7 +160,6 @@ export class Engine extends EventTarget {
     this.reloadRequest = null;
     const { ctx, debug: d, player: p, input } = this;
     this.glass = new OnlineGlass(ctx.glass, this.gh.three);
-    ctx.fx?.reset?.();
     this.original = {
       playerUpdate: p.update,
       damage: p.damage,
@@ -194,9 +211,10 @@ export class Engine extends EventTarget {
     ctx.arsenal.reset(primary);
     ctx.arsenal.grenades = 0;
     p.update = (dt, ars) => this.update(dt, ars);
-    ctx.combat.fire = (actor, eye, dir, weapon, _spread, muzzle) => {
+    ctx.combat.fire = (actor, eye, dir, weapon, spread, muzzle) => {
       if (this.phase === "live" && p.alive) this.sendShot(dir, weapon.id);
-      this.shotFeedback(actor, eye, dir, muzzle, this.specs?.find(w => w.id === weapon?.id)?.range || 140);
+      const range = this.specs?.find(w => w.id === weapon?.id)?.range || (weapon?.id === "m200" ? 180 : 140);
+      this.shotFeedback(actor, eye, dir, muzzle, range, { weapon, spread });
       return {
         point: eye.clone().addScaledVector(dir, 140),
         actor: null,
@@ -308,14 +326,17 @@ export class Engine extends EventTarget {
     this.phase = room.phase;
     if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
       const mapChanged = this.mapId !== mapData.mapId || this.mapVersion !== mapData.version;
-      const colliders = mapData.mapId === 'hotel' ? mapData.colliders.map(box => ({ ...box,
-        surf: this.nativeSurfaces?.get([...box.min, ...box.max].map(v => v.toFixed(4)).join(',')) })) : mapData.colliders;
+      const colliders = mapData.mapId === 'hotel' ? mapData.colliders.map(box => {
+        const key = colliderKey(box.min, box.max);
+        return { ...box, surf: this.nativeSurfaces?.get(key), nativeCol: this.nativeCols?.get(key) };
+      }) : mapData.colliders;
       const panes = (mapData.glass || []).map(glassCollider);
       this.world = new World([...colliders, ...panes], mapData.bounds);
       this.glass?.attach(room, mapData.glass || [], panes);
       this.effectWorld = effectWorld(this.world);
       if (mapChanged) {
-        this.ctx?.fx?.reset?.();
+        if (mapData.mapId === 'hotel') this.resetHotelState({ muteLounge: room.phase !== 'live' && room.phase !== 'countdown' });
+        else this.ctx?.fx?.reset?.();
         this.impactSurfaces?.dispose();
         const scene = this.ctx?.gfx?.scene, THREE = this.gh?.three, physics = this.debug?.physics || this.ctx?.physics;
         this.impactSurfaces = scene && THREE ? new ImpactSurfaces(scene.children.filter(root =>
@@ -672,6 +693,9 @@ export class Engine extends EventTarget {
     p.e.onGround = m.ground;
     p.pos.set(p.e.x, p.e.y, p.e.z);
     p.vel.set(this.visualVelocity.x, m.vy, this.visualVelocity.z);
+    if (this.phase === "live" && p.alive && this.mapId === "hotel") {
+      this.ctx?.physics?.pushFrom?.(p.e.x, p.e.y, p.e.y + p.e.h, p.e.z, m.sliding ? 0.36 : 0.44, p.vel.x, p.vel.z);
+    }
     const stance = m.crouch ? "crouch" : "stand";
     if (p.stance !== stance) p.ev.stance++;
     p.stance = stance;
@@ -705,7 +729,7 @@ export class Engine extends EventTarget {
     this.player.team = me.team;
     setTeamPerspective(globalThis.document?.body, me.team);
     this.phase = s.phase;
-    if (s.phase === "over") this.beginEnding();
+    if (s.phase === "over" && (this.room?.modeId !== "defusal" || this.room?.modeState?.matchFinished)) this.beginEnding();
     this.lastSnapshot = s;
     this.receivedAt = performance.now();
     const match = this.ctx.match;
@@ -719,7 +743,9 @@ export class Engine extends EventTarget {
       this.ctx.hud.matchStart();
       // PvP only exposes actions implemented by the authoritative server.
       this.ctx.hud.hint(
-        this.room?.modeAdapter === "zombies"
+        this.room?.modeAdapter === "defusal"
+          ? "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>" + (globalThis.GHInput?.keyBindings?.label('interact') || 'H') + "</kbd> 互动</span>"
+          : this.room?.modeAdapter === "zombies"
           ? "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>E</kbd> 互动</span>"
           : "<span><kbd>WASD</kbd> 移动</span><span><kbd>R</kbd> 换弹</span><span><kbd>TAB</kbd> 战绩</span>",
         6,
@@ -913,26 +939,100 @@ export class Engine extends EventTarget {
     this.net.send({ type: "melee", tick: this.serverViewTick(),
       yaw: Math.atan2(-dir.x, -dir.z), pitch: Math.asin(clamp(dir.y, -1, 1)),
     }).catch(() => {});
+    if (this.mapId === "hotel" && actor.eye?.clone) {
+      this._meleePropFeedback(actor, actor.eye, dir);
+    }
     return null;
   }
-  shotFeedback(shooter, origin, dir, muzzle, range = 140) {
-    const limit = Math.min(140, Math.max(1, range));
+  _meleePropFeedback(actor, eye, dir) {
+    const actors = this.ctx?.match?.actors || [];
+    for (const target of actors) {
+      if (target === actor || !target.alive || target.team === actor.team) continue;
+      const dx = target.pos.x - eye.x, dy = target.pos.y + 1.1 - eye.y, dz = target.pos.z - eye.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > 0 && d <= 2.2 && (dx * dir.x + dy * dir.y + dz * dir.z) / d >= 0.55) return;
+    }
+    const physics = this.ctx?.physics;
+    const hitProp = this._propHit || (this._propHit = { t: 0, body: null, nx: 0, ny: 0, nz: 0 });
+    if (physics?.raycastProps?.(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 2, hitProp)) {
+      const body = hitProp.body;
+      const point = eye.clone().addScaledVector(dir, hitProp.t);
+      physics.impulse?.(body, point.x, point.y, point.z, dir.x * 60, 22, dir.z * 60);
+      if (body.breakable) physics.breakProp?.(body, dir);
+      else this.ctx?.audio?.propHit?.(point, body.mat, 0.9);
+      return;
+    }
+    const wall = this.world?.raycast?.(eye, dir, 1.7);
+    if (wall && wall.distance > 1e-5) {
+      const point = eye.clone().addScaledVector(dir, wall.distance);
+      const normal = eye.clone().set(wall.normal.x, wall.normal.y, wall.normal.z);
+      this.ctx?.audio?.impact?.(wall.surface, point);
+      this.ctx?.fx?.smoke?.(point.x, point.y, point.z, 2, { size: 0.12, life: 0.6, a: 0.25 });
+      wall.collider?.nativeCol?.onShot?.(point, normal, dir, actor);
+    }
+  }
+  shotFeedback(shooter, origin, dir, muzzle, range = 140, opts = null) {
+    const limit = Math.min(180, Math.max(1, range));
+    const pellets = opts?.weapon?.pellets > 1 ? opts.weapon.pellets : 1;
+    const spreadRad = pellets > 1 && opts?.spread > 0 ? opts.spread * Math.PI / 180 : 0;
+    const soundState = { count: 0 };
+    if (pellets === 1 || !spreadRad) {
+      this._traceShotRay(shooter, origin, dir, muzzle, limit, opts, true, soundState);
+      return;
+    }
+    const base = typeof dir.clone === "function" ? dir : origin.clone().set(dir.x, dir.y, dir.z);
+    const axisA = origin.clone().set(0, 1, 0);
+    if (Math.abs(base.y) > 0.95) axisA.set(1, 0, 0);
+    axisA.cross(base).normalize();
+    const axisB = base.clone().cross(axisA);
+    for (let i = 0; i < pellets; i++) {
+      const angle = Math.random() * Math.PI * 2, radius = Math.sqrt(Math.random()) * spreadRad;
+      const rayDir = base.clone().addScaledVector(axisA, Math.cos(angle) * radius)
+        .addScaledVector(axisB, Math.sin(angle) * radius).normalize();
+      this._traceShotRay(shooter, origin, rayDir, muzzle, limit, opts, i === 0 || i % 3 === 0, soundState);
+    }
+  }
+  _traceShotRay(shooter, origin, dir, muzzle, limit, opts, drawTracer, soundState) {
     const wall = this.world.raycast(origin, dir, limit);
-    let distance = wall?.distance ?? limit, blockedByActor = false;
+    let distance = wall?.distance ?? limit, blockedByActor = false, propHit = null;
     for (const actor of this.ctx.match.actors) {
       if (actor === shooter || !actor.alive || actor.team === shooter.team) continue;
       const p = actor.pos, height = actor.e?.h || 1.8;
       const hit = rayBoxContact(origin, dir, [p.x - .3, p.y + .15, p.z - .3], [p.x + .3, p.y + height, p.z + .3], distance);
       if (hit && hit.distance < distance) { distance = hit.distance; blockedByActor = true; }
     }
+    const physics = this.mapId === "hotel" ? this.ctx?.physics : null;
+    const hitProp = this._propHit || (this._propHit = { t: 0, body: null, nx: 0, ny: 0, nz: 0 });
+    if (physics?.raycastProps?.(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, distance, hitProp)) {
+      distance = hitProp.t;
+      blockedByActor = false;
+      propHit = hitProp;
+    }
     const point = origin.clone().addScaledVector(dir, distance);
-    this.ctx.fx.tracer?.(muzzle || origin, point);
+    if (drawTracer) this.ctx.fx.tracer?.(muzzle || origin, point);
+    if (propHit) {
+      const body = propHit.body;
+      const surf = body.mat === "soft" ? "fabric" : (body.mat || "wood");
+      const normal = origin.clone().set(propHit.nx, propHit.ny, propHit.nz);
+      this.ctx.fx?.impact?.(surf, point, normal);
+      if (soundState.count++ < 3) this.ctx.audio?.impact?.(surf, point);
+      const pellets = opts?.weapon?.pellets > 1 ? 0.55 : 1;
+      const baseImpulse = opts?.weapon?.impulse ?? WEAPON_IMPULSE[opts?.weapon?.id ?? opts?.weaponId] ?? 6;
+      const imp = baseImpulse * pellets * 6;
+      physics.impulse?.(body, point.x, point.y, point.z, dir.x * imp, dir.y * imp + imp * 0.15, dir.z * imp);
+      if (body.breakable) physics.breakProp?.(body, dir);
+      return;
+    }
     if (wall && wall.distance > 1e-5 && !blockedByActor) {
       const normal = origin.clone().set(wall.normal.x, wall.normal.y, wall.normal.z);
-      const floor = this.world.groundAt(point.x, point.z, point.y);
-      wallImpact(this.ctx.fx, wall.surface, point, normal, Number.isFinite(floor) ? floor : -1e9,
-        this.effectWorld, this.impactSurfaces);
-      this.ctx.audio.impact?.(wall.surface, point);
+      const nativeCol = this.mapId === "hotel" ? wall.collider?.nativeCol : null;
+      nativeCol?.onShot?.(point, normal, dir, shooter);
+      if (!nativeCol?.silent) {
+        const floor = this.world.groundAt(point.x, point.z, point.y);
+        wallImpact(this.ctx.fx, wall.surface, point, normal, Number.isFinite(floor) ? floor : -1e9,
+          this.effectWorld, this.impactSurfaces);
+        if (soundState.count++ < 3) this.ctx.audio.impact?.(wall.surface, point);
+      }
     }
   }
   damageFeedback(e) {
@@ -1130,6 +1230,10 @@ export class Engine extends EventTarget {
       state.dead = false;
       r.actor.pos.copy(state.pos);
       r.actor.yaw = state.yaw;
+      if (this.phase === "live" && this.mapId === "hotel") {
+        const h = p.sliding ? 0.95 : p.crouch ? 1.2 : 1.8;
+        this.ctx?.physics?.pushFrom?.(state.pos.x, state.pos.y, state.pos.y + h, state.pos.z, 0.4, vx, vz);
+      }
       r.rig.update(dt, state);
     }
   }
@@ -1161,7 +1265,11 @@ export class Engine extends EventTarget {
         dir = p.pos.clone().set(e.dx, e.dy, e.dz);
       this.feedback(() => this.ctx.audio.gunshot(e.weapon, pos));
       this.feedback(() => this.ctx.fx.muzzle?.(pos, dir, 1, true));
-      if (r) this.feedback(() => this.shotFeedback(r.actor, pos, dir, pos, this.specs?.find(w => w.id === e.weapon)?.range || 140));
+      if (r) this.feedback(() => this.shotFeedback(
+        r.actor, pos, dir, pos,
+        this.specs?.find(w => w.id === e.weapon)?.range || (e.weapon === "m200" ? 180 : 140),
+        { weaponId: e.weapon },
+      ));
     }
     if (e.type === "damage" && samePlayer(e.id, this.net.id)) {
       p.health = e.hp;
@@ -1207,7 +1315,8 @@ export class Engine extends EventTarget {
       this.pendingShots.length = 0;
       this.resetEnding();
       this.resetStairs();
-      this.ctx?.fx?.reset?.();
+      if (this.mapId === "hotel") this.resetHotelState();
+      else this.ctx?.fx?.reset?.();
       this.roundStarted = false;
       this.predicted = null;
       this.reloadRequest = null;
@@ -1224,7 +1333,10 @@ export class Engine extends EventTarget {
   }
   exit() {
     const wasActive = this.active;
+    const wasHotel = !this.mapId || this.mapId === "hotel";
     this.active = false;
+    this.mapId = null;
+    this.mapVersion = null;
     this.resetEnding();
     this.resetStairs();
     this.cancelDeployment();
@@ -1234,6 +1346,7 @@ export class Engine extends EventTarget {
     this.impactSurfaces = this.effectWorld = null;
     this.glass?.dispose();
     this.glass = null;
+    if (wasHotel) this.resetHotelState({ muteLounge: true });
     document.body.classList.remove("online-session");
     setTeamPerspective(document.body, null);
     resetTeamRadar(this.ctx.hud.map);

@@ -12,7 +12,7 @@ import { MapPicker } from './maps/map-picker.js';
 import { loadTrainingCatalog, loadTrainingMap } from './maps/training-catalog.js';
 import { prepareTrainingWorld } from './maps/training-world.js';
 import { ToyAccount } from "./toy-account.js";
-import { autoAuthorizeToyIdentity, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
+import { autoAuthorizeToyIdentity, isLocalDevSession, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
 import { MatchReportGate } from "./online-results.js";
 import { installToyMenus } from "./toy-menu.js";
@@ -26,6 +26,7 @@ import { ToyWeaponAccess, installWeaponGate } from "./toy-weapons.js";
 const net = new Connection();
 const engine = new Engine(net);
 const account = new ToyAccount();
+const localDev = isLocalDevSession({ account });
 const onlineKills = new OnlineKills(account);
 const reportGate = new MatchReportGate();
 const query = new URLSearchParams(location.search);
@@ -249,12 +250,14 @@ function releaseTraining() {
 async function startTraining() {
   const map = trainingPicker.selected;
   if (!map || trainingRequest || room || busy || identityAuthBusy) return;
-  label('training-status', '正在确认 B站登录状态并等待授权…');
-  try {
-    await authorizePlayer();
-  } catch (failure) {
-    label('training-status', failure.message);
-    return;
+  if (!localDev) {
+    label('training-status', '正在确认 B站登录状态并等待授权…');
+    try {
+      await authorizePlayer();
+    } catch (failure) {
+      label('training-status', failure.message);
+      return;
+    }
   }
   label('training-status', '');
   ctx.audio.init();
@@ -407,7 +410,10 @@ menus.cb.onResume = () => (engine.active ? resume() : originalResume());
 menus.cb.onQuit = () => {
   if (engine.active) return leave();
   try { originalQuit(); }
-  finally { releaseTraining(); }
+  finally {
+    releaseTraining();
+    engine.resetHotelState({ muteLounge: true });
+  }
 };
 menus.cb.onAgain = () => {
   if (engine.active) {
@@ -429,9 +435,9 @@ dragButton.innerHTML = "<b>拖动瞄准</b><em>当前窗口的备用操作</em>"
 menus.pages.pause.querySelector(".vnav").append(dragButton);
 const progression = installNativeProgress({ gh: engine.gh, account });
 installWeaponChallenges({ gh: engine.gh, progression });
-const access = new ToyWeaponAccess(account);
+const access = new ToyWeaponAccess(account, undefined, { localDev });
 onlineKills.progression = progression;
-const toyMenus = installToyMenus({ account, engine, progression, access });
+const toyMenus = installToyMenus({ account, engine, progression, access, localDev });
 installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize });
 void autoAuthorizeToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt })
   .catch(() => {});
@@ -489,7 +495,7 @@ async function authorizePlayer() {
     $('training-start').disabled = true;
   }
   try {
-    return await requireToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt });
+    return await requireToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt, localDev });
   } finally {
     identityAuthBusy = false;
     setJoinBusy();
@@ -503,6 +509,10 @@ async function openOnlineLobby() {
   if (room || engine.active) return openRoom();
   openRoom();
   visible("online-error", false);
+  if (localDev) {
+    status("本地开发模式（免 Toy 登录），可直接快速加入或创建房间。");
+    return;
+  }
   status("正在确认 B站登录状态并等待授权…");
   try {
     await authorizePlayer();
@@ -791,6 +801,7 @@ async function leave() {
   void account.flush();
   disposeRoomAdapters();
   engine.exit();
+  engine.resetHotelState({ muteLounge: true });
   toyMenus.render();
   room = null;
   roomGeometryReady = false;
@@ -967,7 +978,7 @@ net.addEventListener("event", ({ detail: e }) => {
     void setupRoomWorld(e, joinGeneration);
     renderRoom();
     const me = room.players.find((player) => player.id === net.id);
-    if (engine.active && me && reportGate.claim(room)) {
+    if (engine.active && me && (room.modeId !== "defusal" || room.modeState?.matchFinished) && reportGate.claim(room)) {
       const match = ctx.match;
       match.scores = room.scores;
       match.scoreLimit = room.scoreLimit || 40;

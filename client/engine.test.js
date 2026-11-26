@@ -746,3 +746,115 @@ test('a reliable lobby team change retires rigs whose viewer palette became inco
   assert.equal(engine.player.team, 1);
   assert.equal(engine.remotes.size, 0, 'do not keep the previous blue model until the next datagram');
 });
+
+test('online hotel shots and melee trigger prop physics and interactive shootables, while non-hotel maps skip hotel props', () => {
+  const { engine, p } = fixture();
+  engine.net.send = async () => {};
+  p.pos = new Vector3();
+  p.eye = new Vector3(0, 1.62, 0);
+  engine.gh = { G: { state: 'playing' } };
+  engine.mapId = 'hotel';
+  const calls = [];
+  const chair = { mat: 'wood', breakable: null };
+  const vase = { mat: 'ceramic', breakable: 'ceramic' };
+  let targetBody = chair;
+  engine.ctx.physics = {
+    raycastProps(_x, _y, _z, _dx, _dy, _dz, maxDist, out) {
+      if (!targetBody || maxDist < 2) return false;
+      Object.assign(out, { t: 1.5, body: targetBody, nx: 0, ny: 0, nz: 1 });
+      return true;
+    },
+    impulse(body, ...rest) { calls.push(['impulse', body, ...rest]); },
+    breakProp(body) { calls.push(['break', body]); },
+    propHit(pt, mat) { calls.push(['propHit', mat, pt.z]); },
+  };
+  engine.ctx.fx = { tracer: (_, end) => calls.push(['tracer', end.z]), impact: (surf) => calls.push(['fxImpact', surf]), smoke: () => calls.push(['smoke']) };
+  engine.ctx.audio = { impact: (surf) => calls.push(['audioImpact', surf]), propHit: (pt, mat) => calls.push(['propHit', mat, pt.z]) };
+
+  const bottle = { onShot: () => { bottle.off = true; calls.push(['onShot', 'bottle']); }, silent: true, off: false };
+  engine.world = new World([{ min: [-1, 0, -6], max: [1, 3, -5], surf: 'glass', nativeCol: bottle }, { min: [-2, 0, -10], max: [2, 3, -9], surf: 'concrete' }]);
+
+  const origin = new Vector3(0, 1.62, 0), dir = new Vector3(0, 0, -1);
+  engine.shotFeedback(p, origin, dir, origin, 140, { weaponId: 'ar' });
+  assert.equal(calls.find(c => c[0] === 'tracer')[1], -1.5, 'bullet stops visually at dynamic chair');
+  assert.deepEqual(calls.find(c => c[0] === 'impulse').slice(0, 2), ['impulse', chair]);
+  assert.ok(calls.some(c => c[0] === 'fxImpact' && c[1] === 'wood'));
+
+  calls.length = 0;
+  targetBody = vase;
+  engine.melee(p, dir);
+  assert.equal(calls.find(c => c[0] === 'impulse')[1], vase);
+  assert.deepEqual(calls.find(c => c[0] === 'break'), ['break', vase]);
+
+  calls.length = 0;
+  targetBody = null;
+  engine.shotFeedback(p, origin, dir, origin, 140, { weaponId: 'ar' });
+  assert.deepEqual(calls.filter(c => c[0] === 'onShot'), [['onShot', 'bottle']]);
+  assert.equal(calls.some(c => c[0] === 'audioImpact'), false, 'silent shootables do not double-play wall impact');
+
+  calls.length = 0;
+  engine.shotFeedback(p, origin, dir, origin, 140, { weaponId: 'ar' });
+  assert.equal(calls.find(c => c[0] === 'tracer')[1], -9, 'broken shootables no longer block subsequent cosmetic rays');
+
+  calls.length = 0;
+  targetBody = chair;
+  engine.mapId = 'sublevel-07';
+  engine.shotFeedback(p, origin, dir, origin, 140, { weaponId: 'ar' });
+  assert.equal(calls.some(c => c[0] === 'impulse'), false, 'GLTF maps must not hit hidden hotel props');
+});
+
+test('online hotel movement and remotes push dynamic props, and enter/round-start/exit reset hotel state', async () => {
+  const { engine, p, ars } = fixture();
+  const pushes = [], resets = [];
+  engine.ctx.physics = {
+    pushFrom: (...args) => pushes.push(args),
+    reset: () => resets.push('physics'),
+  };
+  engine.ctx.glass = { panes: [], reset: () => resets.push('glass'), intact: {}, shards: {} };
+  engine.ctx.fx = { reset: () => resets.push('fx') };
+  engine.ctx.audio = { ...engine.ctx.audio, lounge: { kill: () => resets.push('loungeKill') } };
+  engine.ctx.resetWorld = () => resets.push('resetWorld');
+  engine.gh = { G: { state: 'playing' }, three: {} };
+  engine.mapId = 'hotel';
+  engine.input.locked = true;
+  engine.update(1 / 60, ars);
+  assert.equal(pushes.length, 1, 'local player pushes hotel props while alive in live play');
+
+  engine.snapshots = [{ time: 1000, received: performance.now(), players: [{ id: 2, x: 1, y: 0, z: 2, vx: 3, vz: 0, yaw: 0, pitch: 0, alive: true, connected: true, weapon: 'ar', ground: true, reload: 0 }] }];
+  engine.remotes.set(2, { weapon: 'ar', actor: { pos: new Vector3(), yaw: 0 }, rig: { root: { visible: true, removeFromParent() {} }, setWeapon() {}, update() {} }, state: { pos: new Vector3() } });
+  Engine.prototype.renderRemotes.call(engine, 1 / 60);
+  assert.equal(pushes.length, 2, 'remote actors push hotel props on hotel');
+
+  resets.length = 0;
+  engine.applyEvent({ type: 'round-start' });
+  assert.deepEqual(resets, ['fx', 'physics', 'resetWorld'], 'new hotel online rounds refresh broken/moved props');
+
+  resets.length = 0;
+  const oldDocument = globalThis.document;
+  globalThis.document = {
+    body: { dataset: {}, classList: { add() {}, remove() {} } },
+    querySelector: () => ({ style: {} }),
+  };
+  try {
+    engine.ready = async () => {};
+    engine.controls = { abort() {} };
+    engine.input = { keys: new Set(), touchKeys: new Set(), unlock() {}, el: { addEventListener() {} } };
+    engine.ctx.match = { ...engine.ctx.match, k9: { clear() {} }, bots: [] };
+    engine.ctx.hud = { ...engine.ctx.hud, show() {}, menus: { go() {} }, map: { blips: [] } };
+    engine.ctx.arsenal = { slots: [{ def: { id: 'ar' } }], reset() {} };
+    engine.ctx.audio = { ...engine.ctx.audio, music: { menu() {} } };
+    engine.ctx.combat = {};
+    engine.original = { actors: [], bots: [], arsenal: {} };
+    p.reset = () => {};
+    engine.exit();
+    assert.equal(resets.includes('physics'), true);
+    assert.equal(resets.includes('resetWorld'), true);
+    assert.equal(resets.includes('loungeKill'), true);
+
+    resets.length = 0;
+    await engine.enter('ar');
+    assert.deepEqual(resets, ['fx', 'glass', 'physics', 'resetWorld', 'loungeKill', 'glass'], 'entering online mode clears prior single-player destruction');
+  } finally {
+    globalThis.document = oldDocument;
+  }
+});

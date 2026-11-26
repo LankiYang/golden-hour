@@ -110,7 +110,7 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/capabilities", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, game.Event{"version": 1, "targets": []string{"uid", "ip"}, "dualMatch": "any", "persistent": hub.BansPersistent()})
 	}))
-	assets, err := loadStatic(c.Root, c.Grayharbor)
+	assets, err := loadStatic(c.Root, c.Grayharbor, c.Dev && !c.RequireUID)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
 	}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoAuthorizeToyIdentity, requireToyIdentity } from "./toy-play-auth.js";
+import { autoAuthorizeToyIdentity, isLocalDevSession, requireToyIdentity } from "./toy-play-auth.js";
 
 test("startup requests Toy authorization once without waiting for game entry", async () => {
   const calls = [];
@@ -108,4 +108,23 @@ test("a failed authorization cannot create a reusable online identity", async ()
       return { authenticated: false, message: "B站登录状态已失效。" };
     },
   }), /登录状态已失效/);
+});
+
+test("local dev mode only activates on loopback with server-injected flag and never in Toy or remote origins", async () => {
+  const doc = (dataset) => ({ documentElement: { dataset } });
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1" }), location: { hostname: "127.0.0.1" } }), true);
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1" }), location: { hostname: "localhost" } }), true);
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({}), location: { hostname: "127.0.0.1" } }), false);
+  assert.equal(isLocalDevSession({ account: { isToy: true }, document: doc({ localDev: "1" }), location: { hostname: "127.0.0.1" } }), false);
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1" }), location: { hostname: "www.bilibilitoy.com" } }), false);
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1", apiOrigin: "https://156.225.18.250" }), location: { hostname: "127.0.0.1" } }), false);
+
+  let calls = 0;
+  const uid = await requireToyIdentity({
+    account: { isToy: false, onlineIdentityKey: null },
+    authorize: async () => { calls++; },
+    localDev: true,
+  });
+  assert.equal(uid, "");
+  assert.equal(calls, 0);
 });

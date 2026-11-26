@@ -129,7 +129,7 @@ export class World {
         if (this.seen[index] === this.queryId) continue;
         this.seen[index] = this.queryId;
         const box = this.colliders[index];
-        if (box.noRay) continue;
+        if (box.noRay || box.nativeCol?.off) continue;
         const contact = rayBoxContact(origin, dir, box.min, box.max, limit);
         if (contact && contact.distance < limit) {
           limit = contact.distance;

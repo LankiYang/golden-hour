@@ -7,9 +7,12 @@ const INITIAL = new Set(["ar", "pistol", "m200", "rpk"]);
 // Grants come only from a fresh official SDK response in the current session.
 // Saved booleans, clicked links and cloud loadouts never grant weapon access.
 export class ToyWeaponAccess extends EventTarget {
-  constructor(account, campaign = WEAPON_CAMPAIGN) {
-    super(); this.account = account; this.campaign = campaign; this.generation = 0;
-    this.state = Object.freeze({ status: "idle", unlocked: false, message: "关注作者并为宣传视频点赞、投币、收藏，可解锁 VESPER 9 与 M12。" });
+  constructor(account, campaign = WEAPON_CAMPAIGN, { localDev = false } = {}) {
+    super(); this.account = account; this.campaign = campaign; this.generation = 0; this._localDev = !!(localDev && !account?.isToy);
+    this.state = this._localDev
+      ? Object.freeze({ status: "unlocked", unlocked: true, following: true, liked: true, coined: true, favorited: true, author: true, message: "本地开发模式已解锁全部武器供试玩测试。" })
+      : Object.freeze({ status: "idle", unlocked: false, message: "关注作者并为宣传视频点赞、投币、收藏，可解锁 VESPER 9 与 M12。" });
+    if (this._localDev) return;
     let previous = account.state.status;
     account.addEventListener("change", () => {
       const status = account.state.status;

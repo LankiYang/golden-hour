@@ -1,6 +1,6 @@
 // Extend the native menu controller, rather than putting another overlay over
 // the game's keyboard/touch navigation and pause lifecycle.
-export function installToyMenus({ account, engine, progression, access }) {
+export function installToyMenus({ account, engine, progression, access, localDev = false }) {
   const { ctx } = engine;
   const menus = ctx.hud.menus;
   let returnPage = "main", attempted = false, authorization = null, rankBusy = false;
@@ -56,16 +56,16 @@ export function installToyMenus({ account, engine, progression, access }) {
     const name = account.playerName;
     engine.player.name = name;
     setText("[data-toy-name]", name);
-    setText("[data-toy-summary]", state.authenticated ? `Toy 身份 · 累计 ${state.total} 击杀` : "尚未登录 · 暂不能开始游戏");
+    setText("[data-toy-summary]", state.authenticated ? `Toy 身份 · 累计 ${state.total} 击杀` : localDev ? "本地开发模式 · 免登录试玩" : "尚未登录 · 暂不能开始游戏");
     for (const mode of ["total", "online", "training"]) setText(`[data-toy-${mode}]`, String(state[mode] || 0));
-    setText("#toy-account-status", state.message || (state.authenticated ? "已读取 Toy 身份。" : "开始游戏前需要登录并授权 B站身份。"));
+    setText("#toy-account-status", localDev ? "本地开发模式，可直接进入单人训练或本地联机测试。" : state.message || (state.authenticated ? "已读取 Toy 身份。" : "开始游戏前需要登录并授权 B站身份。"));
     for (const button of menus.root.querySelectorAll('[data-act="toy-authorize"]')) button.disabled = authorization !== null || engine.active;
     for (const button of menus.root.querySelectorAll('[data-act="toy-sync"]')) button.disabled = !state.authenticated || state.sync === "syncing";
-    setText("#pcard .pc-k", (account.isToy ? "TOY 干员 · " : "干员档案 · ") + name);
+    setText("#pcard .pc-k", (account.isToy ? "TOY 干员 · " : localDev ? "本地测试 · " : "干员档案 · ") + name);
     const card = menus.pages.main.querySelector("#pcard");
     if (card && profile.parentNode !== card) card.append(profile);
     const labels = { loading: "正在恢复云档…", pending: "成长进度待同步", synced: "成长云档已同步", readonly: "当前环境只读", error: "云档同步失败" };
-    setText("[data-toy-save-state]", state.authenticated ? (state.sync === "error" ? "云档同步失败，请重试" : labels[state.progressSync] || "正在读取成长云档…") : "未登录 · 云档未同步");
+    setText("[data-toy-save-state]", state.authenticated ? (state.sync === "error" ? "云档同步失败，请重试" : labels[state.progressSync] || "正在读取成长云档…") : localDev ? "本地开发 · 免登录试玩" : "未登录 · 云档未同步");
     const button = profile.querySelector("button");
     button.hidden = !account.isToy;
     button.textContent = state.authenticated ? "同步云档" : "同步 B站身份";
