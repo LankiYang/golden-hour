@@ -2,7 +2,7 @@
 
 基于酒店 3D 原型，新增 Go 房间制团队死斗，优先使用原生 WebTransport / HTTP/3；不支持或建链失败时自动切换 WebRTC DataChannel。服务端决定玩家位置、命中、伤害、弹药、重生与比分。
 
-文档：[交接说明](HANDOFF.md) · [迭代记录](CHANGELOG.md) · [Toy 运行与发布](docs/toy.md) · [服务器运维](docs/server.md) · [联机协议](docs/protocol.md) · [性能记录](docs/performance.md)。
+文档：[交接说明](HANDOFF.md) · [迭代记录](CHANGELOG.md) · [Toy 运行与发布](docs/toy.md) · [服务器运维](docs/server.md) · [玩家封禁](docs/moderation.md) · [联机协议](docs/protocol.md) · [性能记录](docs/performance.md)。
 
 ## 本地试玩
 

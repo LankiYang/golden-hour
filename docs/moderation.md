@@ -1,14 +1,42 @@
 # 玩家封禁操作手册
 
-本手册支持**账号 UID、单个 IP、UID + IP 双重封禁**，以及查询、踢出、限时封禁和解除封禁。日常封禁通过后台即时生效，不需要重启游戏。
+本手册支持**账号 UID、单个 IP、UID + IP 双重封禁**，以及查询、踢出、限时封禁和解除封禁。日常封禁通过后台即时生效，**不需要重启游戏服务**。
 
-> 正式服已支持 UID/IP 双封和在线玩家查询。战斗复核需要额外更新 Go 服务和 `ops/moderate.py`。旧 JSON 封禁数组可继续读取，真实 UID/IP 与操作记录仅保留在服务器私密目录。
+> 正式服当前版本（`b6e166a`）已支持 UID/IP 双封、在线玩家查询、即时踢出与私密回执落盘；战斗复核（`evidence`）需要额外部署新 Go 服务和配套 `ops/moderate.py`（未升级前查 `evidence` 会返回 HTTP 404）。旧 JSON 封禁数组可继续读取，真实 UID/IP、回执与操作记录仅保留在服务器私密目录，**禁止提交到仓库、skill 或聊天文档**。
 
-## 1. 登录与准备（每次连接后一次）
+## 0. 标准封禁处理清单（运维速查）
 
-从维护机使用已经核验的 SSH 主机记录登录宁波。沿用 [服务器连接说明](server.md#日常只读检查)；不要把密码、私钥或后台令牌写进命令、文档和 Git。
+1. **公网房间初筛（只读，无需 SSH）**：先查公开目录确认目标呼号是否在某房间当房主或在线，评估同房正常玩家人数：
+   ```sh
+   curl -sS https://156.225.18.250/api/rooms
+   ```
+2. **远程免密查询真人列表**：确认同 IP 下是否还有其他正常玩家，拿到目标真实 `uid` 与 `ip`：
+   ```sh
+   ssh ningbo "python3 /opt/golden-hour/app/ops/moderate.py --local-insecure players"
+   ```
+3. **判断封禁粒度（勿直接一律双封）**：
+   - **仅封账号（`--uid`）**：玩家举报个人违规、未观察到换号刷房脚本、或来源疑似共享出口（校园网 / 运营商 NAT / VPN）时，**仅封 `--uid`**。
+   - **UID + IP 双封（`--uid` + `--ip`）**：确认存在批量脚本 / 换号绕过行为，且 `players` 中已核实没有同 IP 无辜玩家时，再加封 `--ip`。
+   - 参数边界：`--scope both|uid|ip` **只能**搭配 `--name-contains` 使用；手工传 `--uid`（与可选 `--ip`）时**不要**传 `--scope`。
+4. **先 Dry-Run 预览，再 `--apply` + `--receipt` 落盘**：
+   ```sh
+   # 先预览请求内容（不加 --apply 不会写入或踢人）
+   ssh ningbo "python3 /opt/golden-hour/app/ops/moderate.py --local-insecure ban --uid 'ACCOUNT_UID' --reason '封禁原因'"
 
-在**游戏服务器内**执行：
+   # 确认目标无误后执行永久封禁，并保存 600 权限私密回执（路径必须尚不存在）
+   ssh ningbo "python3 /opt/golden-hour/app/ops/moderate.py --local-insecure ban --uid 'ACCOUNT_UID' --reason '封禁原因' --apply --receipt /root/ban-\$(date +%Y%m%d-%H%M%S).json"
+   ```
+5. **封后即时验收（零中断确认）**：
+   - 核对执行输出中 `"state": "applied"`；
+   - 再查 `players --name-contains '<昵称>'` 应为空数组 `[]`；
+   - 再查 `https://156.225.18.250/api/rooms`，确认目标已移出房间（若原为房主，房主已自动转移给同房其他真人，其余玩家对局继续运行）；
+   - 再查 `bans` 确认目标 `uid`（与可选 `ip`）已持久化写入，永久封禁的 `until` 为 `0001-01-01T00:00:00Z`。
+
+## 1. 登录与准备（免密配置或交互登录后使用）
+
+从维护机使用已经核验的 SSH 主机记录登录宁波（ED25519 主机指纹 `SHA256:L+eQOA77q2QJc2SAw0D+1ANiaxRrVuqpNb5w1ihtO+4`，见[服务器连接说明](server.md#日常只读检查)）；**不要把密码、SSH 私钥或后台令牌写进命令、skill、文档和 Git**。如果某台维护机首次通过 root 口令授权免密公钥，完成后应在云厂商控制台轮换口令。
+
+已配置 `~/.ssh/config`（`Host ningbo` → `114.66.0.56:22`、`User root`、`IdentityFile ~/.ssh/id_ed25519`）与 `~/.ssh/known_hosts` 的维护机，可直接从本机单条执行 `ssh ningbo 'python3 /opt/golden-hour/app/ops/moderate.py --local-insecure ...'`；若交互登录**游戏服务器内**操作，可先定义便捷函数：
 
 ```sh
 # 使用支持 TLS 1.3 的 Python 3，无第三方依赖；凭据仅在服务器读取。
