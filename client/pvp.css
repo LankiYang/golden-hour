@@ -442,13 +442,6 @@ body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
   text-align: left;
   cursor: pointer;
 }
-#online-map { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-@media (max-width: 700px) and (orientation: portrait) {
-  body.compact-menu #ui #online-map { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  body.compact-menu #ui #online-map .map-card { height: 56px; min-height: 52px; padding: 5px; }
-  body.compact-menu #ui #online-map .map-card b { font-size: 12px; }
-  body.compact-menu #ui #online-map .map-card small { display: none; }
-}
 #pg-training .map-card { height: clamp(86px, 21vh, 210px); }
 .map-card img,
 .map-card::before {
