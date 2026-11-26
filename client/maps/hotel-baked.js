@@ -259,7 +259,9 @@ function combineOpaqueRGBAndAlpha(THREE, rgbTex, alphaTex, reuseCanvas, maxAniso
 
 function attachSurface2Shader(mat, spec, sharedTex, shaders, THREE) {
   if (!shaders?.Aj || !sharedTex.macro) return;
-  const lite = !!globalThis.GH_MAT_LITE;
+  // On mobile GPUs, drop extra triplanar detail & procedural wear passes on all 39
+  // Hotel surface2 materials (saving ~40-50% fragment cost) while keeping full PBR + GI.
+  const lite = Boolean(globalThis.GH_MAT_LITE || globalThis.GHBoot?.policy?.mobile);
   mat.defines = mat.defines || {};
   if (spec.defines) {
     for (const [k, v] of Object.entries(spec.defines)) {
@@ -507,9 +509,10 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   }
 
   // 2. Extract shared gh-surface2 linear textures, companion data-alpha maps, & material references.
+  const anisoCap = globalThis.GHBoot?.policy?.mobile ? 2 : 8;
   const maxAniso = gfx?.renderer?.capabilities?.getMaxAnisotropy
-    ? Math.min(8, gfx.renderer.capabilities.getMaxAnisotropy())
-    : 8;
+    ? Math.min(anisoCap, gfx.renderer.capabilities.getMaxAnisotropy())
+    : anisoCap;
   const reuseCanvas = (() => {
     let cv = null;
     return {

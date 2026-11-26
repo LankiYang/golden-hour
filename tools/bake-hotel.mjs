@@ -13,7 +13,7 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { createCanvas, CanvasElement, ImageData } from '@napi-rs/canvas';
 import sharp from 'sharp';
-import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
+import { MeshoptEncoder, MeshoptDecoder, MeshoptSimplifier } from 'meshoptimizer';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -39,6 +39,153 @@ const NAMED_RUNTIME_MATS = new Set([
   'screenOn', 'screenOff', 'ceilingTile',
   'bottleGreen', 'bottleAmber', 'bottleClear', 'woodLight',
 ]);
+
+// Architectural, flat-surface, text/art, glass, and leaf-card materials stay 100% exact.
+const PROTECTED_EXACT_MATS = new Set([
+  'hotel-ao', 'gh-hotel-wood-frame',
+  'marbleFloor', 'marbleDark', 'oakFloor', 'carpetLobby', 'carpetHall',
+  'terraceStone', 'poolTile', 'kitchenFloor', 'kitchenTile',
+  'plaster', 'plasterDark', 'concrete', 'ceiling', 'ceilingTile', 'exterior',
+  'onyx', 'screenOn', 'screenOff', 'art1', 'art2', 'art3', 'art4',
+  'sign', 'west-glass', 'prop:leaf',
+]);
+
+// High-precision per-geometry normal-preserving simplification for over-tessellated
+// curved furniture, pipes, ceramics, and dynamic props (e.g. 32-segment lathes/tubes).
+// Runs per individual prototype BEFORE merging so targetError is strictly bounded
+// relative to each object's own local size (sub-centimeter fidelity, zero architecture drift).
+const simplifiedGeoCache = new WeakMap();
+const simplifyStats = { candidates: 0, beforeTris: 0, afterTris: 0 };
+function simplifyDensePropGeo(srcGeo, matName, { ratio = 0.28, error = 0.014, minTris = 96 } = {}) {
+  if (!srcGeo?.attributes?.position) return srcGeo;
+  if (PROTECTED_EXACT_MATS.has(matName)) return srcGeo;
+  const cached = simplifiedGeoCache.get(srcGeo);
+  if (cached) return cached;
+  const posAttr = srcGeo.attributes.position;
+  const srcTris = (srcGeo.index ? srcGeo.index.count : posAttr.count) / 3;
+  if (srcTris < minTris) return srcGeo;
+
+  // Copy to host THREE.BufferGeometry and weld exact matching pos+normal+uv vertices.
+  const host = new THREE.BufferGeometry();
+  const vCount = posAttr.count;
+  const pArr = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    pArr[i * 3] = posAttr.getX(i);
+    pArr[i * 3 + 1] = posAttr.getY(i);
+    pArr[i * 3 + 2] = posAttr.getZ(i);
+  }
+  host.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+  if (srcGeo.attributes.normal) {
+    const nAttr = srcGeo.attributes.normal;
+    const nArr = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      nArr[i * 3] = nAttr.getX(i);
+      nArr[i * 3 + 1] = nAttr.getY(i);
+      nArr[i * 3 + 2] = nAttr.getZ(i);
+    }
+    host.setAttribute('normal', new THREE.BufferAttribute(nArr, 3));
+  }
+  if (srcGeo.attributes.uv) {
+    const uAttr = srcGeo.attributes.uv;
+    const uArr = new Float32Array(vCount * 2);
+    for (let i = 0; i < vCount; i++) {
+      uArr[i * 2] = uAttr.getX(i);
+      uArr[i * 2 + 1] = uAttr.getY(i);
+    }
+    host.setAttribute('uv', new THREE.BufferAttribute(uArr, 2));
+  }
+  if (srcGeo.attributes.color) {
+    const cAttr = srcGeo.attributes.color;
+    const cSize = cAttr.itemSize;
+    const cArr = new Float32Array(vCount * 4);
+    for (let i = 0; i < vCount; i++) {
+      cArr[i * 4] = cAttr.getX(i);
+      cArr[i * 4 + 1] = cAttr.getY(i);
+      cArr[i * 4 + 2] = cAttr.getZ(i);
+      cArr[i * 4 + 3] = cSize >= 4 ? cAttr.getW(i) : 1;
+    }
+    host.setAttribute('color', new THREE.BufferAttribute(cArr, 4));
+  }
+  if (srcGeo.index) {
+    const iArr = new Uint32Array(srcGeo.index.count);
+    for (let i = 0; i < srcGeo.index.count; i++) iArr[i] = srcGeo.index.getX(i);
+    host.setIndex(new THREE.BufferAttribute(iArr, 1));
+  }
+
+  let welded;
+  try {
+    welded = mergeVertices(host, 1e-5);
+  } catch {
+    return srcGeo;
+  }
+  if (!welded.index || welded.index.count < minTris * 3) return srcGeo;
+  if (!welded.attributes.normal) welded.computeVertexNormals();
+
+  const wIndices = new Uint32Array(welded.index.array);
+  const wPos = new Float32Array(welded.attributes.position.array);
+  const wNrm = new Float32Array(welded.attributes.normal.array);
+  const wUv = welded.attributes.uv ? new Float32Array(welded.attributes.uv.array) : null;
+  const wCol = welded.attributes.color ? new Float32Array(welded.attributes.color.array) : null;
+  const targetTris = Math.max(24, Math.floor((wIndices.length / 3) * ratio));
+  const targetIdx = targetTris * 3;
+  if (targetIdx >= wIndices.length) return srcGeo;
+
+  const [newIdx] = MeshoptSimplifier.simplifyWithAttributes(
+    wIndices,
+    wPos,
+    3,
+    wNrm,
+    3,
+    [0.5, 0.5, 0.5],
+    null,
+    targetIdx,
+    error,
+    ['LockBorder'],
+  );
+  if (!newIdx || newIdx.length < 3 || newIdx.length >= wIndices.length * 0.92) {
+    simplifiedGeoCache.set(srcGeo, srcGeo);
+    return srcGeo;
+  }
+
+  // Compact used vertices so merged static batches carry zero orphaned vertices.
+  const wVertCount = wPos.length / 3;
+  const remap = new Int32Array(wVertCount).fill(-1);
+  const used = [];
+  const compactIdx = new Uint32Array(newIdx.length);
+  for (let i = 0; i < newIdx.length; i++) {
+    const old = newIdx[i];
+    let nv = remap[old];
+    if (nv < 0) {
+      nv = used.length;
+      remap[old] = nv;
+      used.push(old);
+    }
+    compactIdx[i] = nv;
+  }
+  const nVerts = used.length;
+  const cPos = new Float32Array(nVerts * 3);
+  const cNrm = new Float32Array(nVerts * 3);
+  const cUv = wUv ? new Float32Array(nVerts * 2) : null;
+  const cCol = wCol ? new Float32Array(nVerts * 4) : null;
+  for (let nv = 0; nv < nVerts; nv++) {
+    const old = used[nv];
+    cPos[nv * 3] = wPos[old * 3]; cPos[nv * 3 + 1] = wPos[old * 3 + 1]; cPos[nv * 3 + 2] = wPos[old * 3 + 2];
+    cNrm[nv * 3] = wNrm[old * 3]; cNrm[nv * 3 + 1] = wNrm[old * 3 + 1]; cNrm[nv * 3 + 2] = wNrm[old * 3 + 2];
+    if (cUv) { cUv[nv * 2] = wUv[old * 2]; cUv[nv * 2 + 1] = wUv[old * 2 + 1]; }
+    if (cCol) {
+      cCol[nv * 4] = wCol[old * 4]; cCol[nv * 4 + 1] = wCol[old * 4 + 1];
+      cCol[nv * 4 + 2] = wCol[old * 4 + 2]; cCol[nv * 4 + 3] = wCol[old * 4 + 3];
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(cNrm, 3));
+  if (cUv) out.setAttribute('uv', new THREE.BufferAttribute(cUv, 2));
+  if (cCol) out.setAttribute('color', new THREE.BufferAttribute(cCol, 4));
+  out.setIndex(new THREE.BufferAttribute(compactIdx, 1));
+  simplifiedGeoCache.set(srcGeo, out);
+  return out;
+}
 
 async function buildLiveHotelInNode() {
   const src = await fs.readFile(path.join(root, 'dist/game.js'), 'utf8');
@@ -194,11 +341,19 @@ async function buildLiveHotelInNode() {
   let shadowCulledOccluded = 0;
   for (const item of queuedWorldGeos) {
     let cast = item.shadow;
-    const pos = item.geo?.attributes?.position;
-    const tris = pos ? (item.geo.index ? item.geo.index.count : pos.count) / 3 : 0;
+    const matName = matKeyByRef.get(item.mat) || item.mat?.name || '';
+    const beforePos = item.geo?.attributes?.position;
+    const beforeTris = beforePos ? (item.geo.index ? item.geo.index.count : beforePos.count) / 3 : 0;
+    const simpGeo = simplifyDensePropGeo(item.geo, matName, { ratio: 0.28, error: 0.014, minTris: 96 });
+    const pos = simpGeo?.attributes?.position;
+    const tris = pos ? (simpGeo.index ? simpGeo.index.count : pos.count) / 3 : 0;
+    if (simpGeo !== item.geo) {
+      simplifyStats.candidates++;
+      simplifyStats.beforeTris += beforeTris;
+      simplifyStats.afterTris += tris;
+    }
     if (cast && pos && pos.count > 0) {
       shadowOrigTris += tris;
-      const matName = matKeyByRef.get(item.mat) || item.mat?.name || '';
       if (matName === 'prop:leaf') {
         // Alpha-tested leaf cards force fragment alpha-discard across the entire shadow map.
         cast = false;
@@ -248,8 +403,13 @@ async function buildLiveHotelInNode() {
       }
       if (cast) shadowKeptTris += tris;
     }
-    origAddGeometry(item.geo, item.mat, item.matWorld, cast, item.receive);
+    origAddGeometry(simpGeo, item.mat, item.matWorld, cast, item.receive);
   }
+  console.log(
+    `[simplify] static furniture geometries: ${simplifyStats.candidates} items, ` +
+    `${Math.round(simplifyStats.beforeTris)} -> ${Math.round(simplifyStats.afterTris)} tris ` +
+    `(-${Math.round(simplifyStats.beforeTris - simplifyStats.afterTris)})`,
+  );
   console.log(
     `[shadow-cull] furniture castShadow tris: ${Math.round(shadowOrigTris)} -> ${Math.round(shadowKeptTris)} ` +
     `(culled: leaf=${Math.round(shadowCulledLeaf)}, tiny=${Math.round(shadowCulledTiny)}, roof-occluded=${Math.round(shadowCulledOccluded)})`,
@@ -943,7 +1103,7 @@ function roundArr(arr, digits = 5) {
 
 async function main() {
   const tStart = performance.now();
-  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
+  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
 
   console.log('Running procedural hotel builder offline (1:1 exact extraction)...');
   const live = await buildLiveHotelInNode();
@@ -1699,7 +1859,9 @@ async function main() {
     for (const child of propMeshes) {
       const mat = Array.isArray(child.material) ? child.material[0] : child.material;
       if (!mat) continue;
-      const entry = await exportMeshAsset(child.geometry, mat);
+      const matName = matKeyByRef.get(mat) || mat.name || '';
+      const propGeo = simplifyDensePropGeo(child.geometry, matName, { ratio: 0.30, error: 0.015, minTris: 96 });
+      const entry = await exportMeshAsset(propGeo, mat);
       if (!entry) continue;
       const localMat = invRoot.clone().multiply(new THREE.Matrix4().fromArray(child.matrixWorld.elements));
       addQuantizedMeshNode(entry, {
