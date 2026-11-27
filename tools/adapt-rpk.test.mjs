@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptRPK, adaptRPKChallenges, challengeMarker, marker } from './adapt-rpk.mjs';
+import fs from 'node:fs';
+import { adaptRPK, adaptRPKChallenges, challengeMarker, marker, preserveLegacyObsidian } from './adapt-rpk.mjs';
 
 test('RPK adaptation adds the weapon, attachment catalog and renderer hooks once', () => {
   const source = [
@@ -15,7 +16,7 @@ test('RPK adaptation adds the weapon, attachment catalog and renderer hooks once
     'm200Art:{camo:xl,project:Rc,build:Zi,stats:Dg}',
     'pistol:"Striker-fired sidearm. Always on your hip.",m200:"栓动狙击步枪，适合架住远端通道。"}',
     'Lg={optic:{},muzzle:{},underbarrel:{},magazine:{},stock:{}},vu={m200:{optic:["m200scope","m200prism","m200long"],muzzle:["none","m200quiet","m200brake"],underbarrel:["m200bipod","m200fold","m200light"],magazine:["std","m200ext","m200fast"],stock:["std","m200stocklight","m200padded"]}}',
-    'function s5(o,t){let e=yr.find(r=>r.id===t);return{done:!!e}}',
+    'function s5(o,t){let e=yr.find(r=>r.id===t);if(e.need.allGold){let ghGoldRoster=o==="m200"?Ol:Ol.filter(l=>l!=="m200"),r=ghGoldRoster.filter(l=>o2(l,"gold")).length;return{done:r===ghGoldRoster.length,t:r/ghGoldRoster.length,text:`GOLD ON ${r}/${ghGoldRoster.length} WEAPONS`}}return{done:!!e}}',
     'function Zi(o){let t={};for(let e of R1){let s=vu[o][e]||[];s.length?s.includes(t[e])||(t[e]=s[0]):delete t[e]}return(!yr.some(e=>e.id===t.camo)||!o2(o,t.camo))&&(t.camo="factory"),t}',
     'for(let o of Ol)mi.weapons[o]={kills:0,headshots:0,...mi.weapons[o]||{}};',
     'globalThis.GHProgress={readProfile:()=>mi}',
@@ -35,6 +36,7 @@ test('RPK adaptation adds the weapon, attachment catalog and renderer hooks once
   assert.ok(adapted.includes('savedProfileAtStartup:'));
   assert.ok(adapted.includes('if(c){let q=mi.weapons[w]'));
   assert.ok(adapted.includes('rpk75'));
+  assert.ok(adapted.includes('let ghGoldRoster=o==="m200"?["ar","smg","shotgun","pistol","m200"]:["ar","smg","shotgun","pistol"].includes(o)?["ar","smg","shotgun","pistol"]:Ol'));
   assert.equal(adaptRPK(adapted), adapted);
 });
 
@@ -54,4 +56,48 @@ test('the existing RPK-only bundle migrates to all-weapon attachment challenges'
   assert.ok(adapted.includes('GHWeaponChallenges.sanitize(o,t)'));
   assert.ok(adapted.includes('savedProfileAtStartup:'));
   assert.equal(adaptRPKChallenges(adapted), adapted);
+});
+
+test('shipped dist/game.js preserves legacy Obsidian unlocks on original 4 weapons and M200 after adding RPK', () => {
+  const gameSource = fs.readFileSync(new URL('../dist/game.js', import.meta.url), 'utf8');
+  assert.equal(preserveLegacyObsidian(gameSource), gameSource, 'dist/game.js must have legacy Obsidian preservation applied');
+
+  const yrStart = gameSource.indexOf('yr=[{id:"factory"');
+  const olEnd = gameSource.indexOf(',Gw=', yrStart);
+  const s5Start = gameSource.indexOf('function s5(o,t){');
+  const o2End = gameSource.indexOf('function yI(', s5Start);
+  assert.ok(yrStart > 0 && olEnd > yrStart && s5Start > 0 && o2End > s5Start);
+
+  const evaluator = new Function(
+    'mi',
+    `const ${gameSource.slice(yrStart, olEnd)};${gameSource.slice(s5Start, o2End)};return { s5, o2, Ol };`,
+  );
+
+  // 1. Veteran with Gold on original 4 weapons (0 kills on m200 & rpk) keeps Obsidian on all 4.
+  const gold = { kills: 150, headshots: 30 };
+  const zero = { kills: 0, headshots: 0 };
+  const original4 = evaluator({
+    weapons: { ar: gold, smg: gold, shotgun: gold, pistol: gold, m200: zero, rpk: zero },
+  });
+  for (const weapon of ['ar', 'smg', 'shotgun', 'pistol']) {
+    const res = original4.s5(weapon, 'obsidian');
+    assert.equal(res.done, true, `${weapon} must keep Obsidian with 4/4 original Gold`);
+    assert.equal(res.text, 'GOLD ON 4/4 WEAPONS');
+  }
+  assert.equal(original4.s5('m200', 'obsidian').done, false);
+  assert.equal(original4.s5('m200', 'obsidian').text, 'GOLD ON 4/5 WEAPONS');
+
+  // 2. Veteran with Gold on original 4 + M200 (0 kills on rpk) keeps Obsidian on M200 too.
+  const preRpk5 = evaluator({
+    weapons: { ar: gold, smg: gold, shotgun: gold, pistol: gold, m200: gold, rpk: zero },
+  });
+  assert.equal(preRpk5.s5('m200', 'obsidian').done, true, 'm200 must keep Obsidian with 5/5 pre-RPK Gold');
+  assert.equal(preRpk5.s5('m200', 'obsidian').text, 'GOLD ON 5/5 WEAPONS');
+
+  // 3. Missing one original weapon's Gold cannot be bypassed by RPK Gold.
+  const missingPistol = evaluator({
+    weapons: { ar: gold, smg: gold, shotgun: gold, pistol: zero, m200: gold, rpk: gold },
+  });
+  assert.equal(missingPistol.s5('ar', 'obsidian').done, false);
+  assert.equal(missingPistol.s5('ar', 'obsidian').text, 'GOLD ON 3/4 WEAPONS');
 });

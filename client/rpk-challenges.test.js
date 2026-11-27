@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyProfile } from "./progress-ledger.js";
 import {
+  installWeaponChallenges,
   rpkCamoStatus, rpkChallengeCatalog, rpkAttachmentStatus,
   sanitizeWeaponBuild, weaponAttachmentStatus, weaponChallengeCatalog,
 } from "./rpk-challenges.js";
@@ -70,4 +71,73 @@ test("RPK camo challenges retain combined progress requirements", () => {
   assert.equal(rpkCamoStatus(profile, "obsidian").done, false, "the player must unlock all weapon attachments first");
   profile.allAttachmentsUnlocked = true;
   assert.equal(rpkCamoStatus(profile, "obsidian").done, true);
+});
+
+test("gunsmith UI honors veteran allAttachmentsUnlocked during render and attachment pick", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      return { tag, className: "", textContent: "", removed: false, remove() { this.removed = true; } };
+    },
+  };
+  try {
+    const profile = emptyProfile();
+    const classes = new Set();
+    let detailEl = null;
+    const eqd = { textContent: "" };
+    const button = {
+      dataset: { id: "suppressor" },
+      attrs: {},
+      classList: {
+        contains: name => classes.has(name),
+        remove: name => classes.delete(name),
+        toggle(name, force) { force ? classes.add(name) : classes.delete(name); },
+      },
+      setAttribute(name, value) { this.attrs[name] = value; },
+      querySelector(sel) {
+        if (sel === ".gh-challenge") return detailEl;
+        if (sel === ".on-n") return { textContent: "消音器" };
+        if (sel === ".eqd") return eqd;
+        return null;
+      },
+      append(node) { detailEl = node; },
+    };
+    const picked = [], sounds = [], confirms = [];
+    const menus = {
+      page: "gunsmith",
+      gs: { w: "ar", mode: "att" },
+      cb: { sound(name) { sounds.push(name); } },
+      pages: { gunsmith: { querySelector: () => ({ querySelectorAll: () => [button] }) } },
+      _gsRender() {},
+      _gsPick(id) { picked.push(id); },
+      _gsConfirm(msg) { confirms.push(msg); },
+    };
+    let saved = { primary: "ar", builds: { ar: {}, smg: {}, shotgun: {}, pistol: {}, m200: {}, rpk: {} } };
+    const bridge = {
+      readProfile: () => profile,
+      readLoadout: () => saved,
+      writeLoadout(next) { saved = next; },
+    };
+    installWeaponChallenges({ gh: { debug: { ctx: { hud: { menus } } } }, progression: {}, bridge });
+
+    // Fresh player: locked in UI and blocked on click.
+    assert.equal(classes.has("gh-locked"), true);
+    assert.equal(eqd.textContent, "LOCKED");
+    assert.ok(detailEl && detailEl.textContent.includes("解锁挑战"));
+    menus._gsPick("suppressor");
+    assert.deepEqual(picked, []);
+    assert.deepEqual(sounds, ["error"]);
+    assert.equal(confirms.length, 1);
+
+    // Veteran player: unlocked in UI and allowed on click.
+    profile.allAttachmentsUnlocked = true;
+    menus._gsRender(false);
+    assert.equal(classes.has("gh-locked"), false);
+    assert.equal(eqd.textContent, "UNLOCKED");
+    assert.equal(detailEl.removed, true);
+    menus._gsPick("suppressor");
+    assert.deepEqual(picked, ["suppressor"]);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { decodeOperators } from '../client/startup-geometry.js';
+import { parseStartupPackHeader } from '../client/startup-pack.js';
 
 export const marker = '/* golden-hour-rpk-v1 */';
 export const challengeMarker = '/* golden-hour-weapon-challenges-v3 */';
@@ -94,8 +95,23 @@ function addAttachments(source) {
     'm200:{optic:["m200scope","m200prism","m200long"],muzzle:["none","m200quiet","m200brake"],underbarrel:["m200bipod","m200fold","m200light"],magazine:["std","m200ext","m200fast"],stock:["std","m200stocklight","m200padded"]},rpk:{' + config + '}');
 }
 
+const legacyObsidianBefore = 'let ghGoldRoster=o==="m200"?Ol:Ol.filter(l=>l!=="m200"),r=ghGoldRoster.filter(l=>o2(l,"gold")).length;';
+const legacyObsidianAfter = 'let ghGoldRoster=o==="m200"?["ar","smg","shotgun","pistol","m200"]:["ar","smg","shotgun","pistol"].includes(o)?["ar","smg","shotgun","pistol"]:Ol,r=ghGoldRoster.filter(l=>o2(l,"gold")).length;';
+
+export function preserveLegacyObsidian(source) {
+  if (source.includes(legacyObsidianAfter)) return source;
+  if (source.includes(legacyObsidianBefore)) return replaceOnce(source, legacyObsidianBefore, legacyObsidianAfter);
+  const original = 'let r=Ol.filter(l=>o2(l,"gold")).length;return{done:r===Ol.length,t:r/Ol.length,text:`GOLD ON ${r}/${Ol.length} WEAPONS`}';
+  if (source.includes(original)) {
+    return replaceOnce(source, original,
+      `${legacyObsidianAfter}return{done:r===ghGoldRoster.length,t:r/ghGoldRoster.length,text:\`GOLD ON \${r}/\${ghGoldRoster.length} WEAPONS\`}`);
+  }
+  if (source.includes('e.need.allGold')) throw Error('Expected one legacy obsidian progression hook');
+  return source;
+}
+
 export function adaptRPK(source) {
-  if (source.includes(marker)) return adaptRPKChallenges(source);
+  if (source.includes(marker)) return preserveLegacyObsidian(adaptRPKChallenges(source));
   source = addAttachments(source);
   source = replaceOnce(source, /Ya\.m200=\{id:"m200"[\s\S]*?\};/g, match => match + weapon);
   source = replaceOnce(source, '["ar","smg","shotgun","m200"].includes(_s.primary)', '["ar","smg","shotgun","m200","rpk"].includes(_s.primary)');
@@ -117,37 +133,65 @@ export function adaptRPK(source) {
     'm200Art:{camo:xl,project:Rc,build:Zi,stats:Dg},rpkArt:{build:Zi,stats:(o,t)=>{let e=Dg(o,t);return o==="rpk"&&(e.reserve=t?.magazine==="rpk75"?150:120),e}}');
   source = replaceOnce(source, 'pistol:"Striker-fired sidearm. Always on your hip.",m200:"栓动狙击步枪，适合架住远端通道。"}',
     'pistol:"Striker-fired sidearm. Always on your hip.",m200:"栓动狙击步枪，适合架住远端通道。",rpk:"大弹量轻机枪，靠持续火力压制通道。"}');
-  source = adaptRPKChallenges(source);
+  source = preserveLegacyObsidian(adaptRPKChallenges(source));
   const prefix = source.match(/^(?:\/\* golden-hour-[^*]+\*\/\n)+/);
   return prefix ? prefix[0] + marker + '\n' + source.slice(prefix[0].length) : marker + '\n' + source;
 }
 
+function rekeyBinaryHeader(buf, isGHSP, oldSource, newSource) {
+  const hdrOffset = 8;
+  const hdrLenOffset = isGHSP ? 4 : 0;
+  const length = buf.readUInt32LE(hdrLenOffset);
+  const header = JSON.parse(buf.subarray(hdrOffset, hdrOffset + length).toString('utf8'));
+  if (header.source !== oldSource) throw Error('Binary header source mismatch');
+  header.source = newSource;
+  const encoded = Buffer.from(JSON.stringify(header), 'utf8');
+  if (encoded.length !== length) throw Error('Binary header length changed during rekey');
+  encoded.copy(buf, hdrOffset);
+  return buf;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const file = new URL('../dist/game.js', import.meta.url);
+  const root = new URL('../', import.meta.url);
+  const file = new URL('dist/game.js', root);
   const source = fs.readFileSync(file, 'utf8');
   const adapted = adaptRPK(source);
-  if (source !== adapted) fs.writeFileSync(file, adapted);
   const hash = contents => createHash('sha256').update(contents).digest('hex');
   const previous = hash(source), next = hash(adapted);
   if (previous !== next) {
+    const updates = [];
     for (const name of ['armoury.json', 'grips.json']) {
-      const asset = new URL('../assets/' + name, import.meta.url);
+      const asset = new URL('assets/' + name, root);
       const value = JSON.parse(fs.readFileSync(asset, 'utf8'));
       if (value.source !== previous) throw Error('Startup pack is obsolete: ' + name);
       value.source = next;
-      fs.writeFileSync(asset, JSON.stringify(value));
+      updates.push([asset, JSON.stringify(value)]);
     }
-    const asset = new URL('../assets/operators.bin', import.meta.url);
-    const operators = fs.readFileSync(asset);
+    for (const name of ['internal/game/bot_profiles.json', 'internal/game/testdata/native-bot-aim.json']) {
+      const asset = new URL(name, root);
+      const value = JSON.parse(fs.readFileSync(asset, 'utf8'));
+      if (value.source !== previous) throw Error('Bot fixture is obsolete: ' + name);
+      value.source = next;
+      updates.push([asset, JSON.stringify(value, null, name.endsWith('bot_profiles.json') ? 2 : 0) + '\n']);
+    }
+    const operatorsURL = new URL('assets/operators.bin', root);
+    const operators = fs.readFileSync(operatorsURL);
     decodeOperators(operators.buffer.slice(operators.byteOffset, operators.byteOffset + operators.length), previous);
-    const length = operators.readUInt32LE(0);
-    const header = JSON.parse(operators.subarray(8, 8 + length));
-    header.source = next;
-    const encoded = Buffer.from(JSON.stringify(header));
-    if (encoded.length !== length) throw Error('Operator header size changed');
-    encoded.copy(operators, 8);
+    rekeyBinaryHeader(operators, false, previous, next);
     decodeOperators(operators.buffer.slice(operators.byteOffset, operators.byteOffset + operators.length), next);
-    fs.writeFileSync(asset, operators);
+    updates.push([operatorsURL, operators]);
+
+    const startupPackURL = new URL('assets/startup-pack.bin', root);
+    if (fs.existsSync(startupPackURL)) {
+      const startupPack = fs.readFileSync(startupPackURL);
+      parseStartupPackHeader(startupPack.buffer.slice(startupPack.byteOffset, startupPack.byteOffset + startupPack.length), previous);
+      rekeyBinaryHeader(startupPack, true, previous, next);
+      parseStartupPackHeader(startupPack.buffer.slice(startupPack.byteOffset, startupPack.byteOffset + startupPack.length), next);
+      updates.push([startupPackURL, startupPack]);
+    }
+    for (const [target, contents] of [...updates, [file, adapted]]) {
+      fs.writeFileSync(target, contents);
+    }
   }
-  console.log(source === adapted ? 'RPK adaptation already applied.' : 'Added the RPK weapon, attachments and handling profiles.');
+  console.log(source === adapted ? 'RPK adaptation already applied.' : 'Applied RPK adaptation and rekeyed all startup assets.');
 }

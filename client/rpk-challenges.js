@@ -149,7 +149,7 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
         detail?.remove();
         continue;
       }
-      const progress = status(bridge.readProfile(), weapon, challenge.need);
+      const progress = challengeAPI.attachmentStatus(weapon, button.dataset.id);
       button.classList.toggle("gh-locked", !progress.done);
       button.setAttribute("aria-label", `${button.querySelector(".on-n")?.textContent ?? "配件"}；${progress.done ? "已解锁" : `未解锁：${progress.text}`}`);
       const equipped = button.querySelector(".eqd");
@@ -168,7 +168,7 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
     const weapon = this.gs?.w;
     const challenge = challengeAPI.attachment(weapon, id);
     if (challenge) {
-      const progress = status(bridge.readProfile(), weapon, challenge.need);
+      const progress = challengeAPI.attachmentStatus(weapon, id);
       if (!progress.done) {
         this.cb.sound("error");
         this._gsConfirm(`配件未解锁 · ${progress.text}`);
