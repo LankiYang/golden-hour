@@ -26,7 +26,7 @@ const publicFiles = [
   "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
   "client/progress-ledger.js", "client/native-progress.js", "client/toy-weapons.js",
   "client/webgl-context.js", "client/webrtc.js",
-  "client/pvp.css", "client/touch-controls.css",
+  "client/pvp.css", "client/touch-controls.css", "client/menu-ui.css", "client/menu-ui.js",
 ];
 const inside = (parent, child) => {
   const relative = path.relative(parent, child);

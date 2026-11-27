@@ -7,7 +7,8 @@ const root = new URL('../', import.meta.url);
 const target = new URL('dist/game.js', root);
 const original = await fs.readFile(target, 'utf8');
 const marker = '/* golden-hour-clarity-v3 */';
-if (original.includes(marker)) process.exit(0);
+const frameMarker = '/* golden-hour-frame-pacing-v1 */';
+if (original.includes(frameMarker)) process.exit(0);
 
 const desktopScale = 'globalThis.GHBoot?.policy.mobile?1:1.25';
 const rows = [
@@ -113,12 +114,35 @@ const patches = [
   ['u("x",16,-8,10,0,Ye,i.plaster,i.plaster,[{a0:-7.4,a1:-.6,y1:2.8},{a0:4,a1:5.1,y1:2.3,frame:i.walnut}])',
     '(()=>{const frame=i.walnut.clone();frame.name="gh-hotel-wood-frame";frame.onBeforeCompile=i.walnut.onBeforeCompile;frame.customProgramCacheKey=i.walnut.customProgramCacheKey.bind(i.walnut);u("x",16,-8,10,0,Ye,i.plaster,i.plaster,[{a0:-7.4,a1:-.6,y1:2.8},{a0:4,a1:5.1,y1:2.3,frame}])})()'],
 ];
-let source = original;
-for (const [before, after] of patches) {
-  if (source.split(before).length !== 2) throw Error(`Expected one clarity patch match: ${before}`);
-  source = source.replace(before, after);
+const framePatches = [
+  // Refresh secondary views less often. Keep the main render at the selected
+  // scale and preserve enhanced antialiasing on the main target.
+  ['high:{scale:1,samples:4,shadow:4096,bloom:!0,sharpen:.22,maxDpr:1.25,ao:!0,refl:.5',
+    'high:{scale:1,samples:4,shadow:2048,shadowHz:20,reflectionHz:20,bloom:!0,sharpen:.22,maxDpr:1.25,ao:!1,refl:.35'],
+  ['ultra:{scale:1,samples:4,shadow:4096,bloom:!0,sharpen:.15,maxDpr:2,ao:!0,refl:.75',
+    'ultra:{scale:1,samples:4,shadow:4096,shadowHz:30,reflectionHz:30,bloom:!0,sharpen:.15,maxDpr:2,ao:!0,refl:.5'],
+  ['(this.quality!=="medium"||!this._reflectAt||this.time-this._reflectAt>=1/30)',
+    '(!this._reflectAt||this.time-this._reflectAt>=1/(this.q.reflectionHz||30))'],
+  // Gameplay is driven by actual elapsed time. On displays such as 165 Hz a
+  // 60 Hz schedule alternates numbers of skipped refreshes, even on fast GPUs.
+  ['let ghInterval=1000/(document.hidden?5:Je.state==="playing"?60:Je.state==="paused"||Je.state==="over"?20:30);if(ghNow+.5<ghNextFrame)return;ghNextFrame=Math.max(ghNextFrame+ghInterval,ghNow+ghInterval*.2);',
+    'if(!document.hidden&&Je.state==="playing"&&!globalThis.GHBoot?.policy.mobile){ghNextFrame=ghNow}else{let ghInterval=1000/(document.hidden?5:Je.state==="playing"?60:Je.state==="paused"||Je.state==="over"?20:30);if(ghNow+.5<ghNextFrame)return;ghNextFrame=Math.max(ghNextFrame+ghInterval,ghNow+ghInterval*.2)}'],
+  ['high:"Full resolution, 4\\xD7 MSAA, ambient occlusion and 4K sun shadows. Recommended.",ultra:"High, plus sharper reflections, denser light shafts and up to 2\\xD7 pixel density on high-DPI displays."',
+    'high:"高档特效：2K 阴影、地面反射和体积光束。阴影和反射每秒更新 20 次。",ultra:"极高特效：4K 阴影、环境光遮蔽和更高精度的反射。阴影和反射每秒更新 30 次。"'],
+  ['512px阴影、5Hz刷新、保留重点照明；关闭MSAA、泛光、反射和光束/体积光。',
+    '512px 阴影、每秒更新 5 次，保留重点照明。关闭泛光、反射和体积光。'],
+  ['1024px阴影、10Hz刷新、保留重点照明；关闭MSAA、泛光、反射和光束/体积光。',
+    '1024px 阴影、每秒更新 10 次，保留重点照明。关闭泛光、反射和体积光。'],
+];
+function applyPatches(source, edits) {
+  for (const [before, after] of edits) {
+    if (source.split(before).length !== 2) throw Error(`Expected one renderer patch match: ${before}`);
+    source = source.replace(before, after);
+  }
+  return source;
 }
-source = marker + '\n' + source;
+const clarity = original.includes(marker) ? original : marker + '\n' + applyPatches(original, patches);
+const source = frameMarker + '\n' + applyPatches(clarity, framePatches);
 
 // These changes do not affect the prebaked thumbnail, grip, or actor data.
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -143,4 +167,4 @@ if (packed.length !== len) throw Error('Operator header changed size.');
 packed.copy(operators, 8);
 updates.push([operatorURL, operators], [target, source]);
 for (const [url, data] of updates) await fs.writeFile(url, data);
-console.log('Applied graphics clarity controls and marked the hotel frame for material comparison.');
+console.log('Applied graphics clarity and frame pacing patches.');

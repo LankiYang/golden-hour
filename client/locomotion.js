@@ -3,6 +3,15 @@ import { clamp } from "./simulation.js";
 // Match the native player's camera/viewmodel contract in dist/game.js (Fw).
 // The multiplayer movement speed and authority remain in the simulation.
 const NATIVE_SPRINT_SPEED = 6.9;
+// Keep the local camera, character gait and footsteps on the same cadence.
+export function runningStepRate(speed, sprint, standing = true) {
+  const base = 1.75 + 0.27 * speed;
+  if (!standing) return base;
+  const run = Math.min(1, Math.max(0, (speed - 2.2) / 2.7));
+  const weight = run * run * (3 - 2 * run);
+  return base * (1 - (0.07 + 0.06 * Number(sprint)) * weight);
+}
+
 export function updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY }) {
   const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
   p.speed = Math.hypot(p.vel.x, p.vel.z);
@@ -35,7 +44,7 @@ export function updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY }
   if (!p.e.onGround) return;
   if (p.speed > 0.6) {
     const before = p.stepPhase;
-    p.stepPhase += (1.75 + 0.27 * p.speed) * dt;
+    p.stepPhase += runningStepRate(p.speed, p.sprinting, p.stance === "stand") * dt;
     if (Math.floor(p.stepPhase) !== Math.floor(before))
       p._footfall(p.sprinting ? 1 : p.stance !== "stand" ? 0.45 : 0.68, true);
   } else {

@@ -33,13 +33,13 @@ test("forward, strafe and diagonal match native viewmodel axes and amplitude at 
   }
 });
 
-test("native run cadence and footfall events stay consistent at 30, 60 and 144 FPS", () => {
+test("slower sprint cadence and footfall events stay consistent at 30, 60 and 144 FPS", () => {
   for (const hz of [30, 60, 144]) {
     const { p, feet, update } = fixture();
     p.vel.z = -7.5;
     for (let frame = 0; frame < hz * 4; frame++) update(1 / hz);
-    assert.ok(Math.abs(p.stepPhase - (1.75 + 0.27 * 7.5) * 4) < 1e-10);
-    assert.equal(feet.length, 15);
+    assert.ok(Math.abs(p.stepPhase - (1.75 + 0.27 * 7.5) * 0.87 * 4) < 1e-10);
+    assert.equal(feet.length, 13);
     assert.equal(p.ev.sprint, 1);
     assert.ok(Math.abs(p.sprintTime - 4) < 1e-10);
     assert.ok(feet.every(([strength, run]) => strength === 1 && run));

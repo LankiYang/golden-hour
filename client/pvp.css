@@ -36,12 +36,6 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
 @media (prefers-reduced-motion: reduce) {
   .match-loading-track i { transition: none; }
 }
-#pg-main .vnav {
-  top: 38rem;
-}
-#pg-main .nv:not(.primary) {
-  height: 4.8rem;
-}
 #pg-online [hidden],
 #pg-pause [hidden],
 #pg-toy-ranks [hidden] {
@@ -262,16 +256,6 @@ body.touch-device #ui :is(.online-room-entry, .online-hall-heading) .btn {
   min-height: 44px;
 }
 
-.toy-career {
-  position: absolute;
-  right: 4.8rem;
-  top: 4.8rem;
-  width: max(40rem, 316px);
-  display: grid;
-  gap: 1rem;
-}
-#ui .toy-career :is(#pcard, #mastery) { position: static; width: 100%; }
-body.touch-device #ui .toy-career { display: contents; }
 .toy-profile {
   position: static;
   width: 100%;
@@ -334,11 +318,6 @@ body.touch-device #ui .toy-career { display: contents; }
 .toy-rank-table th {
   color: rgba(255, 255, 255, 0.55);
   font-weight: 400;
-}
-#online-name {
-  min-width: 0;
-  font-size: var(--f3);
-  overflow-wrap: anywhere;
 }
 #pg-toy-ranks button:disabled {
   opacity: 0.4;
