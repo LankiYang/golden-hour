@@ -90,13 +90,11 @@ func (h *Hub) quickRoom(mapID, modeID string) *Room {
 
 func (h *Hub) PublicRooms() RoomsEvent {
 	h.Lock()
-	defer h.Unlock()
 	rooms := make([]RoomSummary, 0, len(h.lobby))
-	for _, r := range h.Rooms {
-		if summary, visible := roomSummary(r); visible {
-			rooms = append(rooms, summary)
-		}
+	for _, summary := range h.lobby {
+		rooms = append(rooms, summary)
 	}
+	h.Unlock()
 	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Room < rooms[j].Room })
 	return RoomsEvent{Type: "rooms", Rooms: rooms}
 }

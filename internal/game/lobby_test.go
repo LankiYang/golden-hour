@@ -6,6 +6,22 @@ import (
 	"time"
 )
 
+func BenchmarkPublicRooms64(b *testing.B) {
+	const rooms = 64
+	h := NewHub(floorWorld())
+	for range rooms {
+		if _, err := h.Join(Hello{Create: true}, &benchPeer{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := len(h.PublicRooms().Rooms); got != rooms {
+			b.Fatalf("got %d rooms, want %d", got, rooms)
+		}
+	}
+}
+
 func TestConcurrentQuickJoinCapacityAndResume(t *testing.T) {
 	h := NewHub(floorWorld())
 	const joins = 11
@@ -44,6 +60,27 @@ func TestConcurrentQuickJoinCapacityAndResume(t *testing.T) {
 	}
 	if _, err := h.Join(Hello{Quick: true, Resume: "stale"}, &testPeer{}); err == nil {
 		t.Fatal("stale quick resume fell through to matchmaking")
+	}
+}
+
+func TestPublicRoomsSnapshotsFollowRoundAndDisconnect(t *testing.T) {
+	h := NewHub(floorWorld())
+	host, err := h.Join(Hello{Create: true, Name: "Host"}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := h.PublicRooms().Rooms
+	if len(initial) != 1 || initial[0].Phase != "lobby" {
+		t.Fatalf("unexpected initial room: %+v", initial)
+	}
+	h.Handle(host, Command{Type: "start"})
+	started := h.PublicRooms().Rooms
+	if len(started) != 1 || started[0].Phase != "countdown" || initial[0].Phase != "lobby" {
+		t.Fatalf("unexpected room snapshots before and after start: %+v / %+v", initial, started)
+	}
+	h.Disconnect(host)
+	if rooms := h.PublicRooms().Rooms; rooms == nil || len(rooms) != 0 {
+		t.Fatalf("last player disconnected, want an empty lobby list, got %+v", rooms)
 	}
 }
 

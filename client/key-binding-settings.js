@@ -6,8 +6,8 @@ export function installKeyBindingSettings({ menus, devices, doc = document }) {
   const panel = menus.pages.settings.querySelector('.st-panel[data-tab="controls"]');
   const section = doc.createElement("section");
   section.className = "keybinding-settings";
-  section.innerHTML = '<div class="keybinding-heading"><div><h4>键鼠按键自定义</h4><p>点击键位后按新键，也支持鼠标按键和滚轮。Esc 取消，Backspace / Delete 清空。可添加备用键。</p></div><button class="btn" type="button" data-key-reset>恢复默认</button></div>' +
-    '<div class="keybinding-feedback" aria-live="polite"><p data-key-status>设置自动保存在当前浏览器，单人与联机共用。Esc 固定为暂停；系统快捷键保留。</p><div data-key-confirm hidden><button class="btn" type="button" data-key-replace>替换原绑定</button><button class="btn" type="button" data-key-cancel>取消</button></div></div>' +
+  section.innerHTML = '<div class="keybinding-heading"><div><h4>键位自定义</h4><p>点击键位后按新键，支持鼠标和滚轮。Esc 取消，Backspace / Delete 清空。</p></div><button class="btn ghost" type="button" data-key-reset>恢复默认</button></div>' +
+    '<div class="keybinding-feedback" aria-live="polite"><p data-key-status></p><div data-key-confirm hidden><button class="btn" type="button" data-key-replace>替换原绑定</button><button class="btn" type="button" data-key-cancel>取消</button></div></div>' +
     '<div class="keybinding-groups"></div><p class="keybinding-note">冲刺需按住；蹲下键在冲刺时触发滑铲。飞扑、手雷和 K9 当前仅单人训练可用。</p>';
   // Replace the original static key reference, inside the original controls page.
   panel.querySelector(".binds")?.replaceWith(section);

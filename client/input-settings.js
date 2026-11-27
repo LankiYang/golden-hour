@@ -18,14 +18,14 @@ export function installInputSettings({ menus, devices, controls }) {
       <label class="touch-setting"><input type="checkbox" data-pad-setting="invertY"> 反转手柄纵向视角</label>
       <p class="gamepad-bindings">左摇杆移动 · 右摇杆转向 · LT/L2 瞄准 · RT/R2 开火<br>A/× 跳跃 · B/○ 蹲下／冲刺时滑铲 · X/□ 换弹 · Y/△ 切枪<br>左摇杆按下切换冲刺 · RB/R1 或右摇杆按下近战<br>Start/Options 暂停／继续 · View/Share 战绩<br>菜单：左摇杆／方向键导航，A/× 确认，B/○ 返回，LB/RB 切换选项卡。<br>单人训练：LB/L1 手雷，方向键↓飞扑。联机暂不支持这两项。</p>
     </div>
-    <p data-input-saved role="status">选择保存在当前浏览器，单人与联机共用。</p>`;
+    <p data-input-saved role="status"></p>`;
   menus.pages.settings.querySelector('.st-panel[data-tab="controls"]').prepend(section);
   const mode = section.querySelector("[data-input-mode]");
   const render = () => {
     mode.value = devices.preferences.mode;
     section.querySelector("[data-input-status]").textContent = devices.preferences.mode === "auto"
-      ? "当前识别：" + names[devices.effective] + "。识别不准时可手动选择。"
-      : "当前使用：" + names[devices.effective] + "。手动选择优先，不会被自动识别覆盖。";
+      ? "当前识别：" + names[devices.effective]
+      : "";
     section.querySelector("[data-gamepad-settings]").hidden = devices.effective !== "gamepad";
     section.querySelector("[data-gamepad-status]").textContent = devices.padStatus;
     for (const input of section.querySelectorAll("[data-pad-setting]")) {
