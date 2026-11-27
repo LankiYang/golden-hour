@@ -44,14 +44,15 @@ test("texture budgets retain aspect ratio and cannot collapse thin textures", ()
 
 test("mobile render scale reaches native pixels while bounding large tablets", () => {
   const phone = startupPolicy({ mobile: true, devicePixelRatio: 3 });
-  assert.equal(phone.defaultRenderScale, .5, "automatic phone startup targets 1.5 CSS pixels per axis");
+  assert.equal(phone.defaultRenderScale, .4, "automatic phone startup targets 1.2 CSS pixels per axis");
+  assert.equal(startupPolicy({ mobile: false }).defaultRenderScale, .85, "desktop default starts at crisp 85% scale");
   assert.equal(renderPixelRatio({ mobile: true, scale: 1, devicePixelRatio: 3,
     width: 844, height: 390, pixelBudget: phone.renderPixelBudget }), 3, "100% reaches native phone DPR");
-  assert.equal(renderPixelRatio({ mobile: true, scale: .5, devicePixelRatio: 3,
-    width: 844, height: 390, pixelBudget: phone.renderPixelBudget }), 1.5);
+  assert.ok(Math.abs(renderPixelRatio({ mobile: true, scale: .4, devicePixelRatio: 3,
+    width: 844, height: 390, pixelBudget: phone.renderPixelBudget }) - 1.2) < 1e-9);
   const tabletRatio = renderPixelRatio({ mobile: true, scale: 1, devicePixelRatio: 2,
     width: 1366, height: 1024, pixelBudget: phone.renderPixelBudget });
-  assert.ok(tabletRatio > 1.7 && tabletRatio < 1.75);
+  assert.ok(tabletRatio > 1.48 && tabletRatio < 1.54);
   assert.ok(1366 * 1024 * tabletRatio ** 2 <= phone.renderPixelBudget + 1);
   assert.equal(renderPixelRatio({ mobile: false, scale: 1.25, devicePixelRatio: 3,
     width: 1920, height: 1080 }), 1.25, "desktop supersampling keeps its existing meaning");
@@ -126,14 +127,14 @@ test("automatic effects lower high/ultra through medium and low without changing
 test("startup grace and each cooldown require two new sustained observations", () => {
   const session = automaticSession();
   assert.equal(session.observe(1000), null);
-  assert.equal(session.observe(7999), null);
-  assert.equal(session.observe(8000), null);
-  assert.deepEqual(session.observe(10000), { quality: "low" });
-  assert.equal(session.observe(12000), null);
-  assert.equal(session.observe(17999), null);
+  assert.equal(session.observe(4999), null);
+  assert.equal(session.observe(5000), null);
+  assert.deepEqual(session.observe(7000), { quality: "low" });
+  assert.equal(session.observe(9000), null);
+  assert.equal(session.observe(11999), null);
   assert.deepEqual(session.graphics, { quality: "low", scale: 1 });
-  assert.equal(session.observe(18000), null);
-  assert.deepEqual(session.observe(20000), { scale: 0.9 });
+  assert.equal(session.observe(12000), null);
+  assert.deepEqual(session.observe(14000), { scale: 0.9 });
   assert.deepEqual(session.graphics, { quality: "low", scale: 0.9 });
 });
 
@@ -166,34 +167,41 @@ test("transient spikes and threshold-edge frames do not form a sustained slowdow
   assert.deepEqual(session.observe(19000, { mean: 20, p95: 34.01 }), { quality: "low" });
 });
 
-test("only low effects permit resolution steps and automatic resolution stops at 70%", () => {
-  const session = automaticSession({ quality: "low" });
-  assert.equal(session.observe(9000), null);
-  assert.deepEqual(session.observe(11000), { scale: 0.9 });
-  assert.equal(session.observe(19000), null);
-  assert.deepEqual(session.observe(21000), { scale: 0.8 });
-  assert.equal(session.observe(29000), null);
-  assert.deepEqual(session.observe(31000), { scale: 0.7 });
-  assert.equal(session.observe(39000), null);
-  assert.equal(session.observe(41000), null);
-  assert.equal(session.observe(49000), null);
-  assert.equal(session.observe(51000), null);
-  assert.deepEqual(session.graphics, { quality: "low", scale: 0.7 });
+test("only low effects permit resolution steps and automatic resolution stops at desktop/mobile floors", () => {
+  const session = automaticSession({ quality: "low", scale: 0.85 });
+  assert.equal(session.observe(6000), null);
+  assert.deepEqual(session.observe(8000), { scale: 0.75 });
+  assert.equal(session.observe(14000), null);
+  assert.deepEqual(session.observe(16000), { scale: 0.65 });
+  assert.equal(session.observe(22000), null);
+  assert.deepEqual(session.observe(24000), { scale: 0.55 });
+  assert.equal(session.observe(30000), null);
+  assert.equal(session.observe(32000), null);
+  assert.deepEqual(session.graphics, { quality: "low", scale: 0.55 });
+
+  const mobileSession = automaticSession({ quality: "low", scale: 0.55 });
+  assert.equal(mobileSession.observe(6000, { mobile: true }), null);
+  assert.deepEqual(mobileSession.observe(8000, { mobile: true }), { scale: 0.45 });
+  assert.equal(mobileSession.observe(14000, { mobile: true }), null);
+  assert.deepEqual(mobileSession.observe(16000, { mobile: true }), { scale: 0.4 });
+  assert.equal(mobileSession.observe(22000, { mobile: true }), null);
+  assert.equal(mobileSession.observe(24000, { mobile: true }), null);
+  assert.deepEqual(mobileSession.graphics, { quality: "low", scale: 0.4 });
 });
 
 test("resolution fallback retains slider steps and clamps the last partial step", () => {
-  for (const [scale, expected] of [[0.95, 0.85], [0.85, 0.75], [0.75, 0.7], [0.71, 0.7]]) {
+  for (const [scale, expected] of [[0.85, 0.75], [0.75, 0.65], [0.6, 0.55], [0.56, 0.55]]) {
     const session = automaticSession({ quality: "low", scale });
-    assert.equal(session.observe(9000), null);
-    assert.deepEqual(session.observe(11000), { scale: expected });
+    assert.equal(session.observe(6000), null);
+    assert.deepEqual(session.observe(8000), { scale: expected });
     assert.deepEqual(session.graphics, { quality: "low", scale: expected });
   }
 });
 
 test("automatic fallback never raises a resolution explicitly selected at or below its floor", () => {
-  for (const scale of [0.7, 0.65, 0.5]) {
+  for (const scale of [0.55, 0.5]) {
     const session = automaticSession({ quality: "low", scale });
-    for (const now of [9000, 11000, 20000, 22000])
+    for (const now of [6000, 8000, 14000, 16000])
       assert.equal(session.observe(now), null);
     assert.deepEqual(session.graphics, { quality: "low", scale });
   }
@@ -201,13 +209,13 @@ test("automatic fallback never raises a resolution explicitly selected at or bel
 
 test("an explicit graphics change resets grace and the pending slow streak", () => {
   const session = automaticSession();
-  assert.equal(session.observe(9000), null);
+  assert.equal(session.observe(6000), null);
   session.graphics.scale = 0.6;
   session.policy.reset(10000);
   assert.equal(session.observe(11000), null);
-  assert.equal(session.observe(17999), null);
-  assert.equal(session.observe(18000), null);
-  assert.deepEqual(session.observe(20000), { quality: "low" });
+  assert.equal(session.observe(14999), null);
+  assert.equal(session.observe(15000), null);
+  assert.deepEqual(session.observe(17000), { quality: "low" });
   assert.deepEqual(session.graphics, { quality: "low", scale: 0.6 });
 });
 

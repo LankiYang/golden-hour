@@ -13,8 +13,8 @@ export function startupPolicy({
     materialCacheBytes: (handheld ? 72 : 160) * 1024 * 1024,
     textureLimit: handheld ? 512 : Infinity,
     cubeSize: handheld ? 128 : 256,
-    renderPixelBudget: handheld ? 4 * 1024 * 1024 : Infinity,
-    defaultRenderScale: handheld ? Math.max(.5, Math.min(1, Math.round(30 / dpr) / 20)) : 1,
+    renderPixelBudget: handheld ? 3 * 1024 * 1024 : Infinity,
+    defaultRenderScale: handheld ? Math.max(.4, Math.min(.85, Math.round(24 / dpr) / 20)) : .85,
   };
 }
 
@@ -24,7 +24,7 @@ export function renderPixelRatio({
   scale = 1, mobile = false, devicePixelRatio = 1, width = 1, height = 1,
   pixelBudget = Infinity,
 } = {}) {
-  const requested = Math.max(.5, Number(scale) || 1);
+  const requested = Math.max(mobile ? .4 : .5, Number(scale) || 1);
   if (!mobile) return requested;
   const dpr = Math.max(1, Number(devicePixelRatio) || 1);
   const pixels = Math.max(1, Number(width) || 1) * Math.max(1, Number(height) || 1);
@@ -77,19 +77,21 @@ export class AdaptiveQuality {
     p95,
     quality,
     scale,
+    mobile = false,
   }) {
     if (!automatic || !playing || hidden || count < 4) {
       this.slow = 0;
       return null;
     }
-    if (now - this.changedAt < 8000) return null;
+    if (now - this.changedAt < 5000) return null;
     this.slow = mean > 23 || p95 > 34 ? this.slow + 1 : 0;
     if (this.slow < 2) return null;
     this.reset(now);
     if (quality === "high" || quality === "ultra") return { quality: "medium" };
     if (quality === "medium") return { quality: "low" };
-    if (quality === "low" && scale > 0.7)
-      return { scale: Math.max(0.7, Number((scale - 0.1).toFixed(10))) };
+    const floor = mobile ? 0.4 : 0.55;
+    if (quality === "low" && scale > floor)
+      return { scale: Math.max(floor, Number((scale - 0.1).toFixed(10))) };
     return null;
   }
 }

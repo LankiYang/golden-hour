@@ -53,10 +53,12 @@ async function install() {
     }
     reset();
   }
+  const weakGpuRe = /intel|uhd|iris|hd graphics|vega\s*[368]\b|radeon\(tm\)\s*graphics|adreno\s*\(tm\)\s*[3456]|mali-g[567]|powervr|swiftshader|llvmpipe|basic render/i;
   gfx.setQuality = (value) => {
     const thin =
       software ||
       globalThis.GHBoot?.policy.mobile ||
+      weakGpuRe.test(gpu) ||
       navigator.hardwareConcurrency <= 4 ||
       navigator.deviceMemory <= 4;
     const target = value === "auto" ? (thin ? "low" : "medium") : value;
@@ -106,22 +108,12 @@ async function install() {
     updateMap.call(this, mapTime, ...args);
     mapTime = 0;
   };
-  // PvP debris/props are cosmetic, separate from authoritative collision.
-  // Offline grenades retain the original update path.
+  // Keep physics cadence coupled to per-frame pushFrom calls (never skip frames
+  // while pushFrom stacks impulses), clamping only large frame hitches.
   const physics = d.physics,
     updatePhysics = physics.update;
-  let physicsTime = 0;
   physics.update = function (dt) {
-    if (
-      gfx.quality === "low" &&
-      document.body.classList.contains("online-session")
-    ) {
-      physicsTime += dt;
-      if (physicsTime < 1 / 30) return;
-      dt = Math.min(physicsTime, 1 / 15);
-    }
-    physicsTime = 0;
-    updatePhysics.call(this, dt);
+    updatePhysics.call(this, Math.min(dt, 1 / 30));
   };
   setInterval(() => {
     device = contextDiagnostics(renderer.domElement);
@@ -199,6 +191,7 @@ async function install() {
       p95,
       quality: state.quality,
       scale: state.scale,
+      mobile: Boolean(globalThis.GHBoot?.policy.mobile),
     });
     if (next) apply(next);
     reset();

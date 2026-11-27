@@ -1018,8 +1018,8 @@ export class Engine extends EventTarget {
       if (soundState.count++ < 3) this.ctx.audio?.impact?.(surf, point);
       const pellets = opts?.weapon?.pellets > 1 ? 0.55 : 1;
       const baseImpulse = opts?.weapon?.impulse ?? WEAPON_IMPULSE[opts?.weapon?.id ?? opts?.weaponId] ?? 6;
-      const imp = baseImpulse * pellets * 6;
-      physics.impulse?.(body, point.x, point.y, point.z, dir.x * imp, dir.y * imp + imp * 0.15, dir.z * imp);
+      const imp = Math.min(28, baseImpulse * pellets * 5);
+      physics.impulse?.(body, point.x, point.y, point.z, dir.x * imp, dir.y * imp + imp * 0.12, dir.z * imp);
       if (body.breakable) physics.breakProp?.(body, dir);
       return;
     }
@@ -1127,12 +1127,13 @@ export class Engine extends EventTarget {
     this.sceneLayers?.share(rig.root);
     rig.root.traverse((n) => {
       if (n.isMesh) {
-        // Remote rigs are cosmetic. Let Three.js cull off-screen meshes and
-        // keep them out of the expensive shadow-map pass on low-end GPUs.
+        // Remote rigs are cosmetic. Let Three.js cull off-screen meshes (including
+        // body SkinnedMesh whose boundingSphere tracks live pelvis) and keep them
+        // out of the expensive shadow-map pass.
+        n._ghShadow = false;
         n.castShadow = false;
         n.receiveShadow = false;
-        // Skinned bounds change with the pose; retain their native behavior.
-        n.frustumCulled = !n.isSkinnedMesh;
+        n.frustumCulled = n.name === "body" || !n.isSkinnedMesh;
       }
     });
     this.remotes.set(p.id, {
@@ -1230,9 +1231,11 @@ export class Engine extends EventTarget {
       state.dead = false;
       r.actor.pos.copy(state.pos);
       r.actor.yaw = state.yaw;
-      if (this.phase === "live" && this.mapId === "hotel") {
+      if (this.phase === "live" && this.mapId === "hotel" && Math.hypot(p.x - prev.x, p.z - prev.z) < 1.8) {
         const h = p.sliding ? 0.95 : p.crouch ? 1.2 : 1.8;
-        this.ctx?.physics?.pushFrom?.(state.pos.x, state.pos.y, state.pos.y + h, state.pos.z, 0.4, vx, vz);
+        const cvx = Math.max(-7, Math.min(7, vx));
+        const cvz = Math.max(-7, Math.min(7, vz));
+        this.ctx?.physics?.pushFrom?.(state.pos.x, state.pos.y, state.pos.y + h, state.pos.z, 0.4, cvx, cvz);
       }
       r.rig.update(dt, state);
     }

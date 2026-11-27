@@ -257,11 +257,12 @@ function combineOpaqueRGBAndAlpha(THREE, rgbTex, alphaTex, reuseCanvas, maxAniso
   return dt;
 }
 
-function attachSurface2Shader(mat, spec, sharedTex, shaders, THREE) {
+function attachSurface2Shader(mat, spec, sharedTex, shaders, THREE, liteDefault = false) {
   if (!shaders?.Aj || !sharedTex.macro) return;
-  // On mobile GPUs, drop extra triplanar detail & procedural wear passes on all 39
-  // Hotel surface2 materials (saving ~40-50% fragment cost) while keeping full PBR + GI.
-  const lite = Boolean(globalThis.GH_MAT_LITE || globalThis.GHBoot?.policy?.mobile);
+  // On mobile GPUs and Low/Medium (Auto/Default) tiers, drop extra triplanar detail &
+  // procedural wear passes on all 39 Hotel surface2 materials (saving ~40-50% fragment cost)
+  // while keeping full PBR albedo + normal + ORM + 3D GI light volume.
+  const lite = Boolean(globalThis.GH_MAT_LITE || globalThis.GHBoot?.policy?.mobile || liteDefault);
   mat.defines = mat.defines || {};
   if (spec.defines) {
     for (const [k, v] of Object.entries(spec.defines)) {
@@ -657,7 +658,8 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       if (tex && tex.anisotropy !== undefined) tex.anisotropy = maxAniso;
     }
     if (mat.userData?.ghSurface2) {
-      attachSurface2Shader(mat, mat.userData.ghSurface2, sharedTex, shaders, THREE);
+      const liteBoot = Boolean(gfx?.quality === 'low' || gfx?.quality === 'medium' || gfx?.quality === 'auto');
+      attachSurface2Shader(mat, mat.userData.ghSurface2, sharedTex, shaders, THREE, liteBoot);
     }
     if (mat.userData?.ghShader) {
       attachSpecialShader(mat, mat.userData.ghShader, Ii, THREE);
@@ -799,6 +801,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   let rippleIndex = 0;
   let waterTime = 0;
   const resets = [];
+  const qualityHooks = [];
   const hotel = {
     lights: {},
     shafts: meta.shafts || [],
@@ -821,6 +824,9 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     indoor(x, z) {
       return z < 10 && z > -20 && x > -28 && x < 28 ? 1 : 0;
     },
+    onQuality(q, quality) {
+      for (const fn of qualityHooks) fn(q, quality);
+    },
     resetDress() {
       for (const fn of resets) fn();
     },
@@ -832,8 +838,9 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   });
 
   // 8. Register all 101 dynamic physics props & resetDress hooks.
-  // Keep dynamic shadows on sunlit / terrace / large lobby props while skipping tiny or
-  // deep roof-covered backroom props to keep per-frame shadow passes fast.
+  // Keep dynamic shadows on sunlit / terrace / large lobby props on High/Ultra only
+  // so Low/Medium (Auto/Default) avoid dynamic prop shadow draw-call overhead.
+  const shadowPropMeshes = [];
   for (const node of propNodes) {
     const spec = node.userData.ghProp;
     const initPos = node.position.clone();
@@ -845,7 +852,9 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       applyObjectFlags(child);
       if (child.isMesh) {
         ensureReliableBounds(child, { disableCulling: false });
-        child.castShadow = allowShadow && (child.userData?.ghRender?.castShadow ?? true);
+        const canCast = allowShadow && (child.userData?.ghRender?.castShadow ?? true);
+        if (canCast) shadowPropMeshes.push(child);
+        child.castShadow = canCast && gfx?.quality !== 'low' && gfx?.quality !== 'medium';
         child.receiveShadow = child.userData?.ghRender?.receiveShadow ?? true;
       }
     });
@@ -865,10 +874,17 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
         body.dead = false;
         body.sleeping = true;
         body.still = 0;
+        body.pvx = body.pvy = body.pvz = 0;
         physics?._placeBox?.(body);
       }
     });
   }
+  qualityHooks.push((_q, quality) => {
+    const cast = quality === 'high' || quality === 'ultra';
+    for (const mesh of shadowPropMeshes) mesh.castShadow = cast;
+    if (fx?.shaftMesh) fx.shaftMesh.visible = quality !== 'low';
+    if (fx?.motePts) fx.motePts.visible = quality !== 'low';
+  });
 
   // 9. Restore sun, hemisphere, interior/terrace point lights, and fog.
   const sun = new THREE.DirectionalLight(meta.sun.color, meta.sun.intensity);
@@ -1306,7 +1322,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       new THREE.Vector3(bg.scale, bg.scale, bg.scale),
     );
     const im = new THREE.InstancedMesh(proto.geometry, proto.material, bg.count);
-    im.castShadow = true;
+    im.castShadow = false;
     if (proto.material?.transparent || proto.material?.depthWrite === false) im.layers.set(1);
     const origMats = [];
     const cols = [];
@@ -1702,7 +1718,15 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     // Immediately place distant plane, helicopter, beacons, and birds in the sky
     // so frame 0 and CubeCamera environment capture never see them at (0, 0, 0).
     updateVista(0);
-    hotel.update.push(updateVista);
+    let vistaVisible = true;
+    qualityHooks.push((_q, quality) => {
+      vistaVisible = quality !== 'low';
+      bPts.visible = vistaVisible;
+      birdMesh.visible = vistaVisible;
+      if (planeNode) planeNode.visible = vistaVisible;
+      if (heliNode) heliNode.visible = vistaVisible;
+    });
+    hotel.update.push(dt => { if (vistaVisible) updateVista(dt); });
   }
 
   // Release superseded raw RGB & companion alpha WebP textures once DataTextures are built.
