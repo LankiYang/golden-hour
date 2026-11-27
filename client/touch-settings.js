@@ -156,6 +156,7 @@ export function installTouchSettings({ menus, controls }) {
   }
   function open() {
     controls.suspend();
+    void controls.tryAutoLandscape?.({ interactive: false });
     draft = normalizeLayout(controls.layout, previewViewport().width, previewViewport().height);
     setPanelDock("top");
     setPanelExpanded(false);

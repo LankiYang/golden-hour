@@ -20,7 +20,7 @@ const publicFiles = [
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
-  "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js",
+  "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
   "client/input-devices.js", "client/input-settings.js", "client/aim-input.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
   "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js", "client/startup-pack.js",
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",

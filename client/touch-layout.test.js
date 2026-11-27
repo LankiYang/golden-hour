@@ -166,3 +166,64 @@ test("touch layout editor renders 1:1 fullscreen canvas with dockable collapsibl
   assert.match(touchCss, /\.touch-layout-panel\[data-dock="bottom"\]/, "floating toolbar supports bottom docking");
   assert.doesNotMatch(menuCss, /touch-layout-content/, "compact menu CSS never squeezes layout editor into a side column");
 });
+
+test("mandatory portrait rotate overlay enforces landscape across loading, menus, and gameplay", () => {
+  const prevDoc = globalThis.document;
+  const bodyClasses = new Set();
+  globalThis.document = {
+    hidden: false,
+    body: {
+      classList: {
+        contains: name => bodyClasses.has(name),
+        toggle(name, force) { force ? bodyClasses.add(name) : bodyClasses.delete(name); },
+      },
+    },
+  };
+  try {
+    const makeBtn = () => ({ hidden: false, disabled: false, textContent: "", attrs: {},
+      hasAttribute: () => false, getAttribute(k) { return this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; } });
+    const controls = Object.create(TouchControls.prototype);
+    Object.assign(controls, {
+      enabled: true, handheld: true, portrait: true, interactive: false, online: false,
+      rotate: { hidden: true },
+      rotateQuitButton: { hidden: true },
+      root: { hidden: true },
+      utility: { hidden: true },
+      buttons: new Map([["score", makeBtn()], ["pause", makeBtn()], ["inspect", makeBtn()], ["fullscreen", makeBtn()]]),
+      gyro: { sync() {}, reset() {} },
+      pointers: new Map(), owners: new Map(),
+      state: { revision: 0, input: { keys: new Set(), touchKeys: new Set(), touchActive: false } },
+      reset() {}, applyLayout() {},
+    });
+
+    // 1. Before engine binds (loading screen) in portrait -> gate visible, quit hidden.
+    controls.bind = () => false;
+    controls.update();
+    assert.equal(controls.rotate.hidden, false);
+    assert.equal(controls.rotateQuitButton.hidden, true);
+    assert.equal(controls.utility.hidden, true);
+
+    // 2. Bound on main menu / touch-layout in portrait -> gate visible, quit hidden.
+    controls.gh = {
+      G: { state: "menu" },
+      debug: { player: { alive: true, stance: "stand", mode: "idle" }, ctx: { match: { state: "idle" }, hud: { menus: { page: "main" } } } },
+    };
+    controls.bind = () => true;
+    controls.update();
+    assert.equal(controls.rotate.hidden, false);
+    assert.equal(controls.rotateQuitButton.hidden, true);
+
+    // 3. In combat (playing) in portrait -> gate visible AND quit-to-menu button shown.
+    controls.gh.G.state = "playing";
+    controls.update();
+    assert.equal(controls.rotate.hidden, false);
+    assert.equal(controls.rotateQuitButton.hidden, false);
+
+    // 4. Rotated to landscape -> gate hidden immediately.
+    controls.portrait = false;
+    controls.update();
+    assert.equal(controls.rotate.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

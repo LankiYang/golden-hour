@@ -3,6 +3,7 @@ import { GyroAim } from "./gyro-aim.js";
 import "./input-devices.js";
 import { startupPolicy } from "./performance-policy.js";
 import { defaultLayout, normalizeLayout, controlRect, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
+import { lockLandscapeOrientation, requestLandscape } from "./screen-orientation.js";
 
 const heldActions = {
   fire: "Mouse0",
@@ -71,10 +72,36 @@ export class TouchControls {
     this.rotate = document.createElement("div");
     this.rotate.id = "touch-rotate";
     this.rotate.hidden = true;
-    this.rotate.setAttribute("role", "status");
-    this.rotate.innerHTML = '<div class="touch-rotate-icon" aria-hidden="true">↻</div><div class="touch-rotate-title">请横屏游玩</div><div class="touch-rotate-note">旋转手机或平板，使用左侧摇杆移动、右侧拖动瞄准。若无法旋转，请关闭设备的方向锁定。</div><button class="btn">返回主菜单</button>';
-    this.rotate.querySelector("button").addEventListener("click", () => {
+    this.rotate.setAttribute("role", "alertdialog");
+    this.rotate.setAttribute("aria-modal", "true");
+    this.rotate.setAttribute("aria-label", "请横屏游玩");
+    this.rotate.innerHTML = `<div class="touch-rotate-card">
+      <div class="touch-rotate-phone" aria-hidden="true">
+        <span class="touch-rotate-phone-body"><span class="touch-rotate-phone-screen"></span></span>
+        <span class="touch-rotate-arrow">↻</span>
+      </div>
+      <div class="touch-rotate-title">请横屏游玩</div>
+      <div class="touch-rotate-note">本游戏为横屏 FPS 射击体验，请横向握持手机或平板；也可点击下方按钮尝试自动切换横屏。</div>
+      <div class="touch-rotate-actions">
+        <button type="button" class="btn" data-rotate-action="landscape">一键切换横屏</button>
+        <button type="button" class="btn ghost" data-rotate-action="quit" hidden>返回主菜单</button>
+      </div>
+      <p class="touch-rotate-status" role="status"></p>
+    </div>`;
+    this.rotateLockButton = this.rotate.querySelector('[data-rotate-action="landscape"]');
+    this.rotateQuitButton = this.rotate.querySelector('[data-rotate-action="quit"]');
+    this.rotateStatus = this.rotate.querySelector(".touch-rotate-status");
+    this.rotateLockButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void this.tryAutoLandscape({ interactive: true });
+    });
+    this.rotateQuitButton.addEventListener("click", (event) => {
+      event.stopPropagation();
       if (this.bind()) this.gh.debug.ctx.hud.menus.cb.onQuit();
+    });
+    this.rotate.addEventListener("click", (event) => {
+      if (event.target.closest('[data-rotate-action="quit"]')) return;
+      void this.tryAutoLandscape({ interactive: true });
     });
     this.safeBounds = document.createElement("div");
     this.safeBounds.className = "touch-safe-bounds";
@@ -106,6 +133,8 @@ export class TouchControls {
     addEventListener("resize", () => this.resize());
     globalThis.visualViewport?.addEventListener("resize", () => this.resize());
     addEventListener("orientationchange", () => this.resize());
+    globalThis.screen?.orientation?.addEventListener?.("change", () => this.resize());
+    document.addEventListener("fullscreenchange", () => this.resize());
     addEventListener("blur", () => this.suspend());
     addEventListener("pagehide", () => this.suspend());
     document.addEventListener("visibilitychange", () => {
@@ -134,16 +163,37 @@ export class TouchControls {
     this.resize();
   }
   resize() {
-    const portrait = this.enabled && innerHeight > innerWidth;
-    if (portrait && !this.portrait) this.suspend();
-    else if (this.pointers.size) this.reset();
+    const portrait = (this.enabled || this.handheld) && innerHeight > innerWidth;
+    if (portrait && !this.portrait) {
+      this.suspend();
+      void this.tryAutoLandscape({ interactive: false });
+    } else if (this.pointers.size) this.reset();
     this.portrait = portrait;
+    if (!portrait && this.rotateStatus) this.rotateStatus.textContent = "";
     this.gyro.reset();
     document.body.classList.toggle("touch-portrait", portrait);
     const { width, height } = this.viewport();
     if (!this.customLayout) this.layout = defaultLayout(Math.max(width, height), Math.min(width, height));
     this.applyLayout();
     this.update();
+  }
+  async tryAutoLandscape({ interactive = true } = {}) {
+    if (this._rotating) return { ok: false, reason: "busy", message: "" };
+    this._rotating = true;
+    if (interactive && this.rotateLockButton) this.rotateLockButton.disabled = true;
+    try {
+      const result = await requestLandscape({ interactive });
+      this.resize();
+      if (interactive && !result.ok && this.portrait && this.rotateStatus) {
+        this.rotateStatus.textContent = result.message;
+      } else if (result.ok && this.rotateStatus) {
+        this.rotateStatus.textContent = "";
+      }
+      return result;
+    } finally {
+      this._rotating = false;
+      if (this.rotateLockButton) this.rotateLockButton.disabled = false;
+    }
   }
   viewport() {
     const rect = this.safeBounds.getBoundingClientRect();
@@ -185,6 +235,7 @@ export class TouchControls {
   }
   activate() {
     if (!this.enabled || this.portrait || document.hidden || !this.bind()) return false;
+    void lockLandscapeOrientation();
     this.reset();
     this.state.input.touchActive = true;
     this.state.input.onLockChange?.(true);
@@ -219,16 +270,21 @@ export class TouchControls {
   }
   update() {
     if (!this.bind()) {
-      this.rotate.hidden = true;
-      this.utility.hidden = !this.enabled;
+      this.rotate.hidden = !this.portrait;
+      if (this.rotateQuitButton) this.rotateQuitButton.hidden = true;
+      this.utility.hidden = !this.enabled || this.portrait;
       for (const action of ["score", "pause", "inspect"]) this.buttons.get(action).hidden = true;
       return;
     }
     const { G, debug } = this.gh;
     const playing = G.state === "playing";
     const paused = G.state === "paused";
-    const rotationHidden = !this.portrait || !(playing || (paused && debug.ctx.hud.menus.page === "pause"));
+    const rotationHidden = !this.portrait;
     if (this.rotate.hidden !== rotationHidden) this.rotate.hidden = rotationHidden;
+    if (this.rotateQuitButton) {
+      const quitHidden = !(playing || paused);
+      if (this.rotateQuitButton.hidden !== quitHidden) this.rotateQuitButton.hidden = quitHidden;
+    }
     const alive = debug.player.alive;
     const online = document.body.classList.contains("online-session");
     const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && debug.ctx.match.state !== "countdown" && debug.ctx.match.state !== "over";
@@ -425,7 +481,10 @@ export class TouchControls {
         await exit.call(document);
       } else {
         const enter = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-        if (enter) await enter.call(document.documentElement);
+        if (enter) {
+          await enter.call(document.documentElement);
+          if (this.enabled || this.handheld) await lockLandscapeOrientation();
+        }
       }
     } catch {
       if (this.bind()) this.gh.debug.ctx.hud.hint("浏览器未允许全屏，请通过浏览器菜单收起工具栏。", 4);
