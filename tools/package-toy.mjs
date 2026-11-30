@@ -7,7 +7,7 @@ import { apiOrigin } from "../client/api-config.js";
 import { mapPublicFiles } from './map-bundles.mjs';
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-export const defaultApiOrigin = "https://156.225.18.250";
+export const defaultApiOrigin = "https://111.170.156.109:8008";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json", "assets/startup-pack.bin",
   "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js",

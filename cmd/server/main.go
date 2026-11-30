@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/LankiYang/golden-hour/internal/certutil"
 	"github.com/LankiYang/golden-hour/internal/game"
@@ -79,11 +80,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	if !dev {
 		hash = ""
 		if *httpAddr != "" {
 			log.Fatal("production TLS requires -http-addr='' to disable plaintext HTTP")
 		}
+		reloader, err := certutil.NewReloader(*certFile, *keyFile, 30*time.Second)
+		if err != nil {
+			log.Fatal(err)
+		}
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: reloader.GetCertificate}
 	}
 	entryURL := strings.TrimSpace(*playerURL)
 	if entryURL == "" && !dev && *requireUID {
@@ -125,7 +132,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, Grayharbor: *grayharbor, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
+	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, Grayharbor: *grayharbor, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("Golden Hour PvP: %s; authoritative 60 Hz / snapshots 30 Hz / %d static colliders", server, len(hub.World.Colliders))

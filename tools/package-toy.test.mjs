@@ -107,9 +107,9 @@ test("default Toy package points at the live multiplayer backend", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
   const result = await packageToy({ root, out });
-  assert.equal(result.apiOrigin, "https://156.225.18.250");
+  assert.equal(result.apiOrigin, "https://111.170.156.109:8008");
   const html = await fs.readFile(path.join(out, "index.html"), "utf8");
-  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://156.225.18.250");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://111.170.156.109:8008");
 });
 
 test("rebuilding replaces the whole output and removes stale private files", async t => {

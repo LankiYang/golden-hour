@@ -11,12 +11,85 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// Reloader serves a production TLS certificate and hot-reloads it from disk
+// whenever the underlying cert or key file changes (e.g. Let's Encrypt 6-day IP certs).
+type Reloader struct {
+	certFile      string
+	keyFile       string
+	checkInterval time.Duration
+	current       atomic.Pointer[tls.Certificate]
+	lastCheck     atomic.Int64
+	mu            sync.Mutex
+	certMod       time.Time
+	certSize      int64
+	keyMod        time.Time
+	keySize       int64
+}
+
+func NewReloader(certFile, keyFile string, checkInterval time.Duration) (*Reloader, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf("both -cert and -key are required")
+	}
+	if checkInterval <= 0 {
+		checkInterval = 30 * time.Second
+	}
+	r := &Reloader{certFile: certFile, keyFile: keyFile, checkInterval: checkInterval}
+	if err := r.reloadLocked(true); err != nil {
+		return nil, err
+	}
+	r.lastCheck.Store(time.Now().UnixNano())
+	return r, nil
+}
+
+func (r *Reloader) reloadLocked(force bool) error {
+	ci, err := os.Stat(r.certFile)
+	if err != nil {
+		return err
+	}
+	ki, err := os.Stat(r.keyFile)
+	if err != nil {
+		return err
+	}
+	if !force && ci.ModTime().Equal(r.certMod) && ci.Size() == r.certSize &&
+		ki.ModTime().Equal(r.keyMod) && ki.Size() == r.keySize {
+		return nil
+	}
+	cert, err := tls.LoadX509KeyPair(r.certFile, r.keyFile)
+	if err != nil {
+		return err
+	}
+	r.current.Store(&cert)
+	r.certMod, r.certSize = ci.ModTime(), ci.Size()
+	r.keyMod, r.keySize = ki.ModTime(), ki.Size()
+	return nil
+}
+
+func (r *Reloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	now := time.Now().UnixNano()
+	last := r.lastCheck.Load()
+	if now-last >= r.checkInterval.Nanoseconds() && r.lastCheck.CompareAndSwap(last, now) {
+		r.mu.Lock()
+		if err := r.reloadLocked(false); err != nil {
+			log.Printf("TLS certificate reload skipped (keeping active certificate): %v", err)
+		}
+		r.mu.Unlock()
+	}
+	cert := r.current.Load()
+	if cert == nil {
+		return nil, fmt.Errorf("no TLS certificate loaded")
+	}
+	return cert, nil
+}
 
 // Development uses a short-lived P-256 certificate pinned by WebTransport.
 // It neither changes the OS trust store nor requires bypassing a TLS warning.
