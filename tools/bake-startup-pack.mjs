@@ -43,10 +43,16 @@ function extractPixels(texOrCanvas) {
   throw Error("Unsupported image source");
 }
 
-async function encodeWebP(texOrCanvas, { lossless = false, quality = 88, opaque = false, maxDim = 0 } = {}) {
+async function encodeWebP(texOrCanvas, { lossless = false, quality = 88, opaque = false, maxDim = 0, flipForWebGL = true } = {}) {
   const { data, width, height, flipY } = extractPixels(texOrCanvas);
   let outW = width, outH = height;
   let pipe = sharp(data, { raw: { width, height, channels: 4 } });
+  // WebGL2 ignores UNPACK_FLIP_Y_WEBGL for ImageBitmap uploads. Pre-flip WebGL
+  // textures whose source CanvasTexture used flipY=true so GPU texture memory
+  // matches CanvasTexture upload bit-for-bit across all browsers.
+  if (flipForWebGL && flipY) {
+    pipe = pipe.flip();
+  }
   if (maxDim > 0 && Math.max(width, height) > maxDim) {
     const scale = maxDim / Math.max(width, height);
     outW = Math.max(1, Math.round(width * scale));
@@ -57,7 +63,7 @@ async function encodeWebP(texOrCanvas, { lossless = false, quality = 88, opaque 
   const webp = await (lossless
     ? pipe.webp({ lossless: true, effort: 5 }).toBuffer()
     : pipe.webp({ quality, alphaQuality: 94, effort: 5 }).toBuffer());
-  return { webp, width: outW, height: outH, flipY };
+  return { webp, width: outW, height: outH, flipY: false };
 }
 
 async function main() {
@@ -196,8 +202,8 @@ async function main() {
       stats: handMesh.info.stats,
     },
     atlas: {
-      albedo: await addWebP("armsTex", handAtlas.albedo, { quality: 84, opaque: true, srgb: true, maxDim: 1024 }),
-      data: await addWebP("armsTex", handAtlas.data, { quality: 88, data: true, maxDim: 1024, keepFullRes: true }),
+      albedo: await addWebP("armsTex", handAtlas.albedo, { quality: 86, opaque: true, srgb: true }),
+      data: await addWebP("armsTex", handAtlas.data, { quality: 90, opaque: true, data: true, keepFullRes: true }),
       mask: await addWebP("armsTex", handAtlas.mask, { lossless: true, data: true, keepFullRes: true }),
       detail: await addWebP("armsTex", handAtlas.detail, { quality: 86, data: true, keepFullRes: true }),
     },
@@ -359,8 +365,8 @@ async function main() {
     mapHelper._plan(cv1, fakeWorld, fakeHotel, 3.8, cv0);
     minimap = {
       meta: { minx, minz, wm, hm, width, height, colCount: cols.length },
-      floor0: await addWebP("minimap", cv0, { lossless: true, srgb: true, keepFullRes: true }),
-      floor1: await addWebP("minimap", cv1, { lossless: true, srgb: true, keepFullRes: true }),
+      floor0: await addWebP("minimap", cv0, { lossless: true, srgb: true, keepFullRes: true, flipForWebGL: false }),
+      floor1: await addWebP("minimap", cv1, { lossless: true, srgb: true, keepFullRes: true, flipForWebGL: false }),
     };
   }
 

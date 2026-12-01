@@ -477,3 +477,19 @@ test("co-op snapshots reject partial, duplicate and impersonating actor records"
   view.setUint32(38, 2, true);
   assert.equal(decodeSnapshot(bytes), null);
 });
+
+test("handshake stream read errors reject connect cleanly without emitting premature error events", async t => {
+  mockTransport(t, {
+    write: (transport, event) => {
+      if (event.type === "hello") {
+        transport.events.enqueue(new TextEncoder().encode("{bad-json\n"));
+      }
+    },
+  });
+  const connection = new Connection({ connectTimeoutMs: 200 });
+  const errors = [];
+  connection.addEventListener("error", ({ detail }) => errors.push(detail));
+  await assert.rejects(connection.connect(hello, config));
+  assert.deepEqual(errors, [], "handshake rejection should not leak an extra error event before fallback/catch");
+  await connection.leave();
+});

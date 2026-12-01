@@ -130,14 +130,12 @@ const page = menus._page(
       <button class="nv" id="online-leave" data-nav data-act="online-leave" hidden><b>退出房间</b><em>返回主菜单</em></button>
       <p id="online-status" role="status">快速加入或在大厅选择房间，空位自动补齐人机。</p>
       <p id="online-error" role="alert" hidden></p>
-      <p id="online-trust" hidden>跨站连接未完成，可能与网络、服务器、跨域设置或证书信任有关；这不代表已确认是证书错误。<a id="online-trust-link" target="_blank" rel="noopener noreferrer" data-nav>打开服务器页面 / 信任证书 ↗</a>。如浏览器显示证书提示，请核对服务器地址并手动确认，然后回到游戏再次点击创建或加入。换证后可能需要重新确认；游戏无法绕过浏览器证书校验。</p>
     </div>
     <div class="online-squad">
       <div id="online-hall">
         <div class="kicker">PUBLIC ROOMS · 公开战场</div>
         <div class="sech online-hall-heading"><span>实时房间列表</span><button class="btn" id="online-refresh" data-nav data-act="online-refresh">刷新连接</button></div>
         <p id="online-directory-status" role="status">正在获取公开房间…</p>
-        <p id="online-directory-trust" hidden>列表不可用不代表已确认是证书错误。<a id="online-directory-trust-link" target="_blank" rel="noopener noreferrer" data-nav>打开服务器页面 / 检查证书 ↗</a>。如浏览器提示证书问题，请核对地址并手动确认，再刷新连接。你可以刷新连接或尝试快速加入。</p>
         <div id="online-list" class="online-room-list" aria-label="公开房间"></div>
         <p class="online-fill">真人加入接替人机。快速加入立即作战；自建房间由房主开战。可前往枪匠配置武器。</p>
       </div>
@@ -463,7 +461,7 @@ function updateLoadout() {
   label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
   const loadout = engine.equipCommand(ctx.settings.primary);
   const loadoutKey = JSON.stringify(loadout);
-  if (engine.active && engine.loadoutKey !== loadoutKey) {
+  if (engine.active && room && net.writer && !busy && engine.loadoutKey !== loadoutKey) {
     engine.loadoutKey = loadoutKey;
     engine.primary = ctx.settings.primary;
     if (!inMatch()) {
@@ -540,6 +538,13 @@ function status(value) {
   const transport = { webrtc: "WebRTC", webtransport: "WebTransport", websocket: "兼容连接" }[net.metrics.transport];
   label("online-status", value + (net.writer && transport ? ` · ${transport}` : ""));
 }
+function friendlyError(err) {
+  const msg = String(err?.message || err || "").trim();
+  if (!msg || /^(failed to fetch|load failed|networkerror|fetch failed|the operation was aborted)/i.test(msg)) {
+    return "无法连接到联机服务器，请检查网络后重试。";
+  }
+  return msg;
+}
 function error(value) {
   label("online-error", value);
   visible("online-error", true);
@@ -550,7 +555,7 @@ async function command(value) {
   } catch (e) {
     matchLoading.hide();
     if (!engine.roundStarted) engine.cancelDeployment();
-    error(e.message);
+    error(friendlyError(e));
   }
 }
 function setJoinBusy() {
@@ -660,13 +665,11 @@ function finishMatchLoading() {
   // the authoritative local spawn; never reveal the old menu/camera in between.
   if (!inMatch() || engine.roundStarted) matchLoading.finish();
 }
-function renderDirectory({ state, rooms, message, trustURL }) {
+function renderDirectory({ state, rooms, message }) {
   label("online-directory-status", state === "loading"
     ? message || "正在获取公开房间…"
     : state === "offline" ? message
       : rooms.length ? `${rooms.length} 个公开房间 · 实时更新` : "暂无公开房间。点击快速加入，自动创建并立即开战。");
-  visible("online-directory-trust", !!trustURL);
-  if (trustURL) $("online-directory-trust-link").href = trustURL;
   const list = $("online-list");
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   list.replaceChildren();
@@ -703,7 +706,6 @@ async function join(mode, roomID) {
   setJoinBusy();
   syncDirectory();
   visible("online-error", false);
-  visible("online-trust", false);
   status("正在连接战场…");
   try {
     net.checkSupport();
@@ -754,7 +756,10 @@ async function join(mode, roomID) {
     } finally {
       clearTimeout(setupTimer);
     }
-    await command(engine.equipCommand(ctx.settings.primary));
+    const initialLoadout = engine.equipCommand(ctx.settings.primary);
+    engine.loadoutKey = JSON.stringify(initialLoadout);
+    engine.primary = ctx.settings.primary;
+    await command(initialLoadout);
     if (generation !== joinGeneration) return;
     roomButton.hidden = false;
     menus.pages.pause.querySelector("h1").textContent = "战术菜单";
@@ -764,16 +769,13 @@ async function join(mode, roomID) {
     roomContent.reset();
     rejectRoomSetup?.(e);
     resolveRoomSetup = rejectRoomSetup = null;
-    error(e.message);
-    if (e.trustURL) {
-      $("online-trust-link").href = e.trustURL;
-      visible("online-trust", true);
-    }
+    error(friendlyError(e));
     status("连接未完成");
     await net.leave();
     if (generation !== joinGeneration) return;
     disposeRoomAdapters();
     engine.exit();
+    engine.loadoutKey = null;
     room = null;
     renderRoom();
     openRoom();
@@ -801,6 +803,7 @@ async function leave() {
   void account.flush();
   disposeRoomAdapters();
   engine.exit();
+  engine.loadoutKey = null;
   engine.resetHotelState({ muteLounge: true });
   toyMenus.render();
   room = null;
@@ -815,7 +818,6 @@ async function leave() {
   roomButton.hidden = dragButton.hidden = true;
   menus.pages.pause.querySelector("h1").textContent = "已暂停";
   visible("online-error", false);
-  visible("online-trust", false);
   renderRoom();
   menus.go("main");
   status("已退出房间。空位由人机接替。");
@@ -842,8 +844,8 @@ const actions = {
     matchLoading.update(94, '正在等待服务器开战');
     void command({ type: "start" });
   },
-  "online-team-a": () => command({ type: "team", team: 0 }),
-  "online-team-b": () => command({ type: "team", team: 1 }),
+  "online-team-a": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 0 }); },
+  "online-team-b": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 1 }); },
   "online-leave": leave,
   "online-resume": () => resume(),
   "online-drag": () => resume(true),
@@ -957,10 +959,12 @@ function renderRoom() {
 }
 net.addEventListener("status", ({ detail }) => {
   status(detail);
+  if (matchLoading.active && matchLoading.value < 10 && !detail.includes("中断"))
+    matchLoading.update(matchLoading.value, detail);
   if (detail.includes("中断")) matchLoading.hide();
   if (detail.includes("中断") && inMatch()) engine.pause();
 });
-net.addEventListener("error", ({ detail }) => error(detail));
+net.addEventListener("error", ({ detail }) => error(friendlyError(detail)));
 net.addEventListener("event", ({ detail: e }) => {
   engine.event(e);
   const coopEvent = e.modeId === 'zombie-coop' || room?.modeId === 'zombie-coop';
@@ -968,7 +972,7 @@ net.addEventListener("event", ({ detail: e }) => {
   if (e.type === "error") {
     matchLoading.hide();
     if (!engine.roundStarted) engine.cancelDeployment();
-    return error(e.message);
+    return error(friendlyError(e.message));
   }
   if (e.type === "welcome") visible("online-error", false);
   if (e.type === "room") {
@@ -1038,6 +1042,6 @@ engine.addEventListener("lock", ({ detail: locked }) => {
   if (!locked && inMatch() && engine.gh.G.state === "playing") engine.pause();
 });
 if (multiplayerEnabled) setInterval(() => {
-  if (net.writer) command({ type: "ping", nonce: performance.now() });
+  if (net.writer) net.send({ type: "ping", nonce: performance.now() }).catch(() => {});
 }, 1500);
 if (multiplayerEnabled && query.has("pvp")) void openOnlineLobby();

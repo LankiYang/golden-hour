@@ -131,6 +131,7 @@ export class Engine extends EventTarget {
     // Clear any single-player/training destruction before mounting an online room.
     this.resetHotelState({ muteLounge: true });
     this.active = true;
+    this.loadoutKey = null;
     this.specs = this.m200Build = this.rpkBuild = null;
     this.resetEnding();
     this.resetStairs();

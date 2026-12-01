@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import * as THREE from 'three';
-import { Group, Vector3 } from 'three';
+import { Box3, Group, Vector3 } from 'three';
 import { installCombatModels, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 
 function rpkAsset() {
@@ -41,7 +42,7 @@ test('RPK uses its own model parts while retaining the native arms, magazines an
     const part = new Group(); part.name = name;
     const marker = new Group(); marker.name = 'factory-' + name; part.add(marker); factory.add(part);
   }
-  const attachments = new Group(); attachments.name = 'RPK attachments'; scene.add(attachments);
+  const attachments = new Group(); attachments.name = 'RPK_attachments'; scene.add(attachments);
   for (const name of ['rpk75', 'rpkquiet', 'rpkscope', 'rpkfold', 'rpkfoldstock']) {
     const part = new Group(); part.name = name;
     const marker = new Group(); marker.name = 'variant-' + name; part.add(marker); attachments.add(part);
@@ -58,7 +59,99 @@ test('RPK uses its own model parts while retaining the native arms, magazines an
   assert.ok(gun.parts.mag.getObjectByName('variant-rpk75'));
   assert.ok(gun.root.getObjectByName('variant-rpkquiet'));
   assert.ok(gun.root.getObjectByName('variant-rpkscope'));
-  assert.deepEqual(gun.anchors.muzzle.toArray(), [0, .066, -1.073]);
+  assert.ok(gun.root.getObjectByName('variant-rpkfold'));
+  assert.ok(gun.root.getObjectByName('variant-rpkfoldstock'));
+  assert.deepEqual(gun.anchors.muzzle.toArray(), [0, .041, -1.073]);
+});
+
+test('real rpk.glb provides all 11 independent attachments and mounts visibly for Gunsmith & ADS', async () => {
+  const prevSelf = globalThis.self;
+  const prevGH = globalThis.GH;
+  globalThis.self = globalThis;
+  globalThis.GH = { three: THREE };
+  try {
+    const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+      import('./vendor/gltf-loader.js'),
+      import('./vendor/meshopt-decoder.js'),
+    ]);
+    const buf = await fs.readFile(new URL('../assets/models/rpk.glb', import.meta.url));
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const gltf = await new Promise((resolve, reject) => loader.parse(
+      buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+      '',
+      resolve,
+      reject,
+    ));
+
+    const factory = gltf.scene.getObjectByName('RPK_74');
+    assert.ok(factory, 'rpk.glb factory root RPK_74 must exist');
+    const variants = gltf.scenes.find(candidate => candidate.name === 'RPK_attachments');
+    assert.ok(variants, 'GLTFLoader must expose sanitized RPK_attachments scene');
+
+    for (const id of ['rpkprism', 'rpkscope', 'rpkbrake', 'rpkquiet', 'rpkbipod', 'rpkfold', 'rpk40', 'rpk75', 'rpkfast', 'rpkwood', 'rpkfoldstock']) {
+      const part = variants.getObjectByName(id);
+      assert.ok(part, `RPK attachment ${id} must exist in RPK_attachments`);
+      const bounds = new Box3().setFromObject(part);
+      assert.ok(!bounds.isEmpty(), `RPK attachment ${id} must contain geometry`);
+    }
+
+    const foldStockBounds = new Box3().setFromObject(variants.getObjectByName('rpkfoldstock'));
+    assert.ok(foldStockBounds.min.x >= -.04 && foldStockBounds.max.x <= .04, 'rpkfoldstock must stay centered along the receiver axis');
+    assert.ok(foldStockBounds.max.z >= .35, 'rpkfoldstock must extend rearwards along +Z');
+
+    for (const opticId of ['rpkprism', 'rpkscope']) {
+      const materials = [];
+      variants.getObjectByName(opticId).traverse(node => { if (node.isMesh) materials.push(node.material); });
+      assert.ok(materials.some(m => m.transparent && m.opacity <= .15), `${opticId} needs translucent objective glass`);
+      assert.ok(materials.some(m => m.emissive && m.emissive.getHex() !== 0), `${opticId} needs illuminated reticle`);
+    }
+
+    const vm = {
+      id: 'ar', guns: {},
+      ctx: {
+        buildGun(id, options) {
+          const root = new Group();
+          const armR = new Group(); armR.name = 'armR'; root.add(armR);
+          const mounts = { optic: new Group(), muzzle: new Group(), underbarrel: new Group() };
+          for (const mount of Object.values(mounts)) {
+            mount.visible = false;
+            mount.position.set(0, .1, -.45);
+            root.add(mount);
+          }
+          return {
+            id, root, build: options?.build ?? { camo: 'factory' },
+            parts: { mag: new Group() }, mounts,
+            anchors: { muzzle: new Vector3(), sight: new Vector3(), eye: new Vector3(), gripR: new Group(), gripL: new Group() },
+            hip: { pos: new Vector3() },
+          };
+        },
+      },
+    };
+    const carbine = new Group();
+    for (const name of ['Frame', 'Magazine', 'Stock', 'Muzzle']) { const p = new Group(); p.name = name; carbine.add(p); }
+    const GH = {
+      three: THREE,
+      debug: { vm, rpkArt: { build: () => ({ optic: 'rpkscope', muzzle: 'rpkquiet', underbarrel: 'rpkfold', magazine: 'rpk75', stock: 'rpkfoldstock', camo: 'factory' }) } },
+    };
+    globalThis.GH = GH;
+    installCombatModels(GH, { load: async name => name === 'rpk.glb' ? gltf : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
+    await GH.combatModels;
+
+    const gun = vm.ctx.buildGun('rpk');
+    assert.equal(gun.mounts.optic.visible, true);
+    assert.equal(gun.mounts.muzzle.visible, true);
+    assert.equal(gun.mounts.underbarrel.visible, true);
+    assert.equal(gun.mounts.optic.getObjectByName('Optic')?.userData.attachment, 'rpkscope');
+    assert.equal(gun.mounts.muzzle.getObjectByName('Muzzle')?.userData.attachment, 'rpkquiet');
+    assert.equal(gun.mounts.underbarrel.getObjectByName('Bipod')?.userData.attachment, 'rpkfold');
+    assert.ok(gun.parts.mag.getObjectByName('Magazine')?.children.some(child => child.name.startsWith('rpk75')));
+    assert.ok(gun.root.getObjectByName('Stock')?.children.some(child => child.name.startsWith('rpkfoldstock')));
+    assert.deepEqual(gun.anchors.sight.toArray(), [0, .156, -.022]);
+    assert.equal(gun.adsDist, .21);
+  } finally {
+    globalThis.self = prevSelf;
+    globalThis.GH = prevGH;
+  }
 });
 
 test('M200 model uses native firing behavior with its own mesh and sight line', async () => {

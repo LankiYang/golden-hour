@@ -28,7 +28,23 @@ test("shipped startup-pack.bin matches dist/game.js and decodes all pre-baked su
   assert.ok(pack.actorTextures.normal && pack.actorTextures.camo0 && pack.actorTextures.camo1);
   assert.ok(pack.arms?.geometry?.attributes?.position?.data?.length > 30000);
   assert.ok(pack.arms?.atlas?.albedo && pack.arms?.atlas?.data && pack.arms?.atlas?.mask && pack.arms?.atlas?.detail);
+  assert.equal(pack.arms.atlas.albedo.width, pack.arms.info.layout.SZ, "arms albedo matches atlas layout SZ");
+  assert.equal(pack.arms.atlas.data.width, pack.arms.info.layout.SZ, "arms height/roughness data matches ghTexel 1/SZ");
   assert.ok(pack.arms?.sleeve?.noise?.data?.length === 64 * 64 * 4 && pack.arms?.sleeve?.weave);
+
+  // WebGL2 ignores UNPACK_FLIP_Y_WEBGL for ImageBitmap sources, so every baked
+  // WebP texture record in startup-pack.bin must store flipY === false (WebGL
+  // textures are pre-flipped at bake time; 2D-canvas minimaps remain top-down).
+  const badFlipY = [];
+  (function checkFlipY(obj, path = "") {
+    if (!obj || typeof obj !== "object") return;
+    if ("chunk" in obj && "width" in obj && "height" in obj) {
+      if (obj.flipY !== false) badFlipY.push(path);
+      return;
+    }
+    for (const [k, v] of Object.entries(obj)) checkFlipY(v, path ? `${path}.${k}` : k);
+  })(header);
+  assert.deepEqual(badFlipY, [], "no startup-pack WebP texture should rely on WebGL flipY=true");
   assert.ok(pack.weaponMats?.ao?.pairs?.i?.n && pack.weaponMats?.ao?.wood && pack.weaponMats?.ao?.mark);
   assert.ok(pack.weaponMats?.p4?.wear && pack.weaponMats?.p4?.mark && pack.weaponMats?.bk?.wear);
   for (const camo of ["dune", "timberline", "fracture", "tigerstripe"]) {

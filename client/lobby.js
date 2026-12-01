@@ -89,7 +89,7 @@ export class RoomDirectory {
         this.onChange({
           state: "loading",
           rooms: [],
-          message: "实时房间列表连接失败，正在自动重试（" + attempt + "/" + this.retryDelays.length + "）…",
+          message: "正在重试获取房间列表（" + attempt + "/" + this.retryDelays.length + "）…",
         });
         const delay = this.retryDelays[attempt - 1];
         this.retryTimer = this.schedule(() => {
@@ -98,7 +98,7 @@ export class RoomDirectory {
             this.open({ retrying: true });
         }, delay);
       } else {
-        offline(message + " 已自动重试 " + this.retryDelays.length + " 次仍无法连接。你可以刷新连接或尝试快速加入。");
+        offline(message + " 已重试 " + this.retryDelays.length + " 次仍未连通，请点击「刷新连接」或尝试快速加入。");
       }
     };
     try {

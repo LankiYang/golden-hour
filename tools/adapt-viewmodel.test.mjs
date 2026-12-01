@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { Group, Object3D, Vector3 } from 'three';
+import { adaptViewmodel } from './adapt-viewmodel.mjs';
 
 // Exercise the actual shipped weapon builder with real Three transforms.
 // No renderer or artificial copy of the dormant-root optimization is used.
@@ -43,4 +44,15 @@ test('dormant weapons skip transforms and active muzzle transforms recover after
   const count = Object.keys(view.guns).length;
   Viewmodel.prototype.build.call(view, ['ar']);
   assert.equal(Object.keys(view.guns).length, count);
+});
+
+test('first-person hand shader omits wrist palm inflation and preserves native pistol sprint pose', () => {
+  assert.equal(adaptViewmodel(source), source, 'adaptViewmodel is idempotent on shipped dist/game.js');
+  assert.ok(source.includes('e.customProgramCacheKey=()=>"gh-arm-8"'), 'shipped hand shader uses native gh-arm-8');
+  assert.ok(!source.includes('gh-arm-9'), 'legacy wrist-bulge shader gh-arm-9 must not be present');
+  assert.ok(!source.includes('wristDepth'), 'palm-side wrist inflation displacement must not be present');
+  assert.ok(
+    source.includes('if(this.id==="pistol"){v+=E*(-.035*this.sprintF'),
+    'pistol retains native one-handed upright sprint pose while rifles stay lowered',
+  );
 });

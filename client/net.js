@@ -411,8 +411,8 @@ export class Connection extends EventTarget {
       }
     } catch (error) {
       if (generation === this.generation) {
-        this.handshake?.reject(error);
-        this.emit("error", error.message);
+        if (this.handshake?.generation === generation) this.handshake.reject(error);
+        else if (!this.intentional) this.emit("error", error.message);
       }
     } finally {
       if (this.handshake?.generation === generation)

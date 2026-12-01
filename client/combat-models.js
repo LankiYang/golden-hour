@@ -355,12 +355,23 @@ function installM200(GH, { scene, scenes = [] }) {
 const rpkSlots = {
   Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock',
 };
+const rpkSights = {
+  irons: { line: [0, .135, .155], eye: [0, .135, .265], adsDist: .110 },
+  rpkprism: { line: [0, .148, -.012], eye: [0, .148, .163], adsDist: .175 },
+  rpkscope: { line: [0, .156, -.022], eye: [0, .156, .188], adsDist: .210 },
+};
+const rpkMuzzleEnds = {
+  none: -.977,
+  rpkbrake: -.948,
+  rpkquiet: -1.073,
+};
 
 function installRPK(GH, { scene, scenes = [] }) {
   const { vm, ctx, rpkArt, m200Art } = GH.debug;
   const factory = scene.getObjectByName('RPK_74');
   if (!factory) throw Error('RPK 模型缺少工厂外观。');
-  const variants = scenes.find(candidate => candidate.name === 'RPK attachments');
+  // GLTFLoader sanitizes scene names ('RPK attachments' -> 'RPK_attachments').
+  const variants = scenes.find(candidate => candidate.name === 'RPK_attachments' || candidate.name === 'RPK attachments');
   const projected = new WeakMap();
   function buildModel(build) {
     const model = factory.clone(false);
@@ -398,19 +409,41 @@ function installRPK(GH, { scene, scenes = [] }) {
     gun.id = 'rpk';
     gun.root.name = 'RPK';
     gun.build = build;
-    gun.root.add(buildModel(build));
-    const magazine = gun.root.getObjectByName('Magazine');
+    const model = buildModel(build);
+    gun.root.add(model);
+    const magazine = model.getObjectByName('Magazine');
     if (gun.parts?.mag && magazine) {
       gun.parts.mag.clear();
       gun.root.updateWorldMatrix(true, true);
       gun.parts.mag.attach(magazine);
     }
-    gun.anchors.muzzle.set(0, .066, build.muzzle === 'rpkquiet' ? -1.073 : -.975);
-    gun.anchors.sight.set(0, build.optic === 'rpkscope' ? .163 : .145, -.145);
-    gun.anchors.gripR?.position.set(.014, -.044, .13);
-    gun.anchors.gripL?.position.set(-.023, -.022, -.30);
+    if (gun.mounts) {
+      const mountSpecs = [
+        ['Optic', gun.mounts.optic, build.optic || 'irons'],
+        ['Muzzle', gun.mounts.muzzle, build.muzzle || 'none'],
+        ['Bipod', gun.mounts.underbarrel, build.underbarrel || 'rpkbipod'],
+      ];
+      for (const [partName, mount, attachmentId] of mountSpecs) {
+        const partObj = model.getObjectByName(partName);
+        if (!mount || !partObj) continue;
+        mount.clear();
+        mount.visible = true;
+        mount.position.set(0, 0, 0);
+        mount.rotation.set(0, 0, 0);
+        mount.scale.set(1, 1, 1);
+        partObj.userData.attachment = attachmentId;
+        mount.attach(partObj);
+      }
+    }
+    const sight = rpkSights[build.optic] ?? rpkSights.irons;
+    const muzzleZ = rpkMuzzleEnds[build.muzzle] ?? rpkMuzzleEnds.none;
+    gun.anchors.muzzle.set(0, .041, muzzleZ);
+    gun.anchors.sight.set(...sight.line);
+    gun.anchors.eye?.set(...sight.eye);
+    gun.anchors.gripR?.position.set(.014, -.044, .125);
+    gun.anchors.gripL?.position.set(-.023, -.022, -.26);
     gun.hip?.pos.set(.08, -.14, -.39);
-    gun.adsDist = .08;
+    gun.adsDist = sight.adsDist;
     return gun;
   }
   function patchBuilder(owner, key) {

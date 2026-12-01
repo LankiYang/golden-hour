@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { createCanvas, ImageData } from '@napi-rs/canvas';
 import {
-  CanvasTexture, DoubleSide, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry,
+  CanvasTexture, CircleGeometry, DoubleSide, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry,
   Mesh, MeshStandardMaterial, Path, RepeatWrapping, Scene, Shape, SRGBColorSpace, Vector2, Vector3,
 } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -26,7 +26,7 @@ const parts = Object.fromEntries(partNames.map(name => {
 }));
 const attachmentScene = new Scene();
 attachmentScene.name = 'RPK attachments';
-const batches = new Map([...Object.values(parts), attachmentScene].map(group => [group, new Map()]));
+const batches = new Map([...Object.values(parts)].map(group => [group, new Map()]));
 let part = parts.Receiver;
 
 let seed = 0x7474;
@@ -50,7 +50,14 @@ const edgeMetal = new MeshStandardMaterial({ name: 'Worn steel edges', color: 0x
 const dark = new MeshStandardMaterial({ name: 'Recessed parts', color: 0x171a18, metalness: .24, roughness: .7 });
 const wood = new MeshStandardMaterial({ name: 'Oiled beech furniture', color: 0xffffff, map: woodTexture, roughness: .62, vertexColors: true });
 const polymer = new MeshStandardMaterial({ name: 'Ribbed polymer grip', color: 0x292c28, roughness: .81, vertexColors: true });
-const glass = new MeshStandardMaterial({ name: 'Optic glass', color: 0x4f8075, metalness: .44, roughness: .2, side: DoubleSide });
+const glass = new MeshStandardMaterial({
+  name: 'Optic glass', color: 0x163834, metalness: .08, roughness: .08,
+  transparent: true, opacity: .10, depthWrite: false, side: DoubleSide,
+});
+const reticleMat = new MeshStandardMaterial({
+  name: 'Optic reticle', color: 0xff6a30, emissive: 0xff5522, emissiveIntensity: 3.5,
+  roughness: .2, side: DoubleSide,
+});
 
 function add(geometry, material) {
   if (geometry.index) {
@@ -91,8 +98,10 @@ function outline(points, Type = Shape) {
 function side(points, width, material, x = 0, holes = [], bevel = .0012, segments = 2) {
   const shape = outline(points);
   shape.holes.push(...holes.map(hole => outline(hole, Path)));
-  const geometry = new ExtrudeGeometry(shape, { depth: width - 2 * bevel, bevelEnabled: bevel > 0,
-    bevelThickness: bevel, bevelSize: bevel, bevelSegments: segments });
+  const geometry = new ExtrudeGeometry(shape, {
+    depth: width - 2 * bevel, bevelEnabled: bevel > 0,
+    bevelThickness: bevel, bevelSize: bevel, bevelSegments: segments,
+  });
   geometry.rotateY(-Math.PI / 2).translate(x + width / 2 - bevel, 0, 0);
   add(geometry, material);
 }
@@ -124,119 +133,164 @@ function tube(profile, start, end, material, segments = 28) {
 function sleeve(z0, z1, y, radius, material, segments = 32, detail = .1) {
   tube([[0, 0], [0, radius * .84], [detail, radius], [1 - detail, radius], [1, radius * .86], [1, 0]], [0, y, z0], [0, y, z1], material, segments);
 }
+function hollowTube(z0, z1, y, rIn, rOut, material, segments = 32) {
+  tube([[0, rIn], [0, rOut], [.06, rOut], [.94, rOut], [1, rOut], [1, rIn], [0, rIn]], [0, y, z0], [0, y, z1], material, segments);
+}
+function lens(z, y, radius, material, segments = 32) {
+  const geometry = new CircleGeometry(radius, segments);
+  geometry.translate(0, y, z);
+  add(geometry, material);
+}
 function rod(a, b, radius, material, segments = 18) {
   tube([[0, 0], [0, radius * .82], [.08, radius], [.92, radius], [1, radius * .84], [1, 0]], a, b, material, segments);
 }
 function fastener(x, y, z, radius = .004) {
-  sleeve.call(null, z, z + .0018, y, radius, edgeMetal, 10, .2);
+  sleeve(z, z + .0018, y, radius, edgeMetal, 10, .2);
   sleeve(z + .0018, z + .002, y, radius * .43, dark, 6, .2);
 }
 function group(name) {
   const value = new Group(); value.name = name; attachmentScene.add(value); batches.set(value, new Map()); return value;
 }
 
-// Receiver: a stamped-steel body with visible rails, rivets, trigger and grip.
-side([[-.155,.075],[-.139,.029],[-.114,.013],[.090,.012],[.132,.025],[.151,.054],[.136,.091],[-.126,.091]], .062, receiverMetal, 0, [], .003, 3);
-side([[-.137,.048],[-.126,.018],[-.099,.004],[.078,.004],[.112,.022],[.118,.050],[.096,.064],[-.12,.064]], .004, metal, .032, [], .0015);
+// Receiver: stamped-steel AK/RPK body with top picatinny rail, forward magwell,
+// central trigger guard, and swept rear wood grip aligned to gripR (z = +0.13).
+side([[-.155,.075],[-.139,.029],[-.114,.013],[.108,.012],[.144,.024],[.154,.054],[.138,.091],[-.126,.091]], .062, receiverMetal, 0, [], .003, 3);
+side([[-.137,.048],[-.126,.018],[-.099,.004],[.092,.004],[.118,.022],[.124,.050],[.100,.064],[-.12,.064]], .004, metal, .032, [], .0015);
 side(roundedRect(-.005,.049,.161,.017,.006), .0025, dark, .034, [], .0006);
 side(roundedRect(-.009,.05,.126,.009,.003), .0012, edgeMetal, .036, [], .0003, 1);
 for (const s of [-1, 1]) {
   side([[-.108,.080],[-.104,.069],[.073,.069],[.081,.079],[.076,.088],[-.103,.088]], .003, metal, s * .033, [], .0006, 1);
-  for (const [z,y] of [[-.116,.028],[-.097,.066],[.089,.029],[.123,.053]]) fastener(s * .034, y, z, .0042);
+  for (const [z,y] of [[-.116,.028],[-.097,.066],[.106,.029],[.132,.053]]) fastener(s * .034, y, z, .0042);
   side(roundedRect(-.005,.025,.07,.007,.003), .0017, dark, s * .032, [], .0003, 1);
 }
-// Magazine well, open trigger guard, hand grip, trigger and controls.
-side([[-.075,.012],[-.066,-.013],[-.051,-.023],[.023,-.023],[.039,-.009],[.044,.014]], .046, metal, 0, [], .0018);
-side([[-.069,-.006],[-.061,-.031],[-.050,-.035],[.029,-.034],[.040,-.021],[.034,-.006]], .039, polymer, 0, [], .0015);
-side([[-.052,-.017],[-.046,-.043],[-.031,-.080],[-.007,-.091],[.021,-.082],[.011,-.031]], .034, wood, 0, [], .004, 4);
-for (const s of [-1, 1]) for (let i = 0; i < 8; i++) box(.002, -.036 - i * .005, .018, .0018, .0016, metal, s * .017, .0004);
-side([[-.004,-.014],[.031,-.016],[.042,-.024],[.040,-.052],[.032,-.065],[-.001,-.066],[-.012,-.052],[-.010,-.027]], .010, metal, 0, [[[-.001,-.027],[.004,-.057],[.028,-.058],[.035,-.051],[.034,-.026]]], .0012);
-rod([0,-.025,-.022],[0,-.045,-.027],.0022,edgeMetal,10);
-box(-.071, .002, .035, .018, .043, metal, 0, .002);
-for (const s of [-1,1]) box(-.080, .010, .027, .0035, .0022, edgeMetal, s * .023, .0005);
+// Permanent receiver picatinny rail so both optics mount cleanly onto the chassis.
+box(-.052, .096, .185, .009, .035, metal, 0, .0012);
+for (let i = 0; i < 16; i++) box(-.126 + i * .0095, .103, .0042, .0055, .038, edgeMetal, 0, .0006);
 
-// Long, heavy barrel, gas tube and cooling slots distinguish the RPK from a carbine.
+// Forward magazine well (z = -0.118..-0.012), trigger & guard (z = +0.014..+0.082),
+// and swept rear pistol grip (z = +0.088..+0.155) matching right hand gripR.
+side([[-.118,.014],[-.110,-.012],[-.096,-.021],[-.020,-.021],[-.008,-.009],[-.004,.014]], .048, metal, 0, [], .0018);
+side([[-.112,-.005],[-.106,-.029],[-.095,-.033],[-.017,-.032],[-.007,-.019],[-.012,-.005]], .042, polymer, 0, [], .0015);
+// Magazine paddle release latch directly behind the magwell.
+box(-.002, -.004, .016, .018, .022, metal, 0, .0015);
+for (const s of [-1,1]) box(.002, .004, .020, .0035, .0022, edgeMetal, s * .023, .0005);
+// Open trigger guard + curved trigger.
+side([[.018,-.014],[.078,-.016],[.088,-.024],[.086,-.052],[.076,-.065],[.020,-.066],[.010,-.052],[.012,-.027]], .010, metal, 0, [[[0.022,-.026],[0.026,-.056],[0.072,-.057],[0.079,-.049],[0.078,-.025]]], .0012);
+rod([0,-.018,.044],[0,-.045,.050],.0022,edgeMetal,10);
+// Swept wood pistol grip at rear of receiver.
+side([[.088,-.014],[.092,-.044],[.106,-.088],[.132,-.102],[.158,-.090],[.140,-.022]], .033, wood, 0, [], .004, 4);
+side([[.089,-.010],[.139,-.013],[.144,-.025],[.091,-.023]], .036, metal, 0, [], .0014);
+for (const s of [-1, 1]) for (let i = 0; i < 8; i++) box(.118 + i * .002, -.038 - i * .006, .018, .0018, .0016, metal, s * .017, .0004);
+
+// Long, heavy barrel, gas tube, cooling slots, and permanent front sight post/hood.
 part = parts.Barrel;
 sleeve(-.102,-.322,.041,.028,metal,30,.08);
 sleeve(-.307,-.865,.041,.017,edgeMetal,28,.1);
 sleeve(-.842,-.907,.041,.018,metal,28,.1);
 for (const z of [-.330,-.831,-.864]) sleeve(z,z-.006,.041,.021,dark,24,.2);
+// Fixed RPK front sight base, protective side ears, and sharp center post (tip at y = 0.135).
+side([[-.817,.051],[-.824,.068],[-.821,.110],[-.789,.110],[-.790,.068],[-.798,.052]],.016,metal,0,[],.0012);
+for (const s of [-1, 1]) {
+  side([[-.814,.108],[-.812,.138],[-.796,.138],[-.795,.108]], .0026, metal, s * .0076, [], .0006, 1);
+}
+box(-.804, .1225, .0045, .025, .0024, edgeMetal, 0, .0004);
+
 part = parts.GasSystem;
 sleeve(-.095,-.393,.089,.012,metal,24,.1);
 sleeve(-.097,-.348,.089,.017,receiverMetal,24,.1);
 rod([0,.105,-.102],[0,.106,-.363],.003,edgeMetal,12);
 box(-.345,.093,.038,.025,.047,receiverMetal,0,.0018);
 for(const s of [-1,1]) for (let i=0;i<3;i++) box(-.189-i*.047,.095,.022,.003,.003,dark,s*.023,.0006);
+
 part = parts.Handguard;
 side([[-.102,.073],[-.110,.056],[-.122,.020],[-.337,.020],[-.362,.036],[-.355,.074],[-.322,.082],[-.125,.082]], .051, wood,0,[],.003,3);
 for(const s of [-1,1]) {
   side([[-.130,.074],[-.135,.066],[-.331,.066],[-.343,.054],[-.335,.048],[-.124,.052]],.0035,metal,s*.026,[],.001);
   for(let i=0;i<11;i++) box(-.145-i*.017,.038,.006,.017,.002,dark,s*.026,.001);
 }
-// Fixed RPK bipod folds from the forward gas block; its legs are individually modeled.
-part = parts.Bipod;
-box(-.375,.015,.050,.018,.056,receiverMetal,0,.002);
-for(const s of [-1,1]) {
-  const x=s*.032;
-  rod([x,.015,-.386],[x,.002,-.415],.008,metal,18);
-  rod([x,.002,-.415],[s*.085,-.133,-.477],.009,receiverMetal,20);
-  rod([s*.085,-.133,-.477],[s*.094,-.178,-.482],.011,polymer,20);
-  rod([s*.066,-.112,-.462],[s*.089,-.143,-.473],.0045,edgeMetal,12);
-}
 
-// Curved 40-round magazine has a forward belly, patterned witness marks and a lip.
-part = parts.Magazine;
-function curvedMagazine(depth, width, material, drum = false) {
+// Fixed RPK bipod folds from the forward gas block; its legs are individually modeled.
+function bipodMesh() {
+  box(-.375,.015,.050,.018,.056,receiverMetal,0,.002);
+  for(const s of [-1,1]) {
+    const x=s*.032;
+    rod([x,.015,-.386],[x,.002,-.415],.008,metal,18);
+    rod([x,.002,-.415],[s*.085,-.133,-.477],.009,receiverMetal,20);
+    rod([s*.085,-.133,-.477],[s*.094,-.178,-.482],.011,polymer,20);
+    rod([s*.066,-.112,-.462],[s*.089,-.143,-.473],.0045,edgeMetal,12);
+  }
+}
+part = parts.Bipod;
+bipodMesh();
+
+// Curved 40-round RPK magazine feeds from forward magwell (-0.105..-0.015) and curves FORWARD (-Z)!
+function curvedMagazine(depth, width, material, { drum = false, fast = false } = {}) {
   if (drum) {
-    sleeve(-.023,-.161,-.064,.092,material,40,.08);
-    for(const s of [-1,1]) sleeve(-.03,-.153,-.064,.095,edgeMetal,40,.06);
-    box(-.024,-.078,.029,.015,.035,metal,0,.002);
-    for(const s of [-1,1]) for(let i=0;i<6;i++) box(-.10,-.064+i*.023,.004,.0014,.002,edgeMetal,s*width*.51,.0004);
+    // Upper feed tower seats squarely into the magwell (-0.108..-0.016).
+    side([[-.104,-.014],[-.104,-.062],[-.020,-.062],[-.018,-.014]], .045, receiverMetal, 0, [], .0016);
+    sleeve(-.026,-.162,-.108,.092,material,40,.08);
+    for(const s of [-1,1]) sleeve(-.033,-.154,-.108,.095,edgeMetal,40,.06);
+    sleeve(-.018,-.033,-.108,.030,receiverMetal,28,.12);
+    for(const s of [-1,1]) for(let i=0;i<6;i++) {
+      const a = i * Math.PI / 3;
+      box(-.092 + .064 * Math.cos(a), -.108 + .064 * Math.sin(a), .010, .010, .003, edgeMetal, s * .069, .0006);
+    }
     return;
   }
   const shape = new Shape();
-  shape.moveTo(-.038,-.022); shape.lineTo(.053,-.023); shape.lineTo(.066,-.041);
-  shape.bezierCurveTo(.068,-.075,.082,-depth*.55,.103,-depth+.019);
-  shape.lineTo(.090,-depth+.004); shape.bezierCurveTo(.042,-depth-.006,-.043,-depth+.002,-.055,-depth+.015);
-  shape.lineTo(-.045,-depth+.031); shape.bezierCurveTo(-.021,-depth*.56,-.012,-.075,-.038,-.022);
-  const points = shape.getPoints(18).map(p=>[p.x,p.y]);
-  side(points,width,material,0,[],.002,3);
+  shape.moveTo(-.106, -.018);
+  shape.lineTo(-.018, -.020);
+  shape.bezierCurveTo(-.020, -.072, -.042, -depth * .56, -.088, -depth + .018);
+  shape.lineTo(-.102, -depth + .004);
+  shape.bezierCurveTo(-.142, -depth - .005, -.166, -depth + .002, -.178, -depth + .016);
+  shape.lineTo(-.166, -depth + .034);
+  shape.bezierCurveTo(-.146, -depth * .58, -.126, -.075, -.106, -.018);
+  const points = shape.getPoints(18).map(p => [p.x, p.y]);
+  side(points, width, material, 0, [], .002, 3);
   for(const s of [-1,1]) {
     for(let i=0;i<6;i++) {
-      const y=-.052-i*((depth-.045)/6), z=-.004+i*.006;
-      side([[z,y],[z+.006,y],[z+.013,y-.018],[z+.010,y-.023],[z+.004,y-.020]],.0026,edgeMetal,s*width*.48,[],.0007,1);
+      const y = -.048 - i * ((depth - .052) / 6);
+      const z = -.064 - i * .011;
+      side([[z,y],[z-.007,y],[z-.016,y-.018],[z-.011,y-.023],[z-.004,y-.019]], .0028, edgeMetal, s * width * .48, [], .0007, 1);
     }
-    box(.005,-.036,.087,.004,.003,edgeMetal,s*width*.49,.0006);
+    box(-.064, -.036, .084, .004, .003, edgeMetal, s * width * .49, .0006);
   }
-  side([[-.049,-depth+.016],[.097,-depth+.012],[.098,-depth+.027],[-.050,-depth+.031]],width+.003,metal,0,[],.0014,2);
+  if (fast) {
+    // Extended rubberized tactical magpul pad + finger pull-loop at base.
+    side([[-.182,-depth+.010],[-.092,-depth+.005],[-.082,-depth-.014],[-.186,-depth-.008]], width + .007, receiverMetal, 0, [], .002, 3);
+    side([[-.156,-depth-.006],[-.116,-depth-.008],[-.108,-depth-.036],[-.162,-depth-.034]], .022, polymer, 0, [[[-.147,-depth-.013],[-.122,-depth-.014],[-.119,-depth-.028],[-.150,-depth-.027]]], .0016);
+  } else {
+    side([[-.176,-depth+.014],[-.090,-depth+.010],[-.088,-depth+.025],[-.174,-depth+.029]], width + .003, metal, 0, [], .0014, 2);
+  }
 }
-curvedMagazine(.222,.047,metal);
+part = parts.Magazine;
+curvedMagazine(.225, .046, metal);
 
-// Walnut buttstock and comb are separate from the padded heel for camo/variant swapping.
+// Walnut clubfoot buttstock.
+function woodStock() {
+  side([[.135,.075],[.207,.101],[.319,.106],[.390,.086],[.417,.067],[.411,-.052],[.392,-.077],[.340,-.074],[.235,-.035],[.155,-.018],[.130,.012]],.052,wood,0,[],.004,4);
+  side([[.191,.098],[.263,.128],[.370,.120],[.403,.093],[.364,.075],[.274,.080]],.046,wood,0,[],.003,3);
+  for(const s of [-1,1]) {
+    side([[.226,.078],[.338,.090],[.371,.074],[.363,-.050],[.334,-.059],[.246,-.026]],.003,dark,s*.027,[],.001);
+    side([[.246,.078],[.339,.083],[.352,.068],[.347,-.035],[.324,-.045],[.256,-.020]],.0018,wood,s*.029,[],.0006);
+    fastener(s*.029,.031,.359,.0046); fastener(s*.029,-.045,.359,.0042);
+  }
+  side([[.397,.079],[.427,.075],[.433,.058],[.431,-.066],[.417,-.082],[.392,-.073],[.398,-.052]],.062,polymer,0,[],.0035,4);
+  for(let i=0;i<9;i++) box(.428,-.056+i*.013,.006,.004,.057,polymer,0,.0008);
+}
 part = parts.Stock;
-side([[.135,.075],[.207,.101],[.319,.106],[.390,.086],[.417,.067],[.411,-.052],[.392,-.077],[.340,-.074],[.235,-.035],[.155,-.018],[.130,.012]],.052,wood,0,[],.004,4);
-side([[.191,.098],[.263,.128],[.370,.120],[.403,.093],[.364,.075],[.274,.080]],.046,wood,0,[],.003,3);
-for(const s of [-1,1]) {
-  side([[.226,.078],[.338,.090],[.371,.074],[.363,-.050],[.334,-.059],[.246,-.026]],.003,dark,s*.027,[],.001);
-  side([[.246,.078],[.339,.083],[.352,.068],[.347,-.035],[.324,-.045],[.256,-.020]],.0018,wood,s*.029,[],.0006);
-  fastener(s*.029,.031,.359,.0046); fastener(s*.029,-.045,.359,.0042);
-}
-side([[.397,.079],[.427,.075],[.433,.058],[.431,-.066],[.417,-.082],[.392,-.073],[.398,-.052]],.062,polymer,0,[],.0035,4);
-for(let i=0;i<9;i++) box(.428,-.056+i*.013,.006,.004,.057,polymer,0,.0008);
+woodStock();
 
-// Iron sights, a wide front hood and the RPK's high rear tangent leaf.
+// Rear iron U-notch tangent sight (wide open center notch along y = 0.135; front post & rail stay on Barrel & Receiver).
 part = parts.Optic;
-box(.119,.095,.038,.010,.026,metal,0,.0013);
-side([[.083,.099],[.090,.158],[.101,.166],[.133,.163],[.143,.152],[.145,.099]],.008,receiverMetal,0,[],.0017);
-side([[.105,.102],[.111,.152],[.124,.153],[.130,.103]],.003,dark,.005,[],.0006,1);
-side([[-.817,.051],[-.824,.068],[-.821,.113],[-.814,.126],[-.794,.128],[-.786,.115],[-.789,.069],[-.798,.052]],.009,metal,0,[],.0015);
-side([[-.811,.057],[-.814,.070],[-.812,.108],[-.806,.118],[-.800,.116],[-.795,.106],[-.796,.072],[-.802,.058]],.002,dark,.006,[],.0006,1);
-box(.105,.135,.028,.012,.030,metal,0,.0018);
-// top rail runs from the receiver across the rear sight.
-box(-.059,.099,.138,.009,.035,metal,0,.0012);
-for(let i=0;i<13;i++) box(-.112+i*.009,.107,.004,.006,.038,edgeMetal,0,.0006);
+box(.108,.098,.026,.010,.022,metal,0,.0010);
+box(.108,.109,.016,.014,.020,receiverMetal,0,.0009);
+for (const s of [-1, 1]) {
+  side([[.101,.114],[.103,.132],[.115,.132],[.117,.114]], .0042, receiverMetal, s * .0068, [], .0005, 1);
+  side([[.099,.112],[.102,.138],[.116,.138],[.119,.112]], .0030, metal, s * .0102, [], .0006, 1);
+}
 
-// Factory slant brake is the default; alternate parts replace only the matching slot.
+// Factory slant brake.
 part = parts.Muzzle;
 sleeve(-.875,-.977,.041,.020,metal,30,.08);
 side([[-.885,.018],[-.900,.014],[-.914,.023],[-.917,.061],[-.906,.069],[-.885,.061]],.044,receiverMetal,0,[],.002,3);
@@ -245,78 +299,113 @@ for(const s of [-1,1]) for(const z of [-.893,-.905,-.913]) {
   box(z+.004,.042,.002,.022,.002,edgeMetal,s*.023,.0004);
 }
 
-// Mounts expose real alternate geometry for the gunsmith, not flat icons.
-part = group('rpkprism');
-side([[-.115,.105],[-.107,.094],[-.071,.094],[-.052,.103],[.025,.103],[.043,.116],[.039,.153],[-.086,.158],[-.113,.145]],.061,receiverMetal,0,[],.0025,3);
-for(const [z,r] of [[-.111,.022],[.042,.019]]) sleeve(z,z+.014,.132,r,metal,24,.15);
-sleeve(-.114,-.116,.132,.017,glass,24,.1); sleeve(.043,.045,.132,.014,glass,24,.1);
-box(-.034,.094,.049,.009,.036,metal,0,.0012);
-part = group('rpkscope');
-sleeve(.060,-.220,.145,.025,metal,36,.08);
-for(const [z,r] of [[.049,.025],[-.204,.038]]) sleeve(z,z-.018,.145,r,receiverMetal,30,.1);
-sleeve(.057,.059,.145,.017,glass,26,.1); sleeve(-.218,-.220,.145,.032,glass,30,.1);
-for(const z of [.022,-.047]) { box(z,.108,.026,.012,.043,metal,0,.0016); sleeve(z-.014,z+.014,.145,.022,edgeMetal,24,.1); }
-box(-.04,.092,.060,.009,.043,receiverMetal,0,.001);
+// === RPK ATTACHMENT VARIANTS (loaded under scene 'RPK_attachments') ===
 
+// 1. Optics: wide-window thin-bezel hollow tubes (non-overlapping rings, zero z-fighting!) + crisp reticle.
+part = group('rpkprism');
+const prismY = .148;
+// Rail clamp base sitting cleanly on receiver picatinny rail (y = 0.106).
+box(-.012, .106, .054, .014, .042, receiverMetal, 0, .0016);
+for (const s of [-1, 1]) for (const z of [-.030, .006]) fastener(s * .022, .106, z, .0040);
+// Compact structural riser cheeks cleanly outside the outer housing (r = 0.026).
+for (const s of [-1, 1]) {
+  side([[-.042,.110],[-.034,.104],[.010,.104],[.018,.112],[.014,.166],[-.034,.168],[-.044,.154]], .0055, receiverMetal, s * .0255, [], .0014, 2);
+}
+// Non-overlapping thin-walled wide optical housing (length 6.4 cm, inner bore r = 0.022).
+hollowTube(.020, -.044, prismY, .022, .0248, dark, 36);
+hollowTube(.020, .006, prismY, .0250, .0265, receiverMetal, 36);
+hollowTube(-.028, -.044, prismY, .0250, .0268, receiverMetal, 36);
+rod([0, prismY + .024, -.012], [0, prismY + .035, -.012], .0075, edgeMetal, 20);
+// Single clear anti-reflective front objective glass + crisp glowing chevron reticle.
+lens(-.042, prismY, .0215, glass, 32);
+box(-.012, prismY + .0004, .0010, .0014, .0014, reticleMat, 0, .0001);
+for (const s of [-1, 1]) rod([s * .0010, prismY - .0006, -.012], [s * .0042, prismY - .0044, -.012], .0006, reticleMat, 8);
+
+part = group('rpkscope');
+const scopeY = .156;
+// Riser rail + twin sleek scope rings cleanly seated on receiver rail (y = 0.106).
+box(-.025, .105, .092, .012, .044, receiverMetal, 0, .0015);
+for (const z of [.006, -.058]) {
+  box(z, .118, .018, .022, .038, metal, 0, .0014);
+  hollowTube(z - .009, z + .009, scopeY, .0268, .030, edgeMetal, 32);
+  for (const s of [-1, 1]) fastener(s * .023, .105, z, .0038);
+}
+// Non-overlapping main inner tunnel (rIn = 0.0235) + wider front objective bell (zero coplanar surfaces!).
+hollowTube(.040, -.068, scopeY, .0235, .0265, dark, 36);
+hollowTube(.040, .024, scopeY, .0267, .0285, receiverMetal, 36);
+hollowTube(-.068, -.104, scopeY, .0260, .0305, receiverMetal, 36);
+// Compact top & side adjustment turrets.
+rod([0, scopeY + .025, -.026], [0, scopeY + .041, -.026], .009, edgeMetal, 22);
+rod([.025, scopeY, -.026], [.040, scopeY, -.026], .0085, edgeMetal, 22);
+// Single clear coated objective lens + fine illuminated crosshair & center dot.
+lens(-.101, scopeY, .0255, glass, 36);
+box(-.022, scopeY, .0009, .0014, .0014, reticleMat, 0, .0001);
+box(-.022, scopeY, .0009, .024, .00055, reticleMat, 0, .0001);
+box(-.022, scopeY, .0009, .00055, .024, reticleMat, 0, .0001);
+
+// 2. Muzzles: distinct tank brake vs chunky tactical suppressor.
 part = group('rpkbrake');
-sleeve(-.884,-.897,.041,.019,edgeMetal,28,.12);
-side([[-.891,.018],[-.913,.014],[-.928,.023],[-.931,.063],[-.919,.071],[-.890,.061]],.050,metal,0,[],.002,3);
-for(const s of [-1,1]) for(const z of [-.900,-.914,-.926]) {
-  side(roundedRect(z,.043,.007,.029,.002),.0018,dark,s*.025,[],.00045,1);
-  box(z+.004,.043,.002,.026,.002,edgeMetal,s*.026,.0004);
+sleeve(-.884, -.904, .041, .021, edgeMetal, 28, .12);
+side([[-.896,.013],[-.924,.010],[-.944,.018],[-.948,.066],[-.930,.074],[-.896,.064]], .056, metal, 0, [], .0022, 3);
+for (const s of [-1, 1]) for (const z of [-.907, -.923, -.937]) {
+  side(roundedRect(z, .043, .009, .034, .002), .002, dark, s * .028, [], .0005, 1);
+  box(z + .005, .043, .0025, .032, .0022, edgeMetal, s * .029, .0004);
 }
 part = group('rpkquiet');
-sleeve(-.884,-1.073,.041,.027,metal,36,.09);
-for(const z of [-.91,-1.02]) sleeve(z,z-.014,.041,.030,receiverMetal,32,.1);
-for(const s of [-1,1]) for(let i=0;i<6;i++) side(roundedRect(-.933-i*.012,.041,.004,.021,.0015),.0014,dark,s*.029,[],.0003,1);
+sleeve(-.882, -1.073, .041, .029, metal, 36, .09);
+for (const z of [-.895, -1.015]) sleeve(z, z - .016, .041, .032, receiverMetal, 32, .1);
+for (const s of [-1, 1]) for (let i = 0; i < 6; i++) side(roundedRect(-.928 - i * .014, .041, .005, .023, .0015), .0016, dark, s * .031, [], .0003, 1);
+sleeve(-1.071, -1.074, .041, .012, dark, 24, .1);
 
+// 3. Underbarrel: deployed bipod vs slim polymer handstop.
 part = group('rpkbipod');
-box(-.375,.015,.050,.018,.056,receiverMetal,0,.002);
-for(const s of [-1,1]) {
-  const x=s*.032; rod([x,.015,-.386],[x,.002,-.415],.008,metal,18);
-  rod([x,.002,-.415],[s*.085,-.133,-.477],.009,receiverMetal,20);
-  rod([s*.085,-.133,-.477],[s*.094,-.178,-.482],.011,polymer,20);
-  rod([s*.066,-.112,-.462],[s*.089,-.143,-.473],.0045,edgeMetal,12);
-}
+bipodMesh();
 part = group('rpkfold');
-box(-.356,.005,.048,.018,.053,receiverMetal,0,.002);
-side([[-.339,.009],[-.331,-.012],[-.346,-.035],[-.392,-.031],[-.403,-.017],[-.387,.006]],.036,polymer,0,[],.002,3);
-for(const s of [-1,1]) for(let i=0;i<4;i++) box(-.353,.002-i*.007,.004,.0017,.002,metal,s*.019,.0004);
+box(-.348, .012, .064, .016, .046, receiverMetal, 0, .002);
+side([[-.322,.010],[-.314,-.014],[-.332,-.044],[-.378,-.038],[-.394,-.016],[-.378,.010]], .036, polymer, 0, [], .0024, 3);
+for (const s of [-1, 1]) for (let i = 0; i < 4; i++) box(-.342, .002 - i * .008, .005, .002, .002, edgeMetal, s * .019, .0004);
 
+// 4. Magazines: forward-curved 40rd steel vs 75rd drum vs fast polymer pull-loop mag.
 part = group('rpk40');
-curvedMagazine(.222,.047,metal);
+curvedMagazine(.225, .046, metal);
 part = group('rpk75');
-curvedMagazine(.222,.047,metal,true);
+curvedMagazine(.225, .046, metal, { drum: true });
 part = group('rpkfast');
-curvedMagazine(.222,.047,polymer);
-side([[-.036,-.193],[.085,-.194],[.093,-.207],[.078,-.221],[-.040,-.220]],.050,receiverMetal,0,[],.0015,2);
-for(const s of [-1,1]) box(.016,-.039,.074,.004,.002,edgeMetal,s*.026,.0004);
+curvedMagazine(.225, .046, polymer, { fast: true });
 
+// 5. Stocks: beechwood clubfoot vs tubular skeleton folding stock (fixed axes!).
 part = group('rpkwood');
-side([[.135,.075],[.207,.101],[.319,.106],[.390,.086],[.417,.067],[.411,-.052],[.392,-.077],[.340,-.074],[.235,-.035],[.155,-.018],[.130,.012]],.052,wood,0,[],.004,4);
-side([[.191,.098],[.263,.128],[.370,.120],[.403,.093],[.364,.075],[.274,.080]],.046,wood,0,[],.003,3);
-side([[.397,.079],[.427,.075],[.433,.058],[.431,-.066],[.417,-.082],[.392,-.073],[.398,-.052]],.062,polymer,0,[],.0035,4);
+woodStock();
 part = group('rpkfoldstock');
-rod([.137,.049,.075],[.357,.056,.074],.008,metal,18); rod([.137,-.035,.068],[.357,-.035,.071],.008,metal,18);
-side([[.153,.056],[.188,.074],[.320,.078],[.368,.064],[.373,-.045],[.339,-.063],[.194,-.027],[.154,-.012]],.041,receiverMetal,0,[],.0025,3);
-for(const s of [-1,1]) box(.285,.040,.045,.009,.004,metal,s*.022,.001);
-side([[.364,.058],[.393,.056],[.399,.040],[.397,-.057],[.383,-.072],[.361,-.066],[.366,-.042]],.055,polymer,0,[],.0025,3);
+// Receiver side-folding hinge trunnion block.
+box(.144, .044, .028, .068, .048, receiverMetal, 0, .0025);
+for (const s of [-1, 1]) fastener(s * .025, .054, .142, .0052);
+// Twin horizontal tubular struts + angled skeleton strut frame with window cutout (stays inside x = +-0.024).
+for (const s of [-1, 1]) {
+  rod([s * .014, .058, .145], [s * .014, .062, .362], .0095, metal, 20);
+  rod([s * .014, -.004, .148], [s * .014, -.042, .354], .0085, receiverMetal, 20);
+}
+side([[.152,.066],[.358,.070],[.364,-.048],[.328,-.056],[.152,.008]], .024, metal, 0,
+  [[[.186,.048],[.330,.052],[.332,-.030],[.186,.004]]], .002, 3);
+// Slim tactical rubber buttpad.
+side([[.354,.068],[.386,.064],[.392,.044],[.390,-.056],[.374,-.070],[.352,-.060]], .048, polymer, 0, [], .003, 3);
+for (let i = 0; i < 7; i++) box(.390, -.046 + i * .015, .006, .004, .042, polymer, 0, .0008);
 
 let factoryTriangles = 0;
-for (const [group, materials] of batches) {
+for (const [grp, materials] of batches) {
   let triangles = 0;
   for (const [material, pieces] of materials) {
     const merged = mergeGeometries(pieces, false);
-    if (!merged) throw Error('Unable to merge RPK geometry: ' + group.name + ' / ' + material.name);
+    if (!merged) throw Error('Unable to merge RPK geometry: ' + grp.name + ' / ' + material.name);
     const mesh = new Mesh(mergeVertices(merged), material);
-    mesh.name = group.name + ' / ' + material.name;
+    mesh.name = grp.name + ' / ' + material.name;
     if (material === metal || material === receiverMetal || material === edgeMetal) mesh.userData.camoSurface = 'metal';
     if (material === polymer) mesh.userData.camoSurface = 'polymer';
     triangles += mesh.geometry.index.count / 3;
-    group.add(mesh);
+    grp.add(mesh);
   }
-  if (group.parent === root) factoryTriangles += triangles;
-  if (triangles) console.log(group.name, triangles, 'triangles');
+  if (grp.parent === root) factoryTriangles += triangles;
+  if (triangles) console.log(grp.name, triangles, 'triangles');
 }
 if (factoryTriangles < 4_000 || factoryTriangles > 45_000) throw Error('RPK factory exterior has an unexpected triangle count: ' + factoryTriangles);
 const factoryScene = new Scene(); factoryScene.name = 'RPK factory'; factoryScene.add(root);

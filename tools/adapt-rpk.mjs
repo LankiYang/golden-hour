@@ -7,7 +7,11 @@ import { parseStartupPackHeader } from '../client/startup-pack.js';
 export const marker = '/* golden-hour-rpk-v1 */';
 export const challengeMarker = '/* golden-hour-weapon-challenges-v3 */';
 
-const weapon = 'Ya.rpk={id:"rpk",name:"RPK LIGHT MACHINE GUN",cls:"LIGHT MACHINE GUN",auto:!0,rpm:600,dmg:[22,15],range:[26,125],head:1.45,mag:40,reserve:120,adsTime:.34,zoom:1.2,sprintOut:.27,hip:[2,5],ads:.24,pellets:1,recoil:{v:2.8,h:1.05,rec:5.8,climb:.64,first:1.2,punch:1.05},kick:2,mobility:.77,adsMove:.62,casing:1,flash:.8,shake:.14,impulse:6};';
+const legacyWeaponRecoil = 'recoil:{v:2.8,h:1.05,rec:5.8,climb:.64,first:1.2,punch:1.05},kick:2,';
+const weaponRecoil = 'recoil:{v:1.18,h:.48,rec:6.8,climb:.48,first:1.15,punch:.65},kick:1.4,';
+const weapon = `Ya.rpk={id:"rpk",name:"RPK LIGHT MACHINE GUN",cls:"LIGHT MACHINE GUN",auto:!0,rpm:600,dmg:[22,15],range:[26,125],head:1.45,mag:40,reserve:120,adsTime:.34,zoom:1.2,sprintOut:.27,hip:[2,5],ads:.24,pellets:1,${weaponRecoil}mobility:.77,adsMove:.62,casing:1,flash:.8,shake:.14,impulse:6};`;
+const legacyHrRpk = 'hR.rpk={...hR.ar,pat:[[1.9,.12],[2.2,-.1]],loop:0,rec:[.18,7],hip:1.12};';
+const hrRpk = 'hR.rpk={...hR.ar,pat:[[.42,0],[.32,.04],[.28,.06],[.25,.07],[.22,.05],[.2,.01],[.18,-.04],[.17,-.06],[.16,-.05],[.15,0],[.15,.04],[.15,.06],[.14,.03],[.14,-.03],[.14,-.06],[.14,-.04],[.15,.02],[.15,.05]],loop:8,rec:[.115,11.5],idx:[.16,14],hip:1.08};';
 
 const options = {
   optic: {
@@ -110,8 +114,14 @@ export function preserveLegacyObsidian(source) {
   return source;
 }
 
+function tuneRPKRecoil(source) {
+  if (source.includes(legacyWeaponRecoil)) source = replaceOnce(source, legacyWeaponRecoil, weaponRecoil);
+  if (source.includes(legacyHrRpk)) source = replaceOnce(source, legacyHrRpk, hrRpk);
+  return source;
+}
+
 export function adaptRPK(source) {
-  if (source.includes(marker)) return preserveLegacyObsidian(adaptRPKChallenges(source));
+  if (source.includes(marker)) return tuneRPKRecoil(preserveLegacyObsidian(adaptRPKChallenges(source)));
   source = addAttachments(source);
   source = replaceOnce(source, /Ya\.m200=\{id:"m200"[\s\S]*?\};/g, match => match + weapon);
   source = replaceOnce(source, '["ar","smg","shotgun","m200"].includes(_s.primary)', '["ar","smg","shotgun","m200","rpk"].includes(_s.primary)');
@@ -126,7 +136,7 @@ export function adaptRPK(source) {
   source = replaceOnce(source, 'm200:{magazine:[.35,.21],stock:[.042,.45],underbarrel:[.61,.38]}',
     'm200:{magazine:[.35,.21],stock:[.042,.45],underbarrel:[.61,.38]},rpk:{magazine:[.56,.37],stock:[.1,.55],underbarrel:[.73,.51]}');
   source = replaceOnce(source, 'hR.m200={...hR.shotgun,pat:[[2.6,.15],[2.6,-.12]],loop:0,rec:[.24,6],hip:1.18};',
-    'hR.m200={...hR.shotgun,pat:[[2.6,.15],[2.6,-.12]],loop:0,rec:[.24,6],hip:1.18};hR.rpk={...hR.ar,pat:[[1.9,.12],[2.2,-.1]],loop:0,rec:[.18,7],hip:1.12};');
+    'hR.m200={...hR.shotgun,pat:[[2.6,.15],[2.6,-.12]],loop:0,rec:[.24,6],hip:1.18};' + hrRpk);
   source = replaceOnce(source, 'gu.m200={...gu.shotgun,level:-4.5,len:.9,rev:.37,pulse:1.65,mech:[],th:{...gu.shotgun.th,f0:156,f1:62,d:.1},far:{...gu.shotgun.far,len:1.1},sup:{...gu.shotgun.sup,level:-19}};',
     'gu.m200={...gu.shotgun,level:-4.5,len:.9,rev:.37,pulse:1.65,mech:[],th:{...gu.shotgun.th,f0:156,f1:62,d:.1},far:{...gu.shotgun.far,len:1.1},sup:{...gu.shotgun.sup,level:-19}};gu.rpk={...gu.ar,level:-7.5,len:.72,rev:.29,pulse:1.25,mech:[],th:{...gu.ar.th,f0:142,f1:55,d:.12},sup:{...gu.ar.sup,level:-17}};');
   source = replaceOnce(source, 'm200Art:{camo:xl,project:Rc,build:Zi,stats:Dg}',

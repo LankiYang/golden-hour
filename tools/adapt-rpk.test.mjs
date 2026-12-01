@@ -37,7 +37,18 @@ test('RPK adaptation adds the weapon, attachment catalog and renderer hooks once
   assert.ok(adapted.includes('if(c){let q=mi.weapons[w]'));
   assert.ok(adapted.includes('rpk75'));
   assert.ok(adapted.includes('let ghGoldRoster=o==="m200"?["ar","smg","shotgun","pistol","m200"]:["ar","smg","shotgun","pistol"].includes(o)?["ar","smg","shotgun","pistol"]:Ol'));
+  assert.ok(adapted.includes('recoil:{v:1.18,h:.48'));
+  assert.ok(adapted.includes('hR.rpk={...hR.ar,pat:[[.42,0]'));
+  assert.ok(!adapted.includes('pat:[[1.9,.12]'));
   assert.equal(adaptRPK(adapted), adapted);
+});
+
+test('adaptRPK upgrades legacy sniper-scale RPK recoil to controllable LMG full-auto recoil', () => {
+  const legacy = `${marker}\n${challengeMarker}\nYa.rpk={id:"rpk",recoil:{v:2.8,h:1.05,rec:5.8,climb:.64,first:1.2,punch:1.05},kick:2,mobility:.77};hR.rpk={...hR.ar,pat:[[1.9,.12],[2.2,-.1]],loop:0,rec:[.18,7],hip:1.12};`;
+  const upgraded = adaptRPK(legacy);
+  assert.ok(upgraded.includes('recoil:{v:1.18,h:.48'));
+  assert.ok(upgraded.includes('hR.rpk={...hR.ar,pat:[[.42,0]'));
+  assert.equal(adaptRPK(upgraded), upgraded);
 });
 
 test('the existing RPK-only bundle migrates to all-weapon attachment challenges', () => {
