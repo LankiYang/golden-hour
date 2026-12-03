@@ -353,6 +353,13 @@ func (h *Hub) botPickGoal(r *Room, p *Player) {
 		}
 		return
 	}
+	if hp, ok := r.Mode.(*hardpoint); ok {
+		goal := hp.botObjective(r, p)
+		if delta := goal.Sub(p.AI.Goal); delta.Dot(delta) > 1.0 {
+			p.AI.Goal, p.AI.RouteAt = goal, 0
+		}
+		return
+	}
 	a := p.AI
 	var nearest *Player
 	distance := math.MaxFloat64

@@ -1,0 +1,12 @@
+Original procedural 3D map authored for Golden Hour.
+Spatial multi-level flow inspired by classic airport terminal multiplayer layouts; zero third-party game geometry or copyrighted textures are included.
+
+Surface PBR textures (CC0 1.0 Public Domain) sourced from Poly Haven (https://polyhaven.com):
+- asphalt_02: https://polyhaven.com/a/asphalt_02 (CC0)
+- terrazzo_tiles: https://polyhaven.com/a/terrazzo_tiles (CC0)
+- brushed_concrete: https://polyhaven.com/a/brushed_concrete (CC0)
+- concrete_wall_008: https://polyhaven.com/a/concrete_wall_008 (CC0)
+- rectangular_facade_tiles: https://polyhaven.com/a/rectangular_facade_tiles (CC0)
+- metal_plate_02: https://polyhaven.com/a/metal_plate_02 (CC0)
+- corrugated_iron_02: https://polyhaven.com/a/corrugated_iron_02 (CC0)
+- fine_grained_wood: https://polyhaven.com/a/fine_grained_wood (CC0)

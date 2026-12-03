@@ -13,6 +13,114 @@ export function validGlass(defs = []) {
     defs.reduce((n, p) => n + p.nx * p.ny, 0) <= 65536;
 }
 
+// Mounts a GLTF map's authored destructible glass panes onto the shared native
+// GlassSystem (single InstancedMesh draw call + shared shard buffer), restoring
+// the previous map's panes, mesh, world reference and reflections on dispose.
+export function mountMapGlass(glass, scene, defs, { envMap = null, envMapIntensity = 1.15, colliders = null } = {}) {
+  if (!glass?.addPane || !glass?.build) return null;
+  const prevPanes = glass.panes;
+  const prevIntact = glass.intact;
+  const prevWorld = glass.world;
+  const prevShardsVisible = glass.shards?.visible;
+  const prevEnvMap = glass.material?.envMap;
+  const prevEnvIntensity = glass.material?.envMapIntensity;
+  const hasDefs = Array.isArray(defs) && defs.length > 0;
+  let mountedIntact = null;
+  let disposed = false;
+
+  const groundAt = Array.isArray(colliders) ? (x, z, maxY) => {
+    let best = -Infinity;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.noMove) continue;
+      if (x >= c.min[0] && x <= c.max[0] && z >= c.min[2] && z <= c.max[2] && c.max[1] <= maxY && c.max[1] > best) {
+        best = c.max[1];
+      }
+    }
+    return best;
+  } : (x, z, maxY) => prevWorld?.groundAt?.(x, z, maxY) ?? -Infinity;
+
+  const proxyWorld = { addCollider: () => ({ off: false }), groundAt };
+  const setEnvironment = nextEnvMap => {
+    if (disposed || !glass.material || !nextEnvMap) return;
+    glass.material.envMap = nextEnvMap;
+    glass.material.envMapIntensity = envMapIntensity;
+    glass.material.needsUpdate = true;
+  };
+
+  try {
+    glass.reset?.();
+    if (prevIntact) prevIntact.visible = false;
+    if (!hasDefs) {
+      if (glass.shards) glass.shards.visible = false;
+    } else {
+      glass.panes = [];
+      glass.world = proxyWorld;
+      for (const pane of defs) {
+        const axis = (pane.axis === 0 || pane.axis === 'x') ? 'x' : 'z';
+        const cell = pane.nx > 0 ? (pane.a1 - pane.a0) / pane.nx : 0.2;
+        const added = glass.addPane({
+          axis, pos: pane.pos, a0: pane.a0, a1: pane.a1,
+          y0: pane.y0, y1: pane.y1, support: pane.support || 'frame', cell,
+        });
+        if (added && pane.nx > 0 && pane.ny > 0 && (added.nx !== pane.nx || added.ny !== pane.ny)) {
+          added.nx = pane.nx;
+          added.ny = pane.ny;
+          added.count = pane.nx * pane.ny;
+          added.total = pane.nx * pane.ny;
+        }
+      }
+      glass.build();
+      mountedIntact = glass.intact;
+      if (mountedIntact) {
+        mountedIntact.layers?.set?.(1);
+        mountedIntact.visible = true;
+      }
+      if (glass.shards) {
+        glass.shards.layers?.set?.(1);
+        glass.shards.visible = true;
+      }
+      setEnvironment(envMap);
+    }
+  } catch (failure) {
+    glass.panes = prevPanes;
+    glass.intact = prevIntact;
+    glass.world = prevWorld;
+    if (prevIntact) prevIntact.visible = true;
+    if (glass.shards && prevShardsVisible !== undefined) glass.shards.visible = prevShardsVisible;
+    throw failure;
+  }
+
+  return {
+    setEnvironment,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (hasDefs) {
+        try { glass.reset?.(); } catch {}
+        if (mountedIntact) {
+          try { scene?.remove?.(mountedIntact); } catch {}
+          try { mountedIntact.geometry?.dispose?.(); } catch {}
+          try { mountedIntact.dispose?.(); } catch {}
+        }
+      }
+      glass.panes = prevPanes;
+      glass.intact = prevIntact;
+      glass.world = prevWorld;
+      if (prevIntact) prevIntact.visible = true;
+      if (glass.shards && prevShardsVisible !== undefined) glass.shards.visible = prevShardsVisible;
+      if (glass.material) {
+        glass.material.envMap = prevEnvMap;
+        if (prevEnvIntensity !== undefined) glass.material.envMapIntensity = prevEnvIntensity;
+        glass.material.needsUpdate = true;
+      }
+      if (prevIntact) {
+        try { glass.reset?.(); } catch {}
+      }
+    },
+  };
+}
+
 export class OnlineGlass {
   constructor(native, THREE) {
     this.native = native; this.THREE = THREE; this.states = new Map();
@@ -49,8 +157,8 @@ export class OnlineGlass {
   }
   attach(room, defs, boxes) {
     this.receive(room); this.defs = defs; this.boxes = boxes;
-    // The native hotel is currently the only map with authored glass.
-    this.renderable = room.mapId === 'hotel' && this.native?.panes.length === defs.length &&
+    // Render whenever the active map mounted panes matching the server schema.
+    this.renderable = defs.length > 0 && this.native?.panes.length === defs.length &&
       defs.every((d, i) => ['axis', 'pos', 'a0', 'a1', 'y0', 'y1', 'nx', 'ny'].every(k => Math.abs(d[k] - this.native.panes[i][k]) < 1e-6));
     this.resetRendering();
     if (this.native) {

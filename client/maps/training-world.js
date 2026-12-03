@@ -106,12 +106,28 @@ export function prepareTrainingWorld(engine, data) {
     // Reset any remnants of the previous hotel round before hiding its props.
     clearProps();
     glass.reset();
+    const hasMountedGlass = Array.isArray(data.glass) && data.glass.length > 0 &&
+      glass.panes.length === data.glass.length;
+    if (hasMountedGlass) {
+      const m = 0.035;
+      for (const pane of glass.panes) {
+        const prevCol = pane.col;
+        const col = pane.axis === 0
+          ? collision.addCollider(pane.pos - m, pane.y0, pane.a0, pane.pos + m, pane.y1, pane.a1, 'glass', { pane })
+          : collision.addCollider(pane.a0, pane.y0, pane.pos - m, pane.a1, pane.y1, pane.pos + m, 'glass', { pane });
+        undo.push(() => { pane.col = prevCol; });
+        pane.col = col || collision.cols?.[collision.cols.length - 1] || prevCol;
+      }
+      swap(glass, { world });
+      swap(ctx, { spawns, resetWorld: () => glass.reset() });
+    } else {
+      swap(ctx, { spawns, resetWorld: () => {} });
+      swap(glass, { panes: [] });
+    }
     swap(world, { cols: collision.cols, grid: collision.grid, _q: collision._q, _stamp: 0, groundCol: null });
     swap(nav, { nodes: pathing.nodes, islands: [] });
     swap(k9, { nn: pathing.nodes.length, ghRoutes: routes });
-    swap(ctx, { spawns, resetWorld: () => {} });
     swap(physics, { bodies: [], props: [], _cands: [] });
-    swap(glass, { panes: [] });
     swap(hotel, { pool: noPool, inPool: () => false, indoor: () => false });
   } catch (failure) {
     restore();

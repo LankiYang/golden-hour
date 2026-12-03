@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "mapId": "terminal",
+  "version": "4",
+  "stage": "solstice-aaa-v4",
+  "source": "Original Solstice-grade procedural architecture, sculpted airliner, duty-free boutique & lobby dressing, destructible glass panes, vehicles, palms, chandeliers, backlit onyx, volumetric light shafts & baked vertex GI/AO; Poly Haven CC0 PBR surface maps.",
+  "bounds": {
+    "minX": -54,
+    "maxX": 58,
+    "minZ": -68,
+    "maxZ": 62
+  },
+  "colliders": 635,
+  "glassPanes": 91,
+  "glassCells": 5809,
+  "navigationNodes": 2895,
+  "discardedNodes": 468,
+  "drawMeshes": 61,
+  "shadowCasters": 15,
+  "triangleCount": 133686,
+  "lights": 7,
+  "bakedGiLamps": 12,
+  "shafts": 16,
+  "halos": 177,
+  "zones": [
+    {
+      "id": "security",
+      "name": "安检大厅 (Security)",
+      "x0": -28,
+      "z0": -68,
+      "x1": 4,
+      "z1": -50,
+      "y": 3.2
+    },
+    {
+      "id": "atrium",
+      "name": "中心候机厅 (Atrium)",
+      "x0": -32,
+      "z0": -50,
+      "x1": 14,
+      "z1": -30,
+      "y": 3.2
+    },
+    {
+      "id": "bookstore",
+      "name": "书店与西休息室 (Bookstore)",
+      "x0": -52,
+      "z0": -50,
+      "x1": -32,
+      "z1": -16,
+      "y": 3.2
+    },
+    {
+      "id": "gift-shop",
+      "name": "中心礼品店 (Gift Shop)",
+      "x0": -17,
+      "z0": -30,
+      "x1": -3,
+      "z1": -16,
+      "y": 3.2
+    },
+    {
+      "id": "burger-town",
+      "name": "汉堡快餐与免税廊 (Burger / Shops)",
+      "x0": 14,
+      "z0": -50,
+      "x1": 38,
+      "z1": -16,
+      "y": 3.2
+    },
+    {
+      "id": "glass-hallway",
+      "name": "玻璃登机长廊 (Glass Hall)",
+      "x0": -52,
+      "z0": -16,
+      "x1": 10,
+      "z1": -8.5,
+      "y": 3.2
+    },
+    {
+      "id": "jetbridge",
+      "name": "玻璃廊桥 (Jetbridge)",
+      "x0": -36,
+      "z0": -8.5,
+      "x1": -26.4,
+      "z1": 7.5,
+      "y": 3.2
+    },
+    {
+      "id": "plane",
+      "name": "停机坪客机 (Flight 627)",
+      "x0": -26.4,
+      "z0": 1.5,
+      "x1": -21.6,
+      "z1": 37.5,
+      "y": 3.15
+    },
+    {
+      "id": "shed-roof",
+      "name": "维修棚屋顶 (Shed Roof)",
+      "x0": -2.5,
+      "z0": -4,
+      "x1": 9.5,
+      "z1": 6.5,
+      "y": 5.8
+    },
+    {
+      "id": "tarmac",
+      "name": "停机坪 (Tarmac)",
+      "x0": -54,
+      "z0": -8.5,
+      "x1": 10,
+      "z1": 60,
+      "y": 0
+    },
+    {
+      "id": "lower-checkin",
+      "name": "下层值机厅 (Lower Check-in)",
+      "x0": 10,
+      "z0": -2.2,
+      "x1": 38,
+      "z1": 34,
+      "y": 0
+    },
+    {
+      "id": "east-wing",
+      "name": "东翼候机廊 (East Wing)",
+      "x0": 38,
+      "z0": -26,
+      "x1": 58,
+      "z1": 34,
+      "y": 3.2
+    },
+    {
+      "id": "courtyard",
+      "name": "南侧出发广场 (Courtyard)",
+      "x0": 10,
+      "z0": 34,
+      "x1": 54,
+      "z1": 60,
+      "y": 0
+    }
+  ],
+  "pbrTextures": [
+    {
+      "id": "asphalt_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/asphalt_02"
+    },
+    {
+      "id": "terrazzo_tiles",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/terrazzo_tiles"
+    },
+    {
+      "id": "brushed_concrete",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/brushed_concrete"
+    },
+    {
+      "id": "concrete_wall_008",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/concrete_wall_008"
+    },
+    {
+      "id": "rectangular_facade_tiles",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/rectangular_facade_tiles"
+    },
+    {
+      "id": "metal_plate_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/metal_plate_02"
+    },
+    {
+      "id": "corrugated_iron_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/corrugated_iron_02"
+    },
+    {
+      "id": "fine_grained_wood",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/fine_grained_wood"
+    }
+  ],
+  "compression": {
+    "extension": "EXT_meshopt_compression",
+    "lossless": true,
+    "rawBytes": 13370760,
+    "jpegGlbBytes": 8398820
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 4989628,
+      "sha256": "21885af85cd7adf3386d52412649bd741b8b1ccb9e54b4c75428b95e48524081"
+    },
+    "world.json": {
+      "bytes": 332112,
+      "sha256": "e2fab9e9f78c981952e03537783a0c77bc5732518aed0a3b04bb2e21f51dfa9f"
+    },
+    "gameplay.json": {
+      "bytes": 3580,
+      "sha256": "6fd7ea037c5402d773932a52167e83d8405e4a39811f3e2bd02181f2151599dc"
+    }
+  }
+}

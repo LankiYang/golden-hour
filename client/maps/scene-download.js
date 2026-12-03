@@ -1,4 +1,4 @@
-export async function downloadSceneBuffer(url, expectedBytes, signal, progress, { fetcher = fetch, idleMs = 20000 } = {}) {
+export async function downloadSceneBuffer(url, expectedBytes, signal, progress, { fetcher = fetch, idleMs = 20000, cache = 'force-cache' } = {}) {
   const idle = new AbortController();
   const downloadSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
   const timeoutError = Error('地图下载长时间没有进度，请重试。');
@@ -9,7 +9,7 @@ export async function downloadSceneBuffer(url, expectedBytes, signal, progress, 
   };
   try {
     renew();
-    const response = await fetcher(url, { credentials: 'omit', cache: 'force-cache', signal: downloadSignal });
+    const response = await fetcher(url, { credentials: 'omit', cache, signal: downloadSignal });
     if (!response.ok) throw Error('地图模型下载失败。');
     renew();
     return await readSceneBuffer(response, expectedBytes, downloadSignal, (loaded, total) => {

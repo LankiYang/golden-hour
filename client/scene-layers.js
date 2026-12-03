@@ -37,7 +37,7 @@ export class SceneLayers {
 export function nativeSceneLayers(debug) {
   const layers = new SceneLayers(debug.gfx.scene), body = debug.fpbody, fx = debug.fx;
   layers.share(debug.gfx.camera, body?.op?.root, body?.view, body?.rest, body?.pud,
-    debug.vm?.laserDot,
+    debug.vm?.laserDot, debug.glass?.shards,
     fx?.p?.mesh, fx?.distort?.mesh, fx?.decals?.mesh, ...(fx?.lights || []).map(entry => entry.l));
   for (const bot of debug.match.bots)
     for (const rig of bot.rigs) layers.share(rig.root);

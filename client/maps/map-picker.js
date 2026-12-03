@@ -3,6 +3,7 @@ const previews = {
   hotel: { title: '大堂与露台' },
   'sublevel-07': { title: '地下通道', new: true },
   shipment: { title: '集装箱近战', new: true },
+  terminal: { title: '双层航站楼 · 客机', new: true },
 };
 
 export class MapPicker {

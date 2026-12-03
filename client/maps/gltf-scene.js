@@ -1,5 +1,6 @@
 import { SceneLayers } from '../scene-layers.js';
 import { downloadSceneBuffer } from './scene-download.js';
+import { mountMapGlass } from '../glass.js';
 
 const assetBase = new URL('../../', import.meta.url);
 
@@ -255,23 +256,35 @@ export async function prepareGltfScene(context) {
     import('../vendor/meshopt-decoder.js'),
   ]);
   const url = new URL(mapData.sceneAsset, assetBase);
-  onProgress?.({ stage: 'download', loaded: 0, total: mapData.sceneBytes });
-  const buffer = await downloadSceneBuffer(url, mapData.sceneBytes, signal,
-    (loaded, total) => onProgress?.({ stage: 'download', loaded, total }));
-  onProgress?.({ stage: 'verify' });
-  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('');
-  if (buffer.byteLength !== mapData.sceneBytes || hash !== mapData.sceneSHA256)
-    throw Error('地图模型与服务器版本不一致，请刷新页面更新资源。');
+  const fetchVerified = async cache => {
+    onProgress?.({ stage: 'download', loaded: 0, total: mapData.sceneBytes });
+    const buf = await downloadSceneBuffer(url, mapData.sceneBytes, signal,
+      (loaded, total) => onProgress?.({ stage: 'download', loaded, total }), { cache });
+    onProgress?.({ stage: 'verify' });
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (buf.byteLength !== mapData.sceneBytes || digest !== mapData.sceneSHA256)
+      throw Error('地图模型与服务器版本不一致，请刷新页面更新资源。');
+    return buf;
+  };
+  let buffer;
+  try {
+    buffer = await fetchVerified('force-cache');
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError' || !/不一致|下载不完整/.test(err?.message || '')) throw err;
+    buffer = await fetchVerified('reload');
+  }
   signal?.throwIfAborted();
   onProgress?.({ stage: 'parse' });
   const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer, new URL('.', url).href);
   const disposeScene = createSceneDisposer(gltf);
-  let mixer, lighting, environmentDisposed = false;
+  let mixer, lighting, mountedGlass = null, environmentDisposed = false;
   const disposeEnvironment = () => {
     if (environmentDisposed) return;
     environmentDisposed = true;
-    try { lighting?.dispose(); }
-    finally { mixer?.stopAllAction(); mixer?.uncacheRoot(gltf.scene); }
+    try { mountedGlass?.dispose?.(); } finally {
+      try { lighting?.dispose(); }
+      finally { mixer?.stopAllAction(); mixer?.uncacheRoot(gltf.scene); }
+    }
   };
   try {
     signal?.throwIfAborted();
@@ -344,10 +357,21 @@ export async function prepareGltfScene(context) {
     mixer = gltf.animations.length ? new THREE.AnimationMixer(gltf.scene) : null;
     for (const clip of gltf.animations) mixer.clipAction(clip).play();
     lighting = prepareMapLighting(gltf.scene, engine, THREE);
+    if (!gltf.animations.length) {
+      const skyName = gltf.scene.userData.ghLighting?.sky;
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse(object => {
+        if (object !== gltf.scene && object.name !== skyName) object.matrixAutoUpdate = false;
+      });
+    }
+    const envTex = lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh?.G?.envOut : null);
     let previousTime = performance.now();
-    return await prepareGltfSceneWith(context, async () => gltf, {
+    const cleanup = await prepareGltfSceneWith(context, async () => gltf, {
       get environment() { return lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh.G.envOut : null); },
-      recover: lighting?.recover,
+      recover() {
+        lighting?.recover?.();
+        mountedGlass?.setEnvironment?.(lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh?.G?.envOut : null));
+      },
       beforeRender: lighting?.beforeRender,
       quality: lighting?.quality,
       background: (hex) => hex ? new THREE.Color(`#${hex}`) : null,
@@ -359,6 +383,17 @@ export async function prepareGltfScene(context) {
       },
       dispose: disposeEnvironment,
     }, disposeScene);
+    try {
+      mountedGlass = mountMapGlass(engine.ctx?.glass, engine.ctx?.botCtx?.scene, mapData?.glass || [], {
+        envMap: envTex,
+        envMapIntensity: 1.15,
+        colliders: mapData?.colliders,
+      });
+    } catch (failure) {
+      cleanup();
+      throw failure;
+    }
+    return cleanup;
   } catch (failure) {
     try { try { disposeEnvironment(); } finally { disposeScene(); } }
     finally { throw failure; }

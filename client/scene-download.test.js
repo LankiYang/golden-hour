@@ -57,3 +57,14 @@ test('a stalled map body times out, closes the request, and can be downloaded ag
     server.close();
   }
 });
+
+test('downloadSceneBuffer forwards explicit cache mode for stale-cache reload retries', async () => {
+  const seen = [];
+  const fetcher = async (_url, opts) => {
+    seen.push(opts.cache);
+    return response([[7, 8]]);
+  };
+  const buf = await downloadSceneBuffer('http://example.test/scene.glb', 2, undefined, undefined, { fetcher, cache: 'reload' });
+  assert.deepEqual([...new Uint8Array(buf)], [7, 8]);
+  assert.deepEqual(seen, ['reload']);
+});

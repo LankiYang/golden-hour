@@ -187,8 +187,9 @@ function syncOnlineModeRules() {
 }
 $('online-mode-select').addEventListener('change', syncOnlineModeRules);
 
-function ensureCatalog() {
+function ensureCatalog({ force = false } = {}) {
   if (!multiplayerEnabled) return Promise.resolve(null);
+  if (force) catalogPromise = null;
   if (!catalogPromise) {
     label('online-map-status', '正在读取可用地图…');
     visible('online-map-status', true);
@@ -579,8 +580,13 @@ function disposeRoomAdapters() {
   activeRoomAdapters = null;
 }
 async function prepareRoomAdapters(value, mapData, generation, signal) {
-  const catalog = clientCatalog || await ensureCatalog();
-  const map = catalog.maps.find((entry) => entry.id === value.mapId && entry.version === value.mapVersion && entry.clientScene === value.clientScene);
+  let catalog = clientCatalog || await ensureCatalog();
+  let map = catalog.maps.find((entry) => entry.id === value.mapId && entry.version === value.mapVersion && entry.clientScene === value.clientScene);
+  if (!map || mapData.clientScene !== map.clientScene || mapData.sceneAsset !== map.sceneAsset || mapData.sceneSHA256 !== map.sceneSHA256) {
+    catalog = await ensureCatalog({ force: true });
+    if (signal.aborted || generation !== joinGeneration) return false;
+    map = catalog.maps.find((entry) => entry.id === value.mapId && entry.version === value.mapVersion && entry.clientScene === value.clientScene);
+  }
   const mode = catalog.modes.find((entry) => entry.id === value.modeId && entry.clientAdapter === value.modeAdapter);
   const sceneAdapter = map && mapSceneAdapter(map.clientScene);
   const gameModeAdapter = mode && modeAdapter(mode.clientAdapter);

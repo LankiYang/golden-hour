@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { prepareTeamHud, teamLobby } from './modes/teams.js';
+import { describeHardpointState, prepareHardpointHud } from './modes/hardpoint.js';
 
 test('team presentation uses room rules on every map and restores the training HUD', () => {
   for (const mapId of ['hotel', 'sublevel-07', 'future-map']) {
@@ -32,4 +33,35 @@ test('team presentation uses room rules on every map and restores the training H
   }
   assert.equal(teamLobby({ capacity: 6, teamCount: 1, teamSize: 6 }).length, 1);
   assert.deepEqual(teamLobby({ capacity: 8, teamCount: 2, teamSize: 4 }).map(t => t.capacity), [4, 4]);
+});
+
+test('hardpoint state presentation distinguishes neutral, ally, enemy, contested and 10s preview', () => {
+  const base = { hillIndex: 2, hillName: '客机机舱', hillPos: { X: -24, Y: 3.15, Z: 20 }, remaining: 42.4, owner: -1, contested: false, counts: [0, 0], nextIndex: 3, nextName: '汉堡快餐区', nextReady: false };
+  const neutral = describeHardpointState(base, 0);
+  assert.equal(neutral.badge, 'P3');
+  assert.equal(neutral.tone, 'neutral');
+  assert.equal(neutral.timer, '0:43');
+  assert.equal(neutral.nextText, '');
+
+  const ally = describeHardpointState({ ...base, owner: 0, counts: [2, 0] }, 0);
+  assert.equal(ally.tone, 'ally');
+  assert.equal(ally.status, '我方占领 +1/s');
+
+  const enemy = describeHardpointState({ ...base, owner: 1, counts: [0, 1] }, 0);
+  assert.equal(enemy.tone, 'enemy');
+  assert.equal(enemy.status, '敌方占领');
+
+  const contested = describeHardpointState({ ...base, contested: true, counts: [2, 1], remaining: 8.5, nextReady: true }, 0);
+  assert.equal(contested.tone, 'contested');
+  assert.equal(contested.status, '争夺中 2v1');
+  assert.match(contested.nextText, /P4.*汉堡快餐区/);
+
+  // Ensure prepareHardpointHud restores modeFrame and team HUD cleanly even without DOM
+  const hud = { matchStart: () => {}, board: () => {}, e: { intro: { querySelector: () => ({}) }, board: { querySelector: () => ({}) } } };
+  const prevFrame = () => {};
+  const engine = { ctx: { hud }, modeFrame: prevFrame, room: { modeId: 'hardpoint', modeState: base } };
+  const cleanup = prepareHardpointHud({ engine, room: { mapId: 'terminal', mapName: '国际航站楼', modeId: 'hardpoint', modeName: '热点争夺', scoreLimit: 180 } });
+  assert.notEqual(engine.modeFrame, prevFrame);
+  cleanup();
+  assert.equal(engine.modeFrame, prevFrame);
 });

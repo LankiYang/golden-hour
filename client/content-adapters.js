@@ -1,6 +1,7 @@
 import { prepareGltfScene } from "./maps/gltf-scene.js";
 import { prepareMapHud } from "./maps/map-hud.js";
 import { prepareTeamHud, teamLobby } from './modes/teams.js';
+import { prepareHardpointHud } from './modes/hardpoint.js';
 
 import { prepareZombies, zombieLobby } from './modes/zombies.js';
 
@@ -48,4 +49,5 @@ registerMapScene("gltf", { async prepare(context) {
   } catch (failure) { sceneCleanup(); throw failure; }
 } });
 registerModeAdapter("teams", { async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
+registerModeAdapter("hardpoint", { async prepare(context) { return prepareHardpointHud(context); }, lobby: teamLobby });
 registerModeAdapter('zombies', { prepare: prepareZombies, lobby: zombieLobby });

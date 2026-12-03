@@ -420,7 +420,7 @@ body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
 }
 .map-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: clamp(5px, 1.1vw, 16px);
   width: 100%;
 }
@@ -673,3 +673,81 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
 }
 body.input-touch .ghd-action { min-height: 44px; min-width: 70px; touch-action: manipulation; }
 body.input-touch .ghd-action kbd { display: none; }
+
+/* Hardpoint (热点争夺) top objective status bar & 3D screen-space waypoint pins */
+#gh-hardpoint {
+  position: fixed;
+  z-index: 40;
+  top: max(70px, calc(env(safe-area-inset-top) + 54px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 92vw;
+  padding: 5px 11px;
+  border: 1px solid rgba(232, 241, 250, 0.34);
+  border-left: 3px solid #e8f1fa;
+  border-radius: 4px;
+  background: rgba(13, 19, 24, 0.86);
+  color: #edf3f8;
+  font: 600 12px/1.35 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+}
+#gh-hardpoint[hidden], .ghhp-next[hidden], .ghhp-pin[hidden] { display: none; }
+#gh-hardpoint[data-tone="ally"] { border-left-color: #3ca4ff; border-color: rgba(60, 164, 255, 0.48); }
+#gh-hardpoint[data-tone="enemy"] { border-left-color: #ff4d4d; border-color: rgba(255, 77, 77, 0.48); }
+#gh-hardpoint[data-tone="contested"] { border-left-color: #ffb830; border-color: rgba(255, 184, 48, 0.65); }
+.ghhp-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+#gh-hardpoint[data-tone="ally"] .ghhp-badge { background: rgba(60, 164, 255, 0.28); color: #8fd0ff; }
+#gh-hardpoint[data-tone="enemy"] .ghhp-badge { background: rgba(255, 77, 77, 0.28); color: #ff9c9c; }
+#gh-hardpoint[data-tone="contested"] .ghhp-badge { background: rgba(255, 184, 48, 0.30); color: #ffe08a; }
+.ghhp-status { color: #c7d5e2; }
+#gh-hardpoint[data-tone="ally"] .ghhp-status { color: #7cc7ff; }
+#gh-hardpoint[data-tone="enemy"] .ghhp-status { color: #ff8c8c; }
+#gh-hardpoint[data-tone="contested"] .ghhp-status { color: #ffd166; }
+.ghhp-timer {
+  font-variant-numeric: tabular-nums;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4d685;
+}
+.ghhp-next {
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffe394;
+  font-size: 11px;
+}
+.ghhp-pin {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(12, 18, 24, 0.72);
+  border: 1px solid rgba(232, 241, 250, 0.45);
+  color: #f2f7fc;
+  font: 700 11px/1.2 system-ui, sans-serif;
+  pointer-events: none;
+  will-change: transform;
+}
+.ghhp-pin[data-tone="ally"] { border-color: #3ca4ff; color: #9ad4ff; }
+.ghhp-pin[data-tone="enemy"] { border-color: #ff4d4d; color: #ff9e9e; }
+.ghhp-pin[data-tone="contested"] { border-color: #ffb830; color: #ffe08a; }
+.ghhp-pin.is-next { opacity: 0.78; border-style: dashed; font-size: 10px; }
+.ghhp-pin-dist { opacity: 0.85; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  #gh-hardpoint { font-size: 11px; gap: 5px; padding: 4px 8px; flex-wrap: wrap; justify-content: center; }
+}

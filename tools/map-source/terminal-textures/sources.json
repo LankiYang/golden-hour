@@ -1,0 +1,90 @@
+[
+  {
+    "id": "asphalt_02",
+    "name": "tarmac",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/asphalt_02",
+    "files": {
+      "diff": "tarmac_diff.webp",
+      "nor": "tarmac_nor.webp",
+      "rough": "tarmac_rough.webp"
+    }
+  },
+  {
+    "id": "terrazzo_tiles",
+    "name": "terrazzo",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/terrazzo_tiles",
+    "files": {
+      "diff": "terrazzo_diff.webp",
+      "nor": "terrazzo_nor.webp",
+      "rough": "terrazzo_rough.webp"
+    }
+  },
+  {
+    "id": "brushed_concrete",
+    "name": "concrete_floor",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/brushed_concrete",
+    "files": {
+      "diff": "concrete_floor_diff.webp",
+      "nor": "concrete_floor_nor.webp",
+      "rough": "concrete_floor_rough.webp"
+    }
+  },
+  {
+    "id": "concrete_wall_008",
+    "name": "wall_concrete",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/concrete_wall_008",
+    "files": {
+      "diff": "wall_concrete_diff.webp",
+      "nor": "wall_concrete_nor.webp",
+      "rough": "wall_concrete_rough.webp"
+    }
+  },
+  {
+    "id": "rectangular_facade_tiles",
+    "name": "wall_facade",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/rectangular_facade_tiles",
+    "files": {
+      "diff": "wall_facade_diff.webp",
+      "nor": "wall_facade_nor.webp",
+      "rough": "wall_facade_rough.webp"
+    }
+  },
+  {
+    "id": "metal_plate_02",
+    "name": "metal_plate",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/metal_plate_02",
+    "files": {
+      "diff": "metal_plate_diff.webp",
+      "nor": "metal_plate_nor.webp",
+      "rough": "metal_plate_rough.webp"
+    }
+  },
+  {
+    "id": "corrugated_iron_02",
+    "name": "corrugated",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/corrugated_iron_02",
+    "files": {
+      "diff": "corrugated_diff.webp",
+      "nor": "corrugated_nor.webp",
+      "rough": "corrugated_rough.webp"
+    }
+  },
+  {
+    "id": "fine_grained_wood",
+    "name": "wood",
+    "license": "CC0 (Poly Haven)",
+    "url": "https://polyhaven.com/a/fine_grained_wood",
+    "files": {
+      "diff": "wood_diff.webp",
+      "nor": "wood_nor.webp",
+      "rough": "wood_rough.webp"
+    }
+  }
+]

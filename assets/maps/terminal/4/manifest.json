@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "terminal",
+  "name": "国际航站楼",
+  "version": "4",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/terminal/4/scene.glb",
+  "sceneBytes": 4989628,
+  "sceneSHA256": "21885af85cd7adf3386d52412649bd741b8b1ccb9e54b4c75428b95e48524081",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "6d5041",
+    "fogColor": "6a4d3e",
+    "fogDensity": 0.0021
+  }
+}

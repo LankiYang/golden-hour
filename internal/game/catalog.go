@@ -332,7 +332,10 @@ func DefaultCatalog(world *World) *Catalog {
 		}
 	}
 	catalog, err := NewCatalog(definitions,
-		[]ModeRegistration{{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }}},
+		[]ModeRegistration{
+			{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }},
+			{Info: (*hardpoint).Info(nil), New: func() ModeRuntime { return &hardpoint{} }},
+		},
 		defaultMap, defaultMode,
 	)
 	if err != nil {
