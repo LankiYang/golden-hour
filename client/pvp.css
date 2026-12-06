@@ -754,37 +754,103 @@ body.input-touch .ghd-action kbd { display: none; }
 @media (max-width: 700px) {
   #gh-hardpoint { font-size: 11px; gap: 5px; padding: 4px 8px; flex-wrap: wrap; justify-content: center; }
 }
-/* 10-weapon Gunsmith tab bar: smooth horizontal scroll & compact tabs so nothing clips off-screen */
+/* 10-weapon Gunsmith tab bar: crisp 5x2 grid on desktop so all 10 weapons are visible at once */
 #pg-gunsmith .topbar {
-  gap: 1.2rem;
+  top: 2.2rem;
+  height: 8.2rem;
+  padding-bottom: .5rem;
+  gap: 1.6rem;
 }
 #pg-gunsmith .topbar > :not(.tabs) {
   flex: 0 0 auto;
   white-space: nowrap;
 }
 #pg-gunsmith .tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .4rem .55rem;
   flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  gap: .25rem;
-  padding-bottom: 2px;
-}
-#pg-gunsmith .tabs::-webkit-scrollbar {
-  display: none;
+  align-self: center;
+  margin-left: .6rem;
+  margin-right: .4rem;
+  overflow: visible;
 }
 #pg-gunsmith .tab {
+  width: 100%;
+  min-width: 0;
+  height: 3.3rem;
+  padding: 0 .85rem;
+  gap: .5rem;
+  justify-content: flex-start;
+  font-size: var(--f1);
+  letter-spacing: .07em;
+  margin-bottom: 0;
+  background: rgba(255, 255, 255, .03);
+  border-bottom: .22rem solid rgba(255, 255, 255, .1);
+}
+#pg-gunsmith .tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#pg-gunsmith .tab.on {
+  border-bottom-color: var(--or);
+  background: linear-gradient(180deg, rgba(255, 138, 42, .08), rgba(255, 138, 42, .26));
+  box-shadow: inset 0 0 0 1px rgba(255, 138, 42, .38);
+}
+#pg-gunsmith .tab[data-w="acr"]::after,
+#pg-gunsmith .tab[data-w="vector"]::after,
+#pg-gunsmith .tab[data-w="scar"]::after,
+#pg-gunsmith .tab[data-w="mk14"]::after {
+  content: '新';
+  margin-left: auto;
   flex: 0 0 auto;
-  padding: 0 1.05rem;
-  gap: .6rem;
+  font-size: max(9.5px, .9rem);
+  letter-spacing: 0;
+  font-weight: 800;
+  padding: .08rem .35rem;
+  color: #160b02;
+  background: var(--or2);
+  line-height: 1.25;
 }
 #pg-gunsmith .tab img {
-  height: 1.65rem;
+  height: 1.4rem;
+  max-width: 4.4rem;
+  flex: 0 0 auto;
 }
 #pg-gunsmith .tab em {
   display: none;
 }
 #pg-gunsmith .tb-keys {
   flex: 0 0 auto;
+}
+@media (max-width: 900px), (max-height: 480px) {
+  #pg-gunsmith .topbar {
+    top: 2.2rem;
+    height: 6rem;
+    padding-bottom: 0;
+  }
+  #pg-gunsmith .tabs {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 179, 92, .65) transparent;
+    align-self: flex-end;
+    gap: .3rem;
+    padding-bottom: 2px;
+  }
+  #pg-gunsmith .tabs::-webkit-scrollbar {
+    height: 3px;
+  }
+  #pg-gunsmith .tabs::-webkit-scrollbar-thumb {
+    background: rgba(255, 179, 92, .65);
+  }
+  #pg-gunsmith .tab {
+    width: auto;
+    flex: 0 0 auto;
+    height: 3.8rem;
+  }
 }
