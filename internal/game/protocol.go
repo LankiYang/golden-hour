@@ -30,11 +30,15 @@ func snapshotWithShotAcks(r *Room, snapshot []byte) []byte {
 }
 
 func legacyWeaponSnapshot(snapshot []byte) []byte {
+	return legacyWeaponSnapshotLimit(snapshot, 4)
+}
+
+func legacyWeaponSnapshotLimit(snapshot []byte, maxWeapons byte) []byte {
 	count := int(snapshot[13])
 	var compatible []byte
 	for i := 0; i < count; i++ {
 		offset := SnapshotHeader + i*SnapshotPlayer + 58
-		if snapshot[offset] >= 4 {
+		if snapshot[offset] >= maxWeapons {
 			if compatible == nil {
 				compatible = append([]byte(nil), snapshot...)
 			}

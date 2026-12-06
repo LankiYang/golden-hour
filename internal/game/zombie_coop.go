@@ -273,8 +273,20 @@ func (z *zombieCoop) OnRoundStart(h *Hub, r *Room) {
 		z.navGrid[key] = append(z.navGrid[key], index)
 	}
 }
+func (z *zombieCoop) primaryCarryCap(slot int) int {
+	if cap := z.rules.Economy.PrimaryCarryCap[Weapons[slot].ID]; cap > 0 {
+		return cap
+	}
+	return Weapons[slot].Mag + Weapons[slot].Reserve
+}
+func (z *zombieCoop) primaryAidScale(slot int) float64 {
+	if scale := z.rules.Economy.PrimaryAidScaleByWeapon[Weapons[slot].ID]; scale > 0 {
+		return scale
+	}
+	return 1
+}
 func (z *zombieCoop) grantAmmo(p *Player, slot, count int) int {
-	capacity := z.rules.Economy.PrimaryCarryCap[Weapons[slot].ID]
+	capacity := z.primaryCarryCap(slot)
 	if slot == 3 {
 		capacity = z.rules.Economy.SidearmCarryCap
 	}
@@ -351,7 +363,7 @@ func (z *zombieCoop) prepare(h *Hub, r *Room) {
 			if seat == nil {
 				continue
 			}
-			z.grantAmmo(p, seat.primary, int(math.Round(float64(stage.AidRounds)*scale*z.rules.Economy.PrimaryAidScaleByWeapon[Weapons[seat.primary].ID])))
+			z.grantAmmo(p, seat.primary, int(math.Round(float64(stage.AidRounds)*scale*z.primaryAidScale(seat.primary))))
 			z.grantAmmo(p, 3, max(0, z.difficulty.SidearmAidFloor-p.Ammo[3]-p.Reserve[3]))
 		}
 	}
@@ -930,7 +942,7 @@ func (z *zombieCoop) clearStage(h *Hub, r *Room) {
 				p.Score += z.rules.Rewards.ObjectivePoints
 			}
 			if p.Alive || seat.downUntil > h.Now {
-				z.grantAmmo(p, seat.primary, int(math.Round(float64(z.rules.Economy.ObjectiveBonusRounds)*z.rules.Economy.PrimaryAidScaleByWeapon[Weapons[seat.primary].ID])))
+				z.grantAmmo(p, seat.primary, int(math.Round(float64(z.rules.Economy.ObjectiveBonusRounds)*z.primaryAidScale(seat.primary))))
 				seat.kits = 1
 			}
 		}
@@ -1039,7 +1051,7 @@ func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (st
 		if name[0] == 'M' && seat.kits > 0 {
 			continue
 		}
-		if name[0] == 'A' && p.Ammo[seat.primary]+p.Reserve[seat.primary] >= z.rules.Economy.PrimaryCarryCap[Weapons[seat.primary].ID] {
+		if name[0] == 'A' && p.Ammo[seat.primary]+p.Reserve[seat.primary] >= z.primaryCarryCap(seat.primary) {
 			continue
 		}
 		if near(name) {
@@ -1118,7 +1130,7 @@ func (z *zombieCoop) tickActions(h *Hub, r *Room) {
 			if key == "A3" {
 				rounds = z.rules.Economy.OptionalA3Rounds
 			}
-			add := int(math.Round(float64(rounds) * z.rules.Economy.PrimaryAidScaleByWeapon[Weapons[seat.primary].ID]))
+			add := int(math.Round(float64(rounds) * z.primaryAidScale(seat.primary)))
 			if z.grantAmmo(p, seat.primary, add) > 0 {
 				z.claims[key] |= 1 << seat.index
 			}

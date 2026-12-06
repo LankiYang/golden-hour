@@ -32,26 +32,28 @@ type Hello struct {
 	Difficulty        string    `json:"difficulty"`
 	MapID             string    `json:"mapId"`
 	ModeID            string    `json:"modeId"`
-	WeaponProtocol    int       `json:"weaponProtocol"`
-	M200Build         M200Build `json:"m200Build"`
-	RPKBuild          RPKBuild  `json:"rpkBuild"`
-	CosmeticDatagrams bool      `json:"cosmeticDatagrams"`
-	ShotAcks          bool      `json:"shotAcks"`
+	WeaponProtocol    int                    `json:"weaponProtocol"`
+	M200Build         M200Build              `json:"m200Build"`
+	RPKBuild          RPKBuild               `json:"rpkBuild"`
+	WeaponBuilds      map[string]WeaponBuild `json:"weaponBuilds,omitempty"`
+	CosmeticDatagrams bool                   `json:"cosmeticDatagrams"`
+	ShotAcks          bool                   `json:"shotAcks"`
 	// SourceIP is set by the transport, never by client JSON.
 	SourceIP string `json:"-"`
 }
 type Command struct {
-	Type      string     `json:"type"`
-	Ready     bool       `json:"ready"`
-	Team      int        `json:"team"`
-	Weapon    string     `json:"weapon"`
-	Tick      uint32     `json:"tick"`
-	Yaw       float64    `json:"yaw"`
-	Pitch     float64    `json:"pitch"`
-	Nonce     float64    `json:"nonce"`
-	M200Build *M200Build `json:"m200Build,omitempty"`
-	RPKBuild  *RPKBuild  `json:"rpkBuild,omitempty"`
-	ShotSeq   uint32     `json:"shotSeq"`
+	Type         string                 `json:"type"`
+	Ready        bool                   `json:"ready"`
+	Team         int                    `json:"team"`
+	Weapon       string                 `json:"weapon"`
+	Tick         uint32                 `json:"tick"`
+	Yaw          float64                `json:"yaw"`
+	Pitch        float64                `json:"pitch"`
+	Nonce        float64                `json:"nonce"`
+	M200Build    *M200Build             `json:"m200Build,omitempty"`
+	RPKBuild     *RPKBuild              `json:"rpkBuild,omitempty"`
+	WeaponBuilds map[string]WeaponBuild `json:"weaponBuilds,omitempty"`
+	ShotSeq      uint32                 `json:"shotSeq"`
 }
 type Weapon struct {
 	ID           string  `json:"id"`
@@ -68,6 +70,8 @@ type Weapon struct {
 	Spread       float64 `json:"spread"`
 }
 
+const numWeapons = 10
+
 var Weapons = []Weapon{
 	{"ar", 32, 0, 0, 1.8, 140, 60.0 / 650, 2.1, 30, 150, 1, 0},
 	{"smg", 23, 0, 0, 1.6, 100, 60.0 / 900, 1.7, 32, 160, 1, 0},
@@ -75,6 +79,10 @@ var Weapons = []Weapon{
 	{"pistol", 30, 0, 0, 1.8, 100, .19, 1.3, 15, 90, 1, 0},
 	{"m200", 110, 100, 70, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
 	{"rpk", 22, 15, 26, 1.45, 125, 60.0 / 600, 3.2, 40, 120, 1, 0},
+	{"acr", 28, 22, 32, 1.65, 145, 60.0 / 720, 2.2, 30, 150, 1, 0},
+	{"vector", 21, 13, 14, 1.5, 75, 60.0 / 1120, 1.85, 25, 150, 1, 0},
+	{"scar", 38, 28, 35, 1.75, 155, 60.0 / 580, 2.5, 20, 100, 1, 0},
+	{"mk14", 54, 42, 45, 1.9, 175, 60.0 / 320, 2.6, 20, 100, 1, 0},
 }
 
 type History struct {
@@ -107,9 +115,12 @@ type Player struct {
 	RPKBuild                                                     RPKBuild
 	NextRPKBuild                                                 *RPKBuild
 	RPKADS                                                       float64
-	WeaponKillStreak                                             [6]int
-	LastWeaponKillAt                                             [6]float64
-	Ammo, Reserve                                                [6]int
+	WeaponBuilds                                                 map[string]WeaponBuild
+	NextWeaponBuilds                                             map[string]WeaponBuild
+	ExtendedADS                                                  float64
+	WeaponKillStreak                                             [numWeapons]int
+	LastWeaponKillAt                                             [numWeapons]float64
+	Ammo, Reserve                                                [numWeapons]int
 	ReloadAt, FireAt, MeleeAt, RespawnAt, ProtectedUntil, HurtAt float64
 	SpawnAt, LastShotAt                                          float64
 	LastInput, Disconnected                                      time.Time
@@ -402,6 +413,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, WeaponProtocol: hello.WeaponProtocol, HP: 100, LastInput: time.Now()}
 	p.M200Build = hello.M200Build.normalized()
 	p.RPKBuild = hello.RPKBuild.normalized()
+	p.WeaponBuilds = normalizeExtendedBuilds(hello.WeaponBuilds)
 	p.shotAcks = hello.ShotAcks
 	room.Players[p.ID] = p
 	if uid != "" {
@@ -416,7 +428,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		h.spawnState(room, p)
 		if _, coop := room.Mode.(*zombieCoop); coop || inDefusal(room) {
 			p.Alive, p.HP = false, 0
-			p.Ammo, p.Reserve = [6]int{}, [6]int{}
+			p.Ammo, p.Reserve = [numWeapons]int{}, [numWeapons]int{}
 		}
 	}
 	h.fillBots(room)
@@ -428,7 +440,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
-	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild})
+	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
 	p.Peer.Send(h.roomEvent(r))
 }
 func (h *Hub) roomEvent(r *Room) Event {
@@ -591,6 +603,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 	case "equip":
 		h.updateM200Build(r, p, c.M200Build)
 		h.updateRPKBuild(r, p, c.RPKBuild)
+		h.updateExtendedBuilds(r, p, c.WeaponBuilds)
 		for i, w := range Weapons {
 			if w.ID == c.Weapon && i != p.Weapon {
 				if z, coop := r.Mode.(*zombieCoop); coop && !z.equip(h, p, i) {
@@ -607,6 +620,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 	case "loadout":
 		h.updateM200Build(r, p, c.M200Build)
 		h.updateRPKBuild(r, p, c.RPKBuild)
+		h.updateExtendedBuilds(r, p, c.WeaponBuilds)
 	case "reload":
 		if p.pendingShot != nil {
 			p.pendingShot.reloadAfter = true
@@ -665,13 +679,19 @@ func (h *Hub) spawnState(r *Room, p *Player) {
 	if p.NextM200Build != nil {
 		p.M200Build, p.NextM200Build = *p.NextM200Build, nil
 		if p.Peer != nil {
-			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild})
+			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
 		}
 	}
 	if p.NextRPKBuild != nil {
 		p.RPKBuild, p.NextRPKBuild = *p.NextRPKBuild, nil
 		if p.Peer != nil {
-			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild})
+			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
+		}
+	}
+	if p.NextWeaponBuilds != nil {
+		p.WeaponBuilds, p.NextWeaponBuilds = p.NextWeaponBuilds, nil
+		if p.Peer != nil {
+			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
 		}
 	}
 	best, ok := h.mode(r).ChooseSpawn(h, r, p)
@@ -698,6 +718,7 @@ func (h *Hub) spawnState(r *Room, p *Player) {
 	p.SpawnAt, p.LastShotAt = h.Now, -99
 	p.M200ADS = 0
 	p.RPKADS = 0
+	p.ExtendedADS = 0
 	p.AI = nil
 	for i, w := range Weapons {
 		w = p.weapon(i)
@@ -783,6 +804,7 @@ func (h *Hub) Tick(now time.Time) {
 				h.world(r).moveWithSpeed(&p.Motion, in, mobility, adsMove)
 				p.updateM200Aim(h.Now, in.Buttons)
 				p.updateRPKAim(h.Now, in.Buttons)
+				p.updateExtendedAim(in.Buttons)
 				if sampleCombat && !coop && !p.Bot && p.Peer != nil {
 					h.recordCombatSample(r, p, now)
 				}
@@ -811,6 +833,8 @@ func (h *Hub) Tick(now time.Time) {
 							w.Spread = p.m200Spread(h.Now)
 						} else if w.ID == "rpk" {
 							w.Spread = p.rpkSpread(h.Now)
+						} else if isExtendedWeaponID(w.ID) {
+							w.Spread = p.extendedSpread(h.Now)
 						}
 						h.shootWithRules(r, p, shot.command, w, nil, 0, 1)
 					}
@@ -839,7 +863,9 @@ func (h *Hub) Tick(now time.Time) {
 						packet = withAcks
 					}
 					if p.WeaponProtocol < 2 {
-						packet = legacyWeaponSnapshot(packet)
+						packet = legacyWeaponSnapshotLimit(packet, 4)
+					} else if p.WeaponProtocol == 2 {
+						packet = legacyWeaponSnapshotLimit(packet, 6)
 					}
 					p.Peer.Snapshot(packet)
 				}
@@ -882,6 +908,8 @@ func (h *Hub) shoot(r *Room, p *Player, c Command) {
 		w.Spread = p.m200Spread(h.Now)
 	} else if w.ID == "rpk" {
 		w.Spread = p.rpkSpread(h.Now)
+	} else if isExtendedWeaponID(w.ID) {
+		w.Spread = p.extendedSpread(h.Now)
 	}
 	h.shootWithRules(r, p, c, w, nil, 0, 1)
 }
@@ -936,7 +964,7 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			break
 		}
 		d := dir
-		if native != nil || (w.ID == "m200" || w.ID == "rpk") && w.Spread > 0 {
+		if native != nil || (w.ID == "m200" || w.ID == "rpk" || isExtendedWeaponID(w.ID)) && w.Spread > 0 {
 			// Native combat.fire samples a fresh uniform disk in the firing
 			// direction's tangent plane, for rifles as well as every shotgun pellet.
 			right := Vec{dir.Z, 0, -dir.X}
@@ -1054,7 +1082,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	victim.pendingShot = nil
 	victim.HP = 0
 	victim.Deaths++
-	victim.WeaponKillStreak = [6]int{}
+	victim.WeaponKillStreak = [numWeapons]int{}
 	victim.ReloadAt = 0
 	delay, respawns := h.mode(r).RespawnDelay(h, r, victim)
 	if respawns {
@@ -1079,6 +1107,8 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 				ads = killer.M200ADS >= .5
 			} else if weapon == "rpk" {
 				ads = killer.RPKADS >= .5
+			} else if isExtendedWeaponID(weapon) {
+				ads = killer.ExtendedADS >= .5
 			}
 			killEvent["ads"] = ads
 			killEvent["multikill"] = false

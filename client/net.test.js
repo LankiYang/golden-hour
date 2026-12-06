@@ -248,8 +248,8 @@ test("quick welcome pins reconnect to the accepted room; expired resume cannot r
   assert.equal(connection.hello.resume, "test-session");
   await assert.rejects(connection.connect(connection.hello, config), error => error.application && /过期/.test(error.message));
   assert.deepEqual(hellos, [
-    { name: "test", quick: true, weaponProtocol: 2, type: "hello", cosmeticDatagrams: true, shotAcks: true },
-    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", weaponProtocol: 2, type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: true, weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true },
   ]);
   assert.equal(transports.length, 2);
   transports[0].close();

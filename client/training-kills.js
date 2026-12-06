@@ -51,7 +51,7 @@ export function installTrainingKills({ gh, account, isOnline, progression }) {
       if (active && victim === player) streaks.clear();
       if (active && killer === player && victim !== player) {
         const weapon = shot?.weapon;
-        if (["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(weapon)) {
+        if (["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"].includes(weapon)) {
           const time = gh.debug.ctx.time?.() ?? 0;
           const previous = streaks.get(weapon);
           const multikill = !!previous && time - previous.lastAt <= 4;

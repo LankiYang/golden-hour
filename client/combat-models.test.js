@@ -5,27 +5,76 @@ import * as THREE from 'three';
 import { Box3, Group, Vector3 } from 'three';
 import { installCombatModels, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 
-function rpkAsset() {
-  const scene = new Group(), factory = new Group(); factory.name = 'RPK_74'; scene.add(factory);
-  for (const name of ['Receiver', 'Barrel', 'Handguard', 'GasSystem', 'Stock', 'Muzzle', 'Magazine', 'Optic', 'Bipod']) {
+function customAsset(rootName, attachName) {
+  const scene = new Group(), factory = new Group(); factory.name = rootName; scene.add(factory);
+  for (const name of ['Receiver', 'Barrel', 'Handguard', 'GasSystem', 'Stock', 'Muzzle', 'Magazine', 'Optic', 'Bipod', 'Underbarrel']) {
     const component = new Group(); component.name = name; factory.add(component);
   }
-  const attachments = new Group(); attachments.name = 'RPK attachments'; scene.add(attachments);
+  const attachments = new Group(); attachments.name = attachName; scene.add(attachments);
   return { scene, scenes: [scene, attachments] };
 }
 
-test('combat art loads the optional carbine, M200 and RPK models', async () => {
+test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon models', async () => {
   const requested = [];
   const part = { clone: () => ({ clone: part.clone }) };
   const GH = { debug: { vm: { ctx: { buildGun: () => ({ id: 'smg' }) }, guns: {} } } };
+  const byFile = {
+    'rpk.glb': () => customAsset('RPK_74', 'RPK attachments'),
+    'acr.glb': () => customAsset('ACR_68', 'ACR attachments'),
+    'vector.glb': () => customAsset('KRISS_Vector', 'Vector attachments'),
+    'scar.glb': () => customAsset('SCAR_H', 'SCAR-H attachments'),
+    'mk14.glb': () => customAsset('MK14_EBR', 'Mk14 EBR attachments'),
+  };
   installCombatModels(GH, {
     load: async name => {
       requested.push(name);
-      return name === 'rpk.glb' ? rpkAsset() : { scene: { getObjectByName: () => part } };
+      return byFile[name] ? byFile[name]() : { scene: { getObjectByName: () => part } };
     },
   });
-  assert.deepEqual(await GH.combatModels, { operator: true, carbine: true, m200: true, rpk: true });
-  assert.deepEqual(requested, ['hotel-carbine.glb', 'm200.glb', 'rpk.glb']);
+  assert.deepEqual(await GH.combatModels, {
+    operator: true, carbine: true, m200: true, rpk: true, acr: true, vector: true, scar: true, mk14: true,
+  });
+  assert.deepEqual(requested, ['hotel-carbine.glb', 'm200.glb', 'rpk.glb', 'acr.glb', 'vector.glb', 'scar.glb', 'mk14.glb']);
+});
+
+test('all 4 Arsenal v2 GLB models decode with Meshopt and expose factory, attachments and camo surfaces', async () => {
+  const prevSelf = globalThis.self;
+  const prevGH = globalThis.GH;
+  globalThis.self = globalThis;
+  globalThis.GH = { three: THREE };
+  try {
+    const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+      import('./vendor/gltf-loader.js'),
+      import('./vendor/meshopt-decoder.js'),
+    ]);
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const specs = [
+      ['acr.glb', 'ACR_68', 'ACR_attachments', ['acrreflex', 'acrholo', 'acrprism', 'acrbrake', 'acrquiet', 'acrvgrip', 'acrangled', 'acr30', 'acr45', 'acrfast', 'acrstd', 'acrlight']],
+      ['vector.glb', 'KRISS_Vector', 'Vector_attachments', ['vecreflex', 'vecholo', 'veccomp', 'vecquiet', 'vecvgrip', 'vecangled', 'veclaser', 'vec25', 'vec40', 'vecfast', 'vecfold', 'vecstock']],
+      ['scar.glb', 'SCAR_H', 'SCAR-H_attachments', ['scarholo', 'scarprism', 'scarscope', 'scarbrake', 'scarquiet', 'scarvgrip', 'scarbipod', 'scar20', 'scar30', 'scarfast', 'scarboot', 'scarlight']],
+      ['mk14.glb', 'MK14_EBR', 'Mk14_EBR_attachments', ['mk14prism', 'mk14scope', 'mk14brake', 'mk14quiet', 'mk14bipod', 'mk14vgrip', 'mk14light', 'mk1420', 'mk1430', 'mk14fast', 'mk14ebr', 'mk14compact']],
+    ];
+    for (const [file, rootName, attachScene, expectedIds] of specs) {
+      const buf = await fs.readFile(new URL(`../assets/models/${file}`, import.meta.url));
+      const gltf = await new Promise((resolve, reject) => loader.parse(
+        buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', resolve, reject,
+      ));
+      const factory = gltf.scene.getObjectByName(rootName);
+      assert.ok(factory, `${file} missing root ${rootName}`);
+      let camoMeshes = 0;
+      factory.traverse(node => { if (node.isMesh && node.userData.camoSurface) camoMeshes++; });
+      assert.ok(camoMeshes >= 3, `${file} must tag camo surfaces (found ${camoMeshes})`);
+      const variants = gltf.scenes.find(s => s.name === attachScene);
+      assert.ok(variants, `${file} missing attachment scene ${attachScene}`);
+      for (const attId of expectedIds) {
+        const obj = variants.getObjectByName(attId);
+        assert.ok(obj, `${file} missing attachment variant ${attId}`);
+      }
+    }
+  } finally {
+    globalThis.self = prevSelf;
+    globalThis.GH = prevGH;
+  }
 });
 
 test('RPK uses its own model parts while retaining the native arms, magazines and animation shell', async () => {

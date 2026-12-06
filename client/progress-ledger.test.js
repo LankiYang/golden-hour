@@ -133,3 +133,40 @@ test("invalid later restores and oversized loadouts leave the last usable pendin
   assert.throws(() => ledger.saveLoadout(oversized, 200));
   assert.deepEqual(ledger.writes(), before);
 });
+
+test("all 10 maxed weapons serialize safely under the 1024-byte Toy cloud value limit and round-trip losslessly", () => {
+  const full = emptyProfile();
+  full.xp = 987654; full.matches = 800; full.wins = 512; full.allAttachmentsUnlocked = true;
+  let totalKills = 0;
+  for (const id of Object.keys(full.weapons)) {
+    full.weapons[id] = { kills: 500, headshots: 180, adsKills: 240, hipfireKills: 120, longshots: 95, multikills: 48 };
+    totalKills += 500;
+  }
+  full.kills = totalKills;
+  const fullLoadout = {
+    primary: "mk14",
+    builds: {
+      ar: { optic: "prism", muzzle: "suppressor", underbarrel: "vgrip", magazine: "ext", stock: "light", camo: "obsidian" },
+      smg: { optic: "holo", muzzle: "comp", underbarrel: "laser", magazine: "fast", stock: "light", camo: "gold" },
+      shotgun: { optic: "reflex", muzzle: "choke", underbarrel: "laser", magazine: "ext", stock: "heavy", camo: "damascus" },
+      pistol: { optic: "reflex", muzzle: "suppressor", underbarrel: "laser", magazine: "ext", camo: "carbon" },
+      m200: { optic: "m200long", muzzle: "m200quiet", underbarrel: "m200light", magazine: "m200ext", stock: "m200padded", camo: "obsidian" },
+      rpk: { optic: "rpkscope", muzzle: "rpkquiet", underbarrel: "rpkfold", magazine: "rpk75", stock: "rpkfoldstock", camo: "gold" },
+      acr: { optic: "acrholo", muzzle: "acrquiet", underbarrel: "acrangled", magazine: "acr45", stock: "acrlight", camo: "damascus" },
+      vector: { optic: "vecreflex", muzzle: "vecquiet", underbarrel: "veclaser", magazine: "vec40", stock: "vecstock", camo: "topo" },
+      scar: { optic: "scarprism", muzzle: "scarquiet", underbarrel: "scarbipod", magazine: "scar30", stock: "scarlight", camo: "obsidian" },
+      mk14: { optic: "mk14scope", muzzle: "mk14quiet", underbarrel: "mk14light", magazine: "mk1430", stock: "mk14compact", camo: "gold" },
+    },
+  };
+  const a = open(store(), "max-device");
+  a.record(full);
+  a.saveLoadout(fullLoadout, 5000);
+  const writes = a.writes();
+  assert.equal(Object.keys(writes).length, 2);
+  for (const value of Object.values(writes)) {
+    assert.ok(Buffer.byteLength(value) <= 1024, `serialized cloud entry exceeded 1024 bytes: ${Buffer.byteLength(value)}`);
+  }
+  const b = open(store(), "other-device", writes);
+  assert.deepEqual(b.total(), full);
+  assert.deepEqual(b.preferences.value, fullLoadout);
+});

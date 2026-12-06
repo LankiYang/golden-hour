@@ -67,7 +67,7 @@ export class OnlineKills {
       // resume/AI baselines out of XP as well as out of the kill leaderboard.
       this.earnedScore += delta * 100;
       this.account.record("online", delta);
-      const challenge = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(event.weapon) &&
+      const challenge = ["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"].includes(event.weapon) &&
         typeof event.ads === "boolean" && Number.isFinite(event.range)
         ? { ads: event.ads, hipfire: !event.ads, longshot: event.range >= 35, multikill: event.multikill === true }
         : null;

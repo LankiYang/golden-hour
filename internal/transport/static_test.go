@@ -90,7 +90,7 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 			t.Fatalf("wood texture not served as an immutable image: %s: %v", name, asset.Header())
 		}
 	}
-	for _, name := range []string{"hotel-carbine.glb", "m200.glb", "rpk.glb"} {
+	for _, name := range []string{"hotel-carbine.glb", "m200.glb", "rpk.glb", "acr.glb", "vector.glb", "scar.glb", "mk14.glb"} {
 		asset := get("/assets/"+assets.version+"/assets/models/"+name, "", "")
 		if asset.Code != 200 || !strings.HasPrefix(asset.Body.String(), "glTF") || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
 			t.Fatalf("missing versioned game model %s: %d", name, asset.Code)

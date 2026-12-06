@@ -389,9 +389,12 @@ body.compact-menu #ui .toy-profile {
 .toy-unlock-checks { padding: 2rem; font-size: var(--f3); }
 .toy-unlock-checks p { padding: 1rem 0; color: rgba(255, 255, 255, .6); }
 .toy-unlock-checks .complete { color: var(--good); }
-.opt.gh-locked { border-color: rgba(255, 179, 92, .26); background: linear-gradient(100deg, rgba(255, 179, 92, .06), rgba(255, 255, 255, .015)); }
-.opt.gh-locked .eqd { color: #ffbd72; }
-.gh-challenge { margin-top: .45rem; color: #ffcb91; font-size: .72rem; letter-spacing: .015em; }
+.opt.gh-locked { border-left-color: rgba(255, 179, 92, .65); background: linear-gradient(100deg, rgba(255, 179, 92, .08), rgba(255, 255, 255, .015)); }
+.opt.gh-locked .eqd { display: block; color: #ffd499; background: rgba(255, 166, 68, .18); border: 1px solid rgba(255, 189, 114, .45); }
+.gh-challenge { margin-top: .55rem; color: #ffcf96; font-size: var(--f1); line-height: 1.35; letter-spacing: .04em; text-transform: none; }
+.gh-prog { margin-top: .45rem; height: 4px; width: 100%; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.gh-prog-fill { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #ff9938, #ffd28a); transition: width .22s ease; }
+.gh-att-toast-badge { display: inline-flex; align-items: center; justify-content: center; width: 4.8rem; height: 4.8rem; border-radius: 4px; background: linear-gradient(145deg, rgba(255, 166, 68, .28), rgba(255, 166, 68, .08)); border: 1px solid rgba(255, 190, 112, .52); color: #ffd499; font-weight: 700; font-size: var(--f2); letter-spacing: .08em; flex: 0 0 auto; }
 body.compact-menu #ui .toy-unlock-layout { position: static; padding: 12px; }
 body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
 @media (max-width: 600px) {
@@ -750,4 +753,38 @@ body.input-touch .ghd-action kbd { display: none; }
 .ghhp-pin-dist { opacity: 0.85; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
   #gh-hardpoint { font-size: 11px; gap: 5px; padding: 4px 8px; flex-wrap: wrap; justify-content: center; }
+}
+/* 10-weapon Gunsmith tab bar: smooth horizontal scroll & compact tabs so nothing clips off-screen */
+#pg-gunsmith .topbar {
+  gap: 1.2rem;
+}
+#pg-gunsmith .topbar > :not(.tabs) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#pg-gunsmith .tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  gap: .25rem;
+  padding-bottom: 2px;
+}
+#pg-gunsmith .tabs::-webkit-scrollbar {
+  display: none;
+}
+#pg-gunsmith .tab {
+  flex: 0 0 auto;
+  padding: 0 1.05rem;
+  gap: .6rem;
+}
+#pg-gunsmith .tab img {
+  height: 1.65rem;
+}
+#pg-gunsmith .tab em {
+  display: none;
+}
+#pg-gunsmith .tb-keys {
+  flex: 0 0 auto;
 }

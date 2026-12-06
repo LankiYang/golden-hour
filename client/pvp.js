@@ -458,19 +458,23 @@ function updateLoadout() {
     shotgun: "M12 BREACHER",
     m200: "M200 INTERVENTION",
     rpk: "RPK LIGHT MACHINE GUN",
+    acr: "ACR 6.8",
+    vector: "KRISS VECTOR .45",
+    scar: "FN SCAR-H",
+    mk14: "MK 14 EBR",
   };
   label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
   const loadout = engine.equipCommand(ctx.settings.primary);
   const loadoutKey = JSON.stringify(loadout);
   if (engine.active && room && net.writer && !busy && engine.loadoutKey !== loadoutKey) {
     engine.loadoutKey = loadoutKey;
-    engine.primary = ctx.settings.primary;
+    engine.primary = engine.supportedPrimary(ctx.settings.primary);
     if (!inMatch()) {
       ctx.arsenal.reset(engine.primary);
       engine.applySpecs();
     }
     if (!inMatch()) command(loadout);
-    else command({ type: "loadout", m200Build: loadout.m200Build, rpkBuild: loadout.rpkBuild });
+    else command({ type: "loadout", m200Build: loadout.m200Build, rpkBuild: loadout.rpkBuild, weaponBuilds: loadout.weaponBuilds });
   }
 }
 function openRoom() {
@@ -747,6 +751,7 @@ async function join(mode, roomID) {
     const hello = joinHello(mode, name, roomID, selection, { uid });
     hello.m200Build = engine.equipCommand(ctx.settings.primary).m200Build;
     hello.rpkBuild = engine.equipCommand(ctx.settings.primary).rpkBuild;
+    hello.weaponBuilds = engine.allExtendedBuilds();
     if (mode !== "listed") hello.difficulty = selection.modeId === 'zombie-coop'
       ? $('online-coop-select').value : ctx.settings.difficulty;
     await net.connect(hello, config);

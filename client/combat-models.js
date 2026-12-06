@@ -352,31 +352,102 @@ function installM200(GH, { scene, scenes = [] }) {
   }
 }
 
-const rpkSlots = {
-  Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock',
-};
-const rpkSights = {
-  irons: { line: [0, .135, .155], eye: [0, .135, .265], adsDist: .110 },
-  rpkprism: { line: [0, .148, -.012], eye: [0, .148, .163], adsDist: .175 },
-  rpkscope: { line: [0, .156, -.022], eye: [0, .156, .188], adsDist: .210 },
-};
-const rpkMuzzleEnds = {
-  none: -.977,
-  rpkbrake: -.948,
-  rpkquiet: -1.073,
+const CUSTOM_WEAPON_SPECS = {
+  rpk: {
+    id: 'rpk', label: 'RPK', file: 'rpk.glb',
+    rootName: 'RPK_74', gunRootName: 'RPK',
+    variantScenes: ['RPK_attachments', 'RPK attachments'],
+    underbarrelPart: 'Bipod',
+    slots: { Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Bipod: 'underbarrel', Magazine: 'magazine', Stock: 'stock' },
+    defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'rpkbipod', magazine: 'rpk40', stock: 'rpkwood', camo: 'factory' },
+    sights: {
+      irons: { line: [0, .135, .155], eye: [0, .135, .265], adsDist: .110 },
+      rpkprism: { line: [0, .148, -.012], eye: [0, .148, .163], adsDist: .175 },
+      rpkscope: { line: [0, .156, -.022], eye: [0, .156, .188], adsDist: .210 },
+    },
+    muzzleY: .041,
+    muzzleEnds: { none: -.977, rpkbrake: -.948, rpkquiet: -1.073 },
+    gripR: [.014, -.044, .125], gripL: [-.023, -.022, -.26], hip: [.08, -.14, -.39],
+  },
+  acr: {
+    id: 'acr', label: 'ACR 6.8', file: 'acr.glb',
+    rootName: 'ACR_68', gunRootName: 'ACR 6.8',
+    variantScenes: ['ACR_attachments', 'ACR attachments'],
+    underbarrelPart: 'Underbarrel',
+    slots: { Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Underbarrel: 'underbarrel', Magazine: 'magazine', Stock: 'stock' },
+    defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'acr30', stock: 'acrstd', camo: 'factory' },
+    sights: {
+      irons: { line: [0, .135, .106], eye: [0, .135, .214], adsDist: .108 },
+      acrreflex: { line: [0, .138, -.015], eye: [0, .138, .089], adsDist: .104, portalZ: .010, portalR: .0180 },
+      acrholo: { line: [0, .141, -.018], eye: [0, .141, .078], adsDist: .096 },
+      acrprism: { line: [0, .145, -.018], eye: [0, .145, .112], adsDist: .130, portalZ: .021, portalR: .0224 },
+    },
+    muzzleY: .050,
+    muzzleEnds: { none: -.742, acrbrake: -.752, acrquiet: -.860 },
+    gripR: [.014, -.044, .125], gripL: [-.021, -.005, -.285], hip: [.085, -.135, -.36],
+  },
+  vector: {
+    id: 'vector', label: 'KRISS Vector .45', file: 'vector.glb',
+    rootName: 'KRISS_Vector', gunRootName: 'KRISS Vector .45',
+    variantScenes: ['Vector_attachments', 'Vector attachments'],
+    underbarrelPart: 'Underbarrel',
+    slots: { Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Underbarrel: 'underbarrel', Magazine: 'magazine', Stock: 'stock' },
+    defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'vecvgrip', magazine: 'vec25', stock: 'vecfold', camo: 'factory' },
+    sights: {
+      irons: { line: [0, .126, .098], eye: [0, .126, .206], adsDist: .108 },
+      vecreflex: { line: [0, .125, -.020], eye: [0, .125, .066], adsDist: .086 },
+      vecholo: { line: [0, .135, -.018], eye: [0, .135, .080], adsDist: .098 },
+    },
+    muzzleY: .014,
+    muzzleEnds: { none: -.412, veccomp: -.468, vecquiet: -.572 },
+    gripR: [.014, -.036, .120], gripL: [-.018, -.058, -.245], hip: [.092, -.128, -.32],
+  },
+  scar: {
+    id: 'scar', label: 'FN SCAR-H', file: 'scar.glb',
+    rootName: 'SCAR_H', gunRootName: 'FN SCAR-H',
+    variantScenes: ['SCAR-H_attachments', 'SCAR-H attachments', 'SCAR_H_attachments'],
+    underbarrelPart: 'Underbarrel',
+    slots: { Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Underbarrel: 'underbarrel', Magazine: 'magazine', Stock: 'stock' },
+    defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'scar20', stock: 'scarboot', camo: 'factory' },
+    sights: {
+      irons: { line: [0, .136, .102], eye: [0, .136, .214], adsDist: .112 },
+      scarholo: { line: [0, .141, -.020], eye: [0, .141, .078], adsDist: .098 },
+      scarprism: { line: [0, .146, -.024], eye: [0, .146, .140], adsDist: .164, portalZ: .052, portalR: .0244 },
+      scarscope: { line: [0, .152, -.026], eye: [0, .152, .166], adsDist: .192, portalZ: .074, portalR: .0244 },
+    },
+    muzzleY: .052,
+    muzzleEnds: { none: -.752, scarbrake: -.760, scarquiet: -.878 },
+    gripR: [.014, -.044, .125], gripL: [-.022, -.004, -.295], hip: [.082, -.138, -.37],
+  },
+  mk14: {
+    id: 'mk14', label: 'Mk 14 EBR', file: 'mk14.glb',
+    rootName: 'MK14_EBR', gunRootName: 'Mk 14 EBR',
+    variantScenes: ['Mk14_EBR_attachments', 'Mk14 EBR attachments'],
+    underbarrelPart: 'Underbarrel',
+    slots: { Receiver: 'receiver', Optic: 'optic', Muzzle: 'muzzle', Underbarrel: 'underbarrel', Magazine: 'magazine', Stock: 'stock' },
+    defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'mk14bipod', magazine: 'mk1420', stock: 'mk14ebr', camo: 'factory' },
+    sights: {
+      irons: { line: [0, .125, .055], eye: [0, .125, .173], adsDist: .118 },
+      mk14prism: { line: [0, .148, -.042], eye: [0, .148, .116], adsDist: .158, portalZ: .026, portalR: .0226 },
+      mk14scope: { line: [0, .156, -.052], eye: [0, .156, .190], adsDist: .242, portalZ: .101, portalR: .0254 },
+    },
+    muzzleY: .054,
+    muzzleEnds: { none: -.798, mk14brake: -.808, mk14quiet: -.928 },
+    gripR: [.014, -.048, .125], gripL: [-.022, -.002, -.290], hip: [.080, -.140, -.38],
+  },
 };
 
-function installRPK(GH, { scene, scenes = [] }) {
+function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
   const { vm, ctx, rpkArt, m200Art } = GH.debug;
-  const factory = scene.getObjectByName('RPK_74');
-  if (!factory) throw Error('RPK 模型缺少工厂外观。');
-  // GLTFLoader sanitizes scene names ('RPK attachments' -> 'RPK_attachments').
-  const variants = scenes.find(candidate => candidate.name === 'RPK_attachments' || candidate.name === 'RPK attachments');
+  const factory = scene.getObjectByName(spec.rootName);
+  if (!factory) throw Error(`${spec.label} 模型缺少工厂外观。`);
+  const variants = scenes.find(candidate => spec.variantScenes.includes(candidate.name));
   const projected = new WeakMap();
   function buildModel(build) {
     const model = factory.clone(false);
     for (const source of factory.children) {
-      const variant = variants?.getObjectByName(build[rpkSlots[source.name]]) ?? source;
+      const slot = spec.slots[source.name];
+      const variant = (slot && variants?.getObjectByName(build[slot])) || source;
       const copy = variant.clone(true);
       copy.name = source.name;
       model.add(copy);
@@ -397,8 +468,41 @@ function installRPK(GH, { scene, scenes = [] }) {
   }
   const menus = ctx?.hud?.menus;
   const studio = menus?.studio;
-  function apply(gun, build = {}) {
-    if (gun.root.name === 'RPK') return gun;
+  function attachOpticPortal(opticGroup, sight) {
+    if (!opticGroup || sight?.portalZ === undefined || !sight?.portalR) return null;
+    const T = GH?.three;
+    if (!T?.CircleGeometry || !T?.Mesh || !T?.MeshBasicMaterial) return null;
+    const maskGeo = new T.CircleGeometry(sight.portalR, 40);
+    maskGeo.clearGroups();
+    maskGeo.addGroup(0, Infinity, 1);
+    const skipBlurMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+    const depthPunchMat = new T.MeshBasicMaterial({ transparent: false, colorWrite: false, depthWrite: true, depthTest: true });
+    const apertureMask = new T.Mesh(maskGeo, [skipBlurMat, depthPunchMat]);
+    apertureMask.name = 'CustomOpticOcularPortal';
+    apertureMask.position.set(0, sight.line[1], sight.portalZ);
+    apertureMask.renderOrder = -10;
+    apertureMask.frustumCulled = false;
+    apertureMask.visible = false;
+    opticGroup.add(apertureMask);
+    return {
+      apertureMask,
+      apply(adsK) {
+        apertureMask.visible = Number.isFinite(adsK) && adsK > 0.35;
+      },
+    };
+  }
+  if (vm.update && !vm._customOpticPortalHooked) {
+    vm._customOpticPortalHooked = true;
+    const baseUpdate = vm.update.bind(vm);
+    vm.update = (dt, player, arsenal) => {
+      const res = baseUpdate(dt, player, arsenal);
+      const portal = vm.gun?.customOpticPortal;
+      if (portal) portal.apply(player?.alive ? (player.adsK || 0) : 0);
+      return res;
+    };
+  }
+  function apply(gun, build = {}, isViewModel = false) {
+    if (gun.root.name === spec.gunRootName) return gun;
     for (const child of [...gun.root.children]) {
       if (['armR', 'armL', 'frag', 'fragInHand', 'mag'].includes(child.name) || child === vm.flashGroup || child === vm.laserBeam) continue;
       child.visible = false;
@@ -406,8 +510,8 @@ function installRPK(GH, { scene, scenes = [] }) {
       child.traverse(object => { if (object.isMesh) meshes.push(object); });
       for (const mesh of meshes) mesh.removeFromParent();
     }
-    gun.id = 'rpk';
-    gun.root.name = 'RPK';
+    gun.id = spec.id;
+    gun.root.name = spec.gunRootName;
     gun.build = build;
     const model = buildModel(build);
     gun.root.add(model);
@@ -417,11 +521,12 @@ function installRPK(GH, { scene, scenes = [] }) {
       gun.root.updateWorldMatrix(true, true);
       gun.parts.mag.attach(magazine);
     }
+    let opticGroup = model.getObjectByName('Optic');
     if (gun.mounts) {
       const mountSpecs = [
-        ['Optic', gun.mounts.optic, build.optic || 'irons'],
-        ['Muzzle', gun.mounts.muzzle, build.muzzle || 'none'],
-        ['Bipod', gun.mounts.underbarrel, build.underbarrel || 'rpkbipod'],
+        ['Optic', gun.mounts.optic, build.optic || spec.defaults.optic],
+        ['Muzzle', gun.mounts.muzzle, build.muzzle || spec.defaults.muzzle],
+        [spec.underbarrelPart, gun.mounts.underbarrel, build.underbarrel || spec.defaults.underbarrel],
       ];
       for (const [partName, mount, attachmentId] of mountSpecs) {
         const partObj = model.getObjectByName(partName);
@@ -434,73 +539,89 @@ function installRPK(GH, { scene, scenes = [] }) {
         partObj.userData.attachment = attachmentId;
         mount.attach(partObj);
       }
+      if (gun.mounts.optic?.children?.[0]) opticGroup = gun.mounts.optic.children[0];
     }
-    const sight = rpkSights[build.optic] ?? rpkSights.irons;
-    const muzzleZ = rpkMuzzleEnds[build.muzzle] ?? rpkMuzzleEnds.none;
-    gun.anchors.muzzle.set(0, .041, muzzleZ);
+    const sight = spec.sights[build.optic] ?? spec.sights.irons;
+    const muzzleZ = spec.muzzleEnds[build.muzzle] ?? spec.muzzleEnds.none;
+    gun.anchors.muzzle.set(0, spec.muzzleY, muzzleZ);
     gun.anchors.sight.set(...sight.line);
     gun.anchors.eye?.set(...sight.eye);
-    gun.anchors.gripR?.position.set(.014, -.044, .125);
-    gun.anchors.gripL?.position.set(-.023, -.022, -.26);
-    gun.hip?.pos.set(.08, -.14, -.39);
+    gun.anchors.gripR?.position.set(...spec.gripR);
+    gun.anchors.gripL?.position.set(...spec.gripL);
+    gun.hip?.pos.set(...spec.hip);
     gun.adsDist = sight.adsDist;
+    gun.customOpticPortal = isViewModel ? attachOpticPortal(opticGroup, sight) : null;
     return gun;
   }
   function patchBuilder(owner, key) {
     const build = owner[key].bind(owner);
     owner[key] = (id, options) => {
-      if (id !== 'rpk') return build(id, options);
-      const body = { optic: 'irons', muzzle: 'none', underbarrel: 'rpkbipod', magazine: 'rpk40', stock: 'rpkwood', camo: 'factory' };
-      if (key === 'worldGun') return apply(build('ar', body), options ?? {});
-      return apply(build('ar', { ...options, build: body }), options?.build ?? rpkArt?.build(id));
+      if (id !== spec.id) return build(id, options);
+      const body = spec.defaults;
+      if (key === 'worldGun') return apply(build('ar', body), options ?? {}, false);
+      const isViewModel = owner === vm.ctx && options?.detail === 'view';
+      return apply(build('ar', { ...options, build: body }), options?.build ?? rpkArt?.build(id), isViewModel);
     };
   }
   patchBuilder(vm.ctx, 'buildGun');
   if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
-  const activeBuild = vm.id === 'rpk' ? vm.gun.build : null;
+  const activeBuild = vm.id === spec.id ? vm.gun?.build : null;
   for (const [key, gun] of Object.entries(vm.guns)) {
-    if (gun.id !== 'rpk') continue;
-    const build = gun.build ?? rpkArt?.build('rpk') ?? {};
+    if (gun.id !== spec.id) continue;
+    const build = gun.build ?? rpkArt?.build(spec.id) ?? {};
     if (vm.build && vm.show) {
       gun.root.removeFromParent();
       delete vm.guns[key];
-      vm.build(['rpk'], { rpk: build });
-    } else apply(gun, build);
+      vm.build([spec.id], { [spec.id]: build });
+    } else apply(gun, build, true);
   }
-  if (activeBuild && vm.show) vm.show('rpk', activeBuild);
+  if (activeBuild && vm.show) vm.show(spec.id, activeBuild);
   if (!studio) return;
   patchBuilder(studio, 'buildGun');
-  const refreshRPKStudio = () => {
+  const refreshStudio = () => {
     for (const key of studio.items.keys()) {
-      if (!key.startsWith('rpk|')) continue;
+      if (!key.startsWith(`${spec.id}|`)) continue;
       studio.pivot.remove(studio.items.get(key).holder);
       studio.items.delete(key);
       studio.flat.delete(key);
       studio.cards.delete(key);
     }
-    studio.flat.delete('rpk');
-    delete studio.shaded.rpk;
-    const icon = studio.icons('rpk');
+    for (const key of [...studio.flat.keys()]) {
+      if (key === spec.id || key.startsWith(`${spec.id}|`)) studio.flat.delete(key);
+    }
+    for (const key of [...studio.cards.keys()]) {
+      if (key === spec.id || key.startsWith(`${spec.id}|`)) studio.cards.delete(key);
+    }
+    delete studio.shaded[spec.id];
+    const icon = studio.icons(spec.id);
     if (icon) {
-      studio.flat.set('rpk', icon);
-      const tab = menus.pages?.gunsmith?.querySelector?.('[data-w="rpk"] img');
+      studio.flat.set(spec.id, icon);
+      const tab = menus.pages?.gunsmith?.querySelector?.(`[data-w="${spec.id}"] img`);
       if (tab) tab.src = icon.line;
     }
-    if (menus.page === 'gunsmith' && menus.gs?.w === 'rpk') menus._gsRender?.(false);
+    if (menus.page === 'gunsmith' && menus.gs?.w === spec.id) menus._gsRender?.(false);
+    if (menus.page === 'main') menus._refreshMain?.();
+  };
+  let refreshed = false;
+  const ensureRefreshed = () => {
+    if (refreshed) return;
+    refreshed = true;
+    refreshStudio();
   };
   if (menus.page === 'gunsmith') {
-    refreshRPKStudio();
-  } else if (typeof menus.go === 'function') {
-    const baseGo = menus.go.bind(menus);
-    let refreshed = false;
-    menus.go = (page, ...rest) => {
-      const result = baseGo(page, ...rest);
-      if (page === 'gunsmith' && !refreshed) {
-        refreshed = true;
-        refreshRPKStudio();
-      }
-      return result;
-    };
+    ensureRefreshed();
+  } else {
+    if (typeof menus.go === 'function') {
+      const baseGo = menus.go.bind(menus);
+      menus.go = (page, ...rest) => {
+        const result = baseGo(page, ...rest);
+        if (page === 'gunsmith' || page === 'main') ensureRefreshed();
+        return result;
+      };
+    }
+    if (typeof setTimeout === 'function' && menus.page === 'main') {
+      setTimeout(() => { if (menus.page === 'main' || menus.page === 'gunsmith') ensureRefreshed(); }, 180);
+    }
   }
 }
 
@@ -512,9 +633,10 @@ export function installCombatModels(GH, injected = {}) {
     console.warn(name + '模型未载入，使用原有外观。', error);
     return false;
   });
+  const customEntries = Object.values(CUSTOM_WEAPON_SPECS);
   GH.combatModels = Promise.all([
     report('卡宾枪', load('hotel-carbine.glb').then(({scene}) => installCarbine(GH.debug.vm, scene))),
     report('M200', load('m200.glb').then(asset => installM200(GH, asset))),
-    report('RPK', load('rpk.glb').then(asset => installRPK(GH, asset))),
-  ]).then(([carbine, m200, rpk]) => ({ operator: true, carbine, m200, rpk }));
+    ...customEntries.map(spec => report(spec.label, load(spec.file).then(asset => installCustomWeapon(GH, asset, spec)))),
+  ]).then(([carbine, m200, rpk, acr, vector, scar, mk14]) => ({ operator: true, carbine, m200, rpk, acr, vector, scar, mk14 }));
 }

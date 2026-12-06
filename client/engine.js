@@ -23,7 +23,8 @@ const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
 const INITIAL_EVENT_MAX_AGE = 1500;
 const RELOAD_CONFIRM_TIMEOUT = 2500;
-const WEAPON_IMPULSE = { ar: 7, smg: 5, shotgun: 6, pistol: 6, m200: 9, rpk: 6 };
+const WEAPON_IMPULSE = { ar: 7, smg: 5, shotgun: 6, pistol: 6, m200: 9, rpk: 6, acr: 7, vector: 5, scar: 8, mk14: 8 };
+const EXTENDED_WEAPON_IDS = ["acr", "vector", "scar", "mk14"];
 const colliderKey = (min, max) => [...min, ...max].map(v => v.toFixed(4)).join(",");
 const playerId = value => {
   const id = Number(value);
@@ -132,7 +133,7 @@ export class Engine extends EventTarget {
     this.resetHotelState({ muteLounge: true });
     this.active = true;
     this.loadoutKey = null;
-    this.specs = this.m200Build = this.rpkBuild = null;
+    this.specs = this.m200Build = this.rpkBuild = this.weaponBuilds = null;
     this.resetEnding();
     this.resetStairs();
     // Debug/training cameras must never carry into an authoritative session.
@@ -467,15 +468,34 @@ export class Engine extends EventTarget {
       if (this.input.keys.delete(key)) this.input.up.add(key);
     }
   }
+  supportedPrimary(primary = this.ctx?.settings?.primary || "ar") {
+    if (this.specs?.length && !this.specs.some((w) => w.id === primary)) return "ar";
+    return primary;
+  }
   equipCommand(weapon) {
+    weapon = this.supportedPrimary(weapon);
     const command = { type: "equip", weapon };
     if (weapon === "m200") command.m200Build = this.gh?.debug?.m200Art?.build("m200");
     if (weapon === "rpk") command.rpkBuild = this.gh?.debug?.rpkArt?.build("rpk");
+    if (EXTENDED_WEAPON_IDS.includes(weapon)) {
+      const built = this.gh?.debug?.rpkArt?.build(weapon);
+      if (built) command.weaponBuilds = { [weapon]: built };
+    }
     return command;
+  }
+  allExtendedBuilds() {
+    const buildFn = this.gh?.debug?.rpkArt?.build;
+    if (!buildFn) return undefined;
+    const out = {};
+    for (const id of EXTENDED_WEAPON_IDS) {
+      const b = buildFn(id);
+      if (b) out[id] = b;
+    }
+    return Object.keys(out).length ? out : undefined;
   }
   movement() {
     const def = this.ctx.arsenal?.def;
-    return ["m200", "rpk"].includes(def?.id) ? def : undefined;
+    return ["m200", "rpk", ...EXTENDED_WEAPON_IDS].includes(def?.id) ? def : undefined;
   }
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
@@ -488,6 +508,11 @@ export class Engine extends EventTarget {
         const build = { ...slot.def.build, ...this.rpkBuild };
         slot.def = this.gh.debug.rpkArt.stats("rpk", build);
         if (this.ctx.vm?.id === "rpk") this.ctx.vm.show("rpk", build);
+      }
+      if (EXTENDED_WEAPON_IDS.includes(slot.def.id) && this.weaponBuilds?.[slot.def.id] && this.gh?.debug?.rpkArt?.stats) {
+        const build = { ...slot.def.build, ...this.weaponBuilds[slot.def.id] };
+        slot.def = this.gh.debug.rpkArt.stats(slot.def.id, build);
+        if (this.ctx.vm?.id === slot.def.id) this.ctx.vm.show(slot.def.id, build);
       }
       const spec = this.specs?.find((w) => w.id === slot.def.id);
       if (spec)
@@ -765,7 +790,7 @@ export class Engine extends EventTarget {
       first = !this.predicted,
       respawn = me.alive && (!wasAlive || first);
     if (respawn) {
-      this.primary = this.ctx.settings.primary;
+      this.primary = this.supportedPrimary(this.ctx.settings.primary);
       if (this.roundStarted) this.ctx.hud.respawned();
       this.player.reset();
       this.player.yaw = me.yaw;
@@ -1313,6 +1338,12 @@ export class Engine extends EventTarget {
       this.specs = e.weapons;
       this.m200Build = e.m200Build;
       this.rpkBuild = e.rpkBuild;
+      if (e.weaponBuilds) this.weaponBuilds = e.weaponBuilds;
+      const effectivePrimary = this.primary ? this.supportedPrimary(this.primary) : this.primary;
+      if (this.primary && effectivePrimary !== this.primary) {
+        this.primary = effectivePrimary;
+        this.ctx?.arsenal?.reset?.(this.primary);
+      }
       this.applySpecs();
     }
     if (e.type === "round-start") {

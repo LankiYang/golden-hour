@@ -5,10 +5,12 @@ export const LEGACY_KEY = "gh_growth_legacy_v1";
 export const LOADOUT_KEY = "gh_loadout_v1";
 export const LEGACY_PREFIX = "gh_legacy_v1_";
 export const LOADOUT_PREFIX = "gh_loadout_v1_";
-export const WEAPON_IDS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"];
+export const WEAPON_IDS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"];
+const PRIMARY_IDS = ["ar", "smg", "shotgun", "m200", "rpk", "acr", "vector", "scar", "mk14"];
 const COUNTERS = ["xp", "matches", "wins", "kills"];
 const PARTS = ["optic", "muzzle", "underbarrel", "magazine", "stock", "camo"];
 const ATTACHMENT_COUNTERS = ["adsKills", "hipfireKills", "longshots", "multikills"];
+const WEAPON_FIELDS = ["kills", "headshots", ...ATTACHMENT_COUNTERS];
 const clone = value => JSON.parse(JSON.stringify(value));
 const number = value => {
   if (!Number.isSafeInteger(value) || value < 0) throw Error("invalid progress counter");
@@ -27,12 +29,20 @@ export function profile(value, { legacyWhenMissing = false } = {}) {
   if (value.allAttachmentsUnlocked !== undefined && typeof value.allAttachmentsUnlocked !== "boolean") throw Error("invalid attachment entitlement");
   out.allAttachmentsUnlocked = value.allAttachmentsUnlocked ?? legacyWhenMissing;
   for (const id of WEAPON_IDS) {
-    const weapon = value.weapons[id] ?? { kills: 0, headshots: 0 };
-    out.weapons[id] = {
-      kills: number(weapon?.kills), headshots: number(weapon?.headshots),
-      ...Object.fromEntries(ATTACHMENT_COUNTERS.map(field => [field, number(weapon?.[field] ?? 0)])),
-    };
-    if (weapon.headshots > weapon.kills) throw Error("invalid headshots");
+    const raw = value.weapons[id];
+    if (Array.isArray(raw)) {
+      if (raw.length > WEAPON_FIELDS.length) throw Error("invalid progress");
+      const entry = {};
+      for (let i = 0; i < WEAPON_FIELDS.length; i++) entry[WEAPON_FIELDS[i]] = number(raw[i] ?? 0);
+      out.weapons[id] = entry;
+    } else {
+      const weapon = raw ?? { kills: 0, headshots: 0 };
+      out.weapons[id] = {
+        kills: number(weapon?.kills), headshots: number(weapon?.headshots),
+        ...Object.fromEntries(ATTACHMENT_COUNTERS.map(field => [field, number(weapon?.[field] ?? 0)])),
+      };
+    }
+    if (out.weapons[id].headshots > out.weapons[id].kills) throw Error("invalid headshots");
   }
   if (out.wins > out.matches || WEAPON_IDS.reduce((n, id) => n + out.weapons[id].kills, 0) > out.kills) throw Error("inconsistent progress");
   return out;
@@ -41,7 +51,7 @@ function combine(a, b, operation) {
   const out = emptyProfile();
   for (const field of COUNTERS) out[field] = operation(a[field], b[field]);
   out.allAttachmentsUnlocked = a.allAttachmentsUnlocked || b.allAttachmentsUnlocked;
-  for (const id of WEAPON_IDS) for (const field of ["kills", "headshots", ...ATTACHMENT_COUNTERS]) out.weapons[id][field] = operation(a.weapons[id][field], b.weapons[id][field]);
+  for (const id of WEAPON_IDS) for (const field of WEAPON_FIELDS) out.weapons[id][field] = operation(a.weapons[id][field], b.weapons[id][field]);
   return profile(out);
 }
 export const addProfile = (a, b) => combine(a, b, (x, y) => number(x + y));
@@ -58,15 +68,27 @@ export const profileDelta = (after, before) => {
 };
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function loadout(value) {
-  if (!value || !["ar", "smg", "shotgun", "m200", "rpk"].includes(value.primary) || !value.builds || typeof value.builds !== "object") throw Error("invalid loadout");
+  if (!value || !PRIMARY_IDS.includes(value.primary) || !value.builds || typeof value.builds !== "object") throw Error("invalid loadout");
   const builds = {};
   for (const id of WEAPON_IDS) {
     const build = {};
-    for (const part of PARTS) {
-      const choice = value.builds[id]?.[part];
-      if (choice !== undefined) {
-        if (typeof choice !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(choice)) throw Error("invalid attachment");
-        build[part] = choice;
+    const raw = value.builds[id];
+    if (Array.isArray(raw)) {
+      if (raw.length > PARTS.length) throw Error("invalid attachment");
+      for (let i = 0; i < raw.length; i++) {
+        const choice = raw[i];
+        if (choice !== "" && choice !== null && choice !== undefined) {
+          if (typeof choice !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(choice)) throw Error("invalid attachment");
+          build[PARTS[i]] = choice;
+        }
+      }
+    } else {
+      for (const part of PARTS) {
+        const choice = raw?.[part];
+        if (choice !== undefined) {
+          if (typeof choice !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(choice)) throw Error("invalid attachment");
+          build[part] = choice;
+        }
       }
     }
     builds[id] = build;
@@ -77,6 +99,48 @@ function pack(value) {
   const text = JSON.stringify(value);
   if (new TextEncoder().encode(text).length > 1024) throw Error("progress exceeds Toy value limit");
   return text;
+}
+function compactProfile(p, arrayForm = false) {
+  const weapons = {};
+  for (const id of WEAPON_IDS) {
+    const w = p.weapons[id];
+    if (WEAPON_FIELDS.every(f => !w[f])) continue;
+    if (arrayForm) {
+      const tuple = WEAPON_FIELDS.map(f => w[f]);
+      while (tuple.length > 1 && tuple[tuple.length - 1] === 0) tuple.pop();
+      weapons[id] = tuple;
+    } else {
+      const entry = { kills: w.kills, headshots: w.headshots };
+      for (const f of ATTACHMENT_COUNTERS) if (w[f]) entry[f] = w[f];
+      weapons[id] = entry;
+    }
+  }
+  return { xp: p.xp, matches: p.matches, wins: p.wins, kills: p.kills, allAttachmentsUnlocked: p.allAttachmentsUnlocked, weapons };
+}
+function packProfile(p) {
+  const sparse = { v: 1, p: compactProfile(p, false) };
+  if (new TextEncoder().encode(JSON.stringify(sparse)).length <= 1024) return pack(sparse);
+  return pack({ v: 1, p: compactProfile(p, true) });
+}
+function compactLoadout(revision, arrayForm = false) {
+  const builds = {};
+  for (const id of WEAPON_IDS) {
+    const b = revision.value.builds[id];
+    if (!b || !Object.keys(b).length) continue;
+    if (arrayForm) {
+      const tuple = PARTS.map(part => b[part] ?? "");
+      while (tuple.length > 0 && tuple[tuple.length - 1] === "") tuple.pop();
+      if (tuple.length) builds[id] = tuple;
+    } else {
+      builds[id] = b;
+    }
+  }
+  return { v: 1, at: revision.at, device: revision.device, value: { primary: revision.value.primary, builds } };
+}
+function packLoadout(revision) {
+  const sparse = compactLoadout(revision, false);
+  if (new TextEncoder().encode(JSON.stringify(sparse)).length <= 1024) return pack(sparse);
+  return pack(compactLoadout(revision, true));
 }
 function readProfile(raw) {
   const data = JSON.parse(raw);
@@ -187,17 +251,17 @@ export class ProgressLedger {
     const next = loadout(value);
     if (same(next, this.preferences?.value)) return;
     const revision = { v: 1, at: Math.max(now, (this.preferences?.at ?? 0) + 1), device: this.component, value: next };
-    pack(revision);
+    packLoadout(revision);
     this.preferencesOwn = revision;
     this.persist();
   }
   writes() {
     if (!this.ready) return {};
     const writes = {};
-    if (!same(this.own, this.components.get(this.key) ?? emptyProfile())) writes[this.key] = pack({ v: 1, p: this.own });
+    if (!same(this.own, this.components.get(this.key) ?? emptyProfile())) writes[this.key] = packProfile(this.own);
     const legacy = this.data[this.legacyKey] === undefined ? emptyProfile() : readProfile(this.data[this.legacyKey]);
-    if (!same(this.legacyOwn, legacy)) writes[this.legacyKey] = pack({ v: 1, p: this.legacyOwn });
-    if (this.preferencesOwn && !same(this.preferencesOwn, this.loadouts.get(this.loadoutKey) ?? null)) writes[this.loadoutKey] = pack(this.preferencesOwn);
+    if (!same(this.legacyOwn, legacy)) writes[this.legacyKey] = packProfile(this.legacyOwn);
+    if (this.preferencesOwn && !same(this.preferencesOwn, this.loadouts.get(this.loadoutKey) ?? null)) writes[this.loadoutKey] = packLoadout(this.preferencesOwn);
     return writes;
   }
   pending() { return Object.keys(this.writes()).length > 0; }

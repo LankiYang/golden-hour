@@ -410,7 +410,7 @@ func (h *Hub) botInput(r *Room, p *Player) {
 	if q != nil {
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
 		distance := math.Hypot(d.X, d.Z)
-		preferred := [6]float64{17, 11, 6, 17, 35, 18}[p.Weapon]
+		preferred := [numWeapons]float64{17, 11, 6, 17, 35, 18, 22, 9, 25, 30}[p.Weapon]
 		if h.Now >= a.StrafeAt {
 			a.Strafe, a.StrafeAt = 0, h.Now+.5+a.random()
 			if a.random() >= .2 {

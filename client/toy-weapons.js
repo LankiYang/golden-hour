@@ -2,7 +2,7 @@ export const WEAPON_CAMPAIGN = Object.freeze({
   bvid: "BV1drWB6wEyr", aid: 117609609626997, author: "49800433",
   title: "B站点开就能玩，随时随地 COD，使命在召唤！5V5射击实机",
 });
-const INITIAL = new Set(["ar", "pistol", "m200", "rpk"]);
+const INITIAL = new Set(["ar", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"]);
 
 // Grants come only from a fresh official SDK response in the current session.
 // Saved booleans, clicked links and cloud loadouts never grant weapon access.
@@ -30,7 +30,7 @@ export class ToyWeaponAccess extends EventTarget {
     if (this.request) return this.request;
     if (!refresh && !["idle", "login"].includes(this.state.status)) return Promise.resolve(this.state);
     if (!this.account.state.authenticated || !this.account.sdk) {
-      this.change({ status: "login", unlocked: false, message: "请先在正式 B站 Toy 页面同步 B站身份，再校验解锁条件。初始四把枪可直接使用。" });
+      this.change({ status: "login", unlocked: false, message: "请先在正式 B站 Toy 页面同步 B站身份，再校验解锁条件。八把初始主副武器可直接使用。" });
       return Promise.resolve(this.state);
     }
     const token = this.generation, sdk = this.account.sdk;
@@ -59,8 +59,8 @@ export class ToyWeaponAccess extends EventTarget {
         if (token !== this.generation) return this.state;
         const status = String(error?.message || error?.type || "");
         this.change({ status: "unavailable", unlocked: false, message: status.includes("unsupported")
-          ? "当前容器不支持互动状态校验，请在 B站 App 或桌面正式 Toy 页面重试。初始四把枪仍可使用。"
-          : "暂时无法核验互动状态，请确认已登录并稍后手动重试。初始四把枪仍可使用。" });
+          ? "当前容器不支持互动状态校验，请在 B站 App 或桌面正式 Toy 页面重试。八把初始主副武器仍可使用。"
+          : "暂时无法核验互动状态，请确认已登录并稍后手动重试。八把初始主副武器仍可使用。" });
       }
       return this.state;
     })();
@@ -83,7 +83,7 @@ export function installWeaponGate({ access, engine, progression, authorize }) {
   const { menus } = engine.ctx.hud;
   let returnPage = "gunsmith";
   const page = menus._page("toy-unlock", `
-    <header class="topbar"><button class="backb" data-nav data-act="unlock-back">‹ <span>返回</span></button><h2>武器解锁</h2><span class="online-mode">KR-7 · STRIX 9 · M200 · RPK 初始可用</span></header>
+    <header class="topbar"><button class="backb" data-nav data-act="unlock-back">‹ <span>返回</span></button><h2>武器解锁</h2><span class="online-mode">八把初始主副武器可直接使用</span></header>
     <div class="online-layout toy-unlock-layout">
       <section class="online-commands">
         <div class="sech"><span>扩展军械</span><span>VESPER 9 / M12</span></div>

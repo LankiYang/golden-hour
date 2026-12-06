@@ -389,7 +389,7 @@ async function main() {
   const cardsMap = new Map(armouryPack.cards);
   const arFlat = flatMap.get("ar");
   const arShaded = armouryPack.shaded?.ar;
-  for (const id of ["m200", "rpk"]) {
+  for (const id of ["m200", "rpk", "acr", "vector", "scar", "mk14"]) {
     const key = E.e5(id, E.Vb(id));
     if (!flatMap.has(id) && arFlat) {
       flatMap.set(id, { ...arFlat, id });

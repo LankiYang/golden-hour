@@ -116,7 +116,7 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
         const next = profile(bridge.readProfile()); next.kills += delta - 1;
         bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
       }
-      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(weapon)) {
+      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"].includes(weapon)) {
         const beforeChallenges = structuredClone(bridge.readProfile().weapons[weapon]);
         const unlocked = bridge.recordKill(weapon, !!head, delta === 1 ? challenge : null);
         for (const camo of unlocked) gh.debug.ctx.hud.unlock?.(weapon, camo);
@@ -130,7 +130,7 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
       }
     },
     challengeKill(weapon, challenge) {
-      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk"].includes(weapon)) {
+      if (["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"].includes(weapon)) {
         recordWeaponChallenges(weapon, challenge);
         this.onChallengesChanged?.();
       }

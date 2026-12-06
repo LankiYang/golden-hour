@@ -50,6 +50,9 @@ func (p *Player) weapon(index int) Weapon {
 	if w.ID == "rpk" {
 		return p.rpkWeapon(w)
 	}
+	if isExtendedWeaponID(w.ID) {
+		return p.extendedWeapon(w)
+	}
 	if w.ID != "m200" {
 		return w
 	}
@@ -71,13 +74,17 @@ func (p *Player) weaponMovement() (float64, float64) {
 	if p.Weapon == 5 {
 		return p.rpkMovement()
 	}
+	if p.Weapon >= 6 && p.Weapon < len(Weapons) {
+		return p.extendedMovement()
+	}
 	return p.m200Movement()
 }
 
 func (p *Player) weapons() []Weapon {
 	weapons := append([]Weapon(nil), Weapons...)
-	weapons[4] = p.weapon(4)
-	weapons[5] = p.weapon(5)
+	for i := 4; i < len(weapons); i++ {
+		weapons[i] = p.weapon(i)
+	}
 	return weapons
 }
 

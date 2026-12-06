@@ -3,7 +3,7 @@ import { SocketTransport } from "./socket-transport.js";
 import { socketURL } from "./api-config.js";
 
 const PHASES = ["lobby", "countdown", "live", "over"];
-export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk"];
+export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"];
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
 const MAX_RELIABLE_COMMANDS = 128;
@@ -215,7 +215,7 @@ export class Connection extends EventTarget {
     clearInterval(this.watchdog);
     this.sendQueue.abort.abort();
     this.intentional = false;
-    this.hello = { ...hello, weaponProtocol: 2 };
+    this.hello = { ...hello, weaponProtocol: 3 };
     this.config = config;
     const generation = ++this.generation;
     this.emit("status", "正在连接服务器…");
