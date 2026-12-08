@@ -44,7 +44,7 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		underbarrels: []string{"none", "acrvgrip", "acrangled"},
 		magazines:    []string{"acr30", "acr45", "acrfast"},
 		stocks:       []string{"acrstd", "acrlight"},
-		baseMobility: .92, baseADSMove: .82, baseADSTime: .22,
+		baseMobility: .93, baseADSMove: .85, baseADSTime: .24,
 		hipMin: 1.4, hipBloom: 2.1, adsPrecision: .04,
 		extMagID: "acr45", extMag: 45, extReserve: 180, extReloadMul: 1.15,
 		fastMagID: "acrfast", fastReload: .78,
@@ -57,7 +57,7 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		underbarrels: []string{"vecvgrip", "vecangled", "veclaser"},
 		magazines:    []string{"vec25", "vec40", "vecfast"},
 		stocks:       []string{"vecfold", "vecstock"},
-		baseMobility: .98, baseADSMove: .90, baseADSTime: .17,
+		baseMobility: 1.03, baseADSMove: .96, baseADSTime: .16,
 		hipMin: 1.0, hipBloom: 1.8, adsPrecision: .08,
 		extMagID: "vec40", extMag: 40, extReserve: 200, extReloadMul: 1.18,
 		fastMagID: "vecfast", fastReload: .76,
@@ -70,7 +70,7 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		underbarrels: []string{"none", "scarvgrip", "scarbipod"},
 		magazines:    []string{"scar20", "scar30", "scarfast"},
 		stocks:       []string{"scarboot", "scarlight"},
-		baseMobility: .86, baseADSMove: .74, baseADSTime: .26,
+		baseMobility: .86, baseADSMove: .74, baseADSTime: .27,
 		hipMin: 1.8, hipBloom: 2.6, adsPrecision: .045,
 		extMagID: "scar30", extMag: 30, extReserve: 120, extReloadMul: 1.16,
 		fastMagID: "scarfast", fastReload: .78,
@@ -83,7 +83,7 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		underbarrels: []string{"mk14bipod", "mk14vgrip", "mk14light"},
 		magazines:    []string{"mk1420", "mk1430", "mk14fast"},
 		stocks:       []string{"mk14ebr", "mk14compact"},
-		baseMobility: .82, baseADSMove: .68, baseADSTime: .29,
+		baseMobility: .83, baseADSMove: .70, baseADSTime: .29,
 		hipMin: 2.2, hipBloom: 2.8, adsPrecision: .025,
 		extMagID: "mk1430", extMag: 30, extReserve: 120, extReloadMul: 1.16,
 		fastMagID: "mk14fast", fastReload: .78,
@@ -180,7 +180,7 @@ func (p *Player) extendedWeapon(w Weapon) Weapon {
 	b := p.extendedBuild(w.ID)
 	if b.Muzzle == spec.quietID {
 		w.FalloffStart *= spec.quietRange
-		w.Range *= spec.quietRange
+		w.FalloffEnd *= spec.quietRange
 	}
 	if b.Magazine == spec.extMagID {
 		w.Mag, w.Reserve = spec.extMag, spec.extReserve

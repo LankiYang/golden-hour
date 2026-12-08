@@ -1186,7 +1186,7 @@ func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec,
 	if which < 0 {
 		return
 	}
-	damage := w.Damage * glass * clamp(1-(limit-25)/150, .5, 1)
+	damage := w.damageAt(limit) * glass
 	if head {
 		damage *= w.Head
 	}

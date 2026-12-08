@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "go run ./cmd/server",
-    "test": "node --test client/*.test.js tools/*.test.mjs",
+    "test": "node --test client/*.test.js client/ui/*.test.js tools/*.test.mjs",
     "export-map": "node tools/export-map.mjs",
     "export-bots": "node tools/export-bot-profiles.mjs",
     "bake-startup": "node tools/bake-startup.mjs",

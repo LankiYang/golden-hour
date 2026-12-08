@@ -58,6 +58,7 @@ func (p *Player) weapon(index int) Weapon {
 	}
 	if p.M200Build.Muzzle == "m200quiet" {
 		w.FalloffStart *= .92
+		w.FalloffEnd *= .92
 		w.Range *= .92
 	}
 	switch p.M200Build.Magazine {
@@ -114,7 +115,7 @@ func (p *Player) updateM200Aim(now float64, buttons uint8) {
 		p.M200ADS = 0
 		return
 	}
-	adsTime := .43
+	adsTime := .42
 	switch p.M200Build.Optic {
 	case "m200prism":
 		adsTime *= .84

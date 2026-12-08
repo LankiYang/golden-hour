@@ -60,6 +60,7 @@ type Weapon struct {
 	Damage       float64 `json:"damage"`
 	MinDamage    float64 `json:"minDamage"`
 	FalloffStart float64 `json:"falloffStart"`
+	FalloffEnd   float64 `json:"falloffEnd,omitempty"`
 	Head         float64 `json:"head"`
 	Range        float64 `json:"range"`
 	Interval     float64 `json:"interval"`
@@ -70,19 +71,39 @@ type Weapon struct {
 	Spread       float64 `json:"spread"`
 }
 
+func (w Weapon) falloffEnd() float64 {
+	if w.FalloffEnd > w.FalloffStart {
+		return w.FalloffEnd
+	}
+	return w.Range
+}
+
+func (w Weapon) damageAt(dist float64) float64 {
+	damage := w.Damage
+	end := w.falloffEnd()
+	if w.MinDamage > 0 && end > w.FalloffStart {
+		falloff := clamp((dist-w.FalloffStart)/(end-w.FalloffStart), 0, 1)
+		falloff *= falloff * (3 - 2*falloff)
+		damage += (w.MinDamage - damage) * falloff
+	} else if w.MinDamage == 0 && dist > 25 {
+		damage *= clamp(1-(dist-25)/150, .5, 1)
+	}
+	return damage
+}
+
 const numWeapons = 10
 
 var Weapons = []Weapon{
-	{"ar", 32, 0, 0, 1.8, 140, 60.0 / 650, 2.1, 30, 150, 1, 0},
-	{"smg", 23, 0, 0, 1.6, 100, 60.0 / 900, 1.7, 32, 160, 1, 0},
-	{"shotgun", 15, 0, 0, 1.3, 45, .85, 2.4, 8, 40, 8, .045},
-	{"pistol", 30, 0, 0, 1.8, 100, .19, 1.3, 15, 90, 1, 0},
-	{"m200", 110, 100, 70, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
-	{"rpk", 22, 15, 26, 1.45, 125, 60.0 / 600, 3.2, 40, 120, 1, 0},
-	{"acr", 28, 22, 32, 1.65, 145, 60.0 / 720, 2.2, 30, 150, 1, 0},
-	{"vector", 21, 13, 14, 1.5, 75, 60.0 / 1120, 1.85, 25, 150, 1, 0},
-	{"scar", 38, 28, 35, 1.75, 155, 60.0 / 580, 2.5, 20, 100, 1, 0},
-	{"mk14", 54, 42, 45, 1.9, 175, 60.0 / 320, 2.6, 20, 100, 1, 0},
+	{"ar", 30, 22, 22, 48, 1.68, 140, 60.0 / 700, 2.1, 30, 150, 1, 0},
+	{"smg", 27, 16, 13, 34, 1.45, 140, 60.0 / 780, 1.7, 32, 160, 1, 0},
+	{"shotgun", 22, 7, 7, 19, 1.20, 45, 60.0 / 75, 2.4, 6, 30, 8, .045},
+	{"pistol", 36, 22, 12, 32, 1.60, 100, 60.0 / 380, 1.3, 15, 75, 1, 0},
+	{"m200", 110, 100, 70, 180, 2.25, 180, 60.0 / 38, 2.8, 5, 25, 1, 0},
+	{"rpk", 30, 24, 26, 54, 1.50, 140, 60.0 / 600, 3.2, 40, 120, 1, 0},
+	{"acr", 27, 23, 28, 56, 1.55, 145, 60.0 / 680, 2.2, 30, 150, 1, 0},
+	{"vector", 21, 12, 10, 28, 1.40, 140, 60.0 / 1140, 1.85, 25, 150, 1, 0},
+	{"scar", 36, 27, 24, 52, 1.55, 155, 60.0 / 520, 2.5, 20, 100, 1, 0},
+	{"mk14", 46, 37, 36, 68, 1.80, 175, 60.0 / 340, 2.6, 20, 100, 1, 0},
 }
 
 type History struct {
@@ -1042,26 +1063,19 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 					shot.HeadHits++
 				}
 			}
-			damage := w.Damage
+			damage := w.damageAt(limit)
 			if native != nil {
 				falloff := clamp((limit-native.Range[0])/(native.Range[1]-native.Range[0]), 0, 1)
 				if w.ID == "m200" {
 					falloff *= falloff * (3 - 2*falloff)
 				}
 				damage = native.Damage[0] + (native.Damage[1]-native.Damage[0])*falloff
-			} else if w.MinDamage > 0 && w.Range > w.FalloffStart {
-				falloff := clamp((limit-w.FalloffStart)/(w.Range-w.FalloffStart), 0, 1)
-				falloff *= falloff * (3 - 2*falloff)
-				damage += (w.MinDamage - damage) * falloff
 			}
 			damage *= damageScale * glassScale
 			if head {
 				damage *= w.Head
 			} else if w.ID == "m200" && legs {
 				damage *= .9
-			}
-			if native == nil && w.MinDamage == 0 && limit > 25 {
-				damage *= clamp(1-(limit-25)/150, .5, 1)
 			}
 			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
 		}

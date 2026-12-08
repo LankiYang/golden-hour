@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "273a41441545f1eac3149b726b6d51414f30d3d31ae8b14f6dfd46cc60756097",
+  "source": "64ea4b18c4c5fa24fd7e73d8fe247b66000757935aef12939721f501ef02051f",
   "defaultDifficulty": "regular",
   "difficulties": {
     "recruit": {
@@ -36,16 +36,16 @@
     "ar": {
       "id": "ar",
       "auto": true,
-      "rpm": 720,
+      "rpm": 700,
       "dmg": [
-        31,
+        30,
         22
       ],
       "range": [
-        20,
-        46
+        22,
+        48
       ],
-      "head": 1.55,
+      "head": 1.68,
       "mag": 30,
       "pellets": 1,
       "hip": [
@@ -56,16 +56,16 @@
     "smg": {
       "id": "smg",
       "auto": true,
-      "rpm": 910,
+      "rpm": 780,
       "dmg": [
-        25,
-        15
+        27,
+        16
       ],
       "range": [
-        11,
-        30
+        13,
+        34
       ],
-      "head": 1.4,
+      "head": 1.45,
       "mag": 32,
       "pellets": 1,
       "hip": [
@@ -76,18 +76,18 @@
     "shotgun": {
       "id": "shotgun",
       "auto": false,
-      "rpm": 72,
+      "rpm": 75,
       "dmg": [
-        23,
+        22,
         7
       ],
       "range": [
         7,
-        17
+        19
       ],
       "head": 1.2,
       "mag": 6,
-      "pellets": 9,
+      "pellets": 8,
       "hip": [
         2.7,
         3.6
@@ -96,16 +96,16 @@
     "pistol": {
       "id": "pistol",
       "auto": false,
-      "rpm": 400,
+      "rpm": 380,
       "dmg": [
-        40,
+        36,
         22
       ],
       "range": [
-        13,
+        12,
         32
       ],
-      "head": 1.5,
+      "head": 1.6,
       "mag": 15,
       "pellets": 1,
       "hip": [
@@ -138,14 +138,14 @@
       "auto": true,
       "rpm": 600,
       "dmg": [
-        22,
-        15
+        30,
+        24
       ],
       "range": [
         26,
-        125
+        54
       ],
-      "head": 1.45,
+      "head": 1.5,
       "mag": 40,
       "pellets": 1,
       "hip": [
@@ -156,16 +156,16 @@
     "acr": {
       "id": "acr",
       "auto": true,
-      "rpm": 720,
+      "rpm": 680,
       "dmg": [
-        28,
-        22
+        27,
+        23
       ],
       "range": [
-        32,
-        145
+        28,
+        56
       ],
-      "head": 1.65,
+      "head": 1.55,
       "mag": 30,
       "pellets": 1,
       "hip": [
@@ -176,16 +176,16 @@
     "vector": {
       "id": "vector",
       "auto": true,
-      "rpm": 1120,
+      "rpm": 1140,
       "dmg": [
         21,
-        13
+        12
       ],
       "range": [
-        14,
-        75
+        10,
+        28
       ],
-      "head": 1.5,
+      "head": 1.4,
       "mag": 25,
       "pellets": 1,
       "hip": [
@@ -196,16 +196,16 @@
     "scar": {
       "id": "scar",
       "auto": true,
-      "rpm": 580,
+      "rpm": 520,
       "dmg": [
-        38,
-        28
+        36,
+        27
       ],
       "range": [
-        35,
-        155
+        24,
+        52
       ],
-      "head": 1.75,
+      "head": 1.55,
       "mag": 20,
       "pellets": 1,
       "hip": [
@@ -216,16 +216,16 @@
     "mk14": {
       "id": "mk14",
       "auto": false,
-      "rpm": 320,
+      "rpm": 340,
       "dmg": [
-        54,
-        42
+        46,
+        37
       ],
       "range": [
-        45,
-        175
+        36,
+        68
       ],
-      "head": 1.9,
+      "head": 1.8,
       "mag": 20,
       "pellets": 1,
       "hip": [

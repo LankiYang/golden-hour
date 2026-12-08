@@ -7,7 +7,7 @@ import (
 
 func TestRPKWeaponProfileAndMagazineAttachments(t *testing.T) {
 	base := Weapons[5]
-	if base.ID != "rpk" || base.Damage != 22 || base.MinDamage != 15 || base.FalloffStart != 26 || base.Range != 125 || base.Mag != 40 || base.Reserve != 120 || base.Interval != .1 {
+	if base.ID != "rpk" || base.Damage != 30 || base.MinDamage != 24 || base.FalloffStart != 26 || base.FalloffEnd != 54 || base.Range != 140 || base.Mag != 40 || base.Reserve != 120 || base.Interval != .1 {
 		t.Fatalf("unexpected RPK baseline: %+v", base)
 	}
 
@@ -16,7 +16,7 @@ func TestRPKWeaponProfileAndMagazineAttachments(t *testing.T) {
 		t.Fatalf("factory ammunition profile is incorrect: %+v", got)
 	}
 	p.RPKBuild = RPKBuild{Magazine: "rpk75", Muzzle: "rpkquiet"}.normalized()
-	if got := p.weapon(5); got.Mag != 75 || got.Reserve != 150 || got.Reload != 4.2 || got.Range != 112.5 || math.Abs(got.FalloffStart-23.4) > 1e-9 {
+	if got := p.weapon(5); got.Mag != 75 || got.Reserve != 150 || got.Reload != 4.2 || got.Range != 140 || math.Abs(got.FalloffEnd-48.6) > 1e-9 || math.Abs(got.FalloffStart-23.4) > 1e-9 {
 		t.Fatalf("drum and suppressor profile is incorrect: %+v", got)
 	}
 	p.RPKBuild = RPKBuild{Magazine: "rpkfast"}.normalized()
@@ -50,7 +50,7 @@ func TestRPKAttachmentIDsNormalizeAndLiveChangesWaitForSpawn(t *testing.T) {
 		t.Fatalf("mid-round change applied before spawn: pending=%+v weapon=%+v ammo=%d", p.NextRPKBuild, p.weapon(5), p.Ammo[5])
 	}
 	h.spawnState(r, p)
-	if p.NextRPKBuild != nil || p.weapon(5).Mag != 40 || p.weapon(5).Range != 112.5 || p.Ammo[5] != 40 || p.Reserve[5] != 120 {
+	if p.NextRPKBuild != nil || p.weapon(5).Mag != 40 || math.Abs(p.weapon(5).FalloffEnd-48.6) > 1e-9 || p.Ammo[5] != 40 || p.Reserve[5] != 120 {
 		t.Fatalf("spawn did not apply the queued loadout: pending=%+v weapon=%+v ammo=%d/%d", p.NextRPKBuild, p.weapon(5), p.Ammo[5], p.Reserve[5])
 	}
 	bad := RPKBuild{Optic: "imaginary", Muzzle: "flash", Underbarrel: "none", Magazine: "rpk75", Stock: "foam"}.normalized()
@@ -74,12 +74,12 @@ func TestRPKAimingAndMovementMatchHeavyWeaponHandling(t *testing.T) {
 		t.Fatalf("ADS should tighten the RPK spread: hip=%v ads=%v", hip, ads)
 	}
 	mobility, adsMove := p.weaponMovement()
-	if mobility != .77 || adsMove != .62 {
+	if mobility != .80 || adsMove != .66 {
 		t.Fatalf("RPK baseline weight is missing: mobility=%v adsMove=%v", mobility, adsMove)
 	}
 	p.RPKBuild = RPKBuild{Optic: "rpkscope", Underbarrel: "rpkfold", Stock: "rpkfoldstock"}.normalized()
 	mobility, adsMove = p.weaponMovement()
-	if mobility <= .77 || adsMove >= .62 {
+	if mobility <= .80 || adsMove >= .66 {
 		t.Fatalf("RPK attachment handling is missing: mobility=%v adsMove=%v", mobility, adsMove)
 	}
 }

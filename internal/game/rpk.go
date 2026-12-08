@@ -52,7 +52,7 @@ func (p *Player) rpkWeapon(w Weapon) Weapon {
 	}
 	if p.RPKBuild.Muzzle == "rpkquiet" {
 		w.FalloffStart *= .9
-		w.Range *= .9
+		w.FalloffEnd *= .9
 	}
 	switch p.RPKBuild.Magazine {
 	case "rpk75":
@@ -65,7 +65,7 @@ func (p *Player) rpkWeapon(w Weapon) Weapon {
 }
 
 func (p *Player) rpkMovement() (float64, float64) {
-	mobility, adsMove := .77, .62
+	mobility, adsMove := .80, .66
 	if p.RPKBuild.Underbarrel == "rpkfold" {
 		mobility *= 1.04
 	}
@@ -84,7 +84,7 @@ func (p *Player) updateRPKAim(_ float64, buttons uint8) {
 		p.RPKADS = 0
 		return
 	}
-	adsTime := .34
+	adsTime := .31
 	if p.RPKBuild.Optic == "rpkprism" {
 		adsTime *= .88
 	} else if p.RPKBuild.Optic == "rpkscope" {
@@ -119,7 +119,7 @@ func (p *Player) rpkSpread(now float64) float64 {
 	}
 	spread = math.Min(spread, 11)
 	ads := p.RPKADS * p.RPKADS * (3 - 2*p.RPKADS)
-	precision := .24
+	precision := .10
 	if !p.Motion.Ground {
 		precision += .7
 	}

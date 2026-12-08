@@ -56,7 +56,7 @@ func (p *Player) botWeapon() botWeapon {
 	w := nativeBots.Weapons[Weapons[p.Weapon].ID]
 	if w.ID == "m200" || w.ID == "rpk" || isExtendedWeaponID(w.ID) {
 		spec := p.weapon(p.Weapon)
-		w.Mag, w.Range = spec.Mag, [2]float64{spec.FalloffStart, spec.Range}
+		w.Mag, w.Range = spec.Mag, [2]float64{spec.FalloffStart, spec.falloffEnd()}
 	}
 	return w
 }

@@ -17,19 +17,19 @@ func TestArsenalV2WeaponAttachmentsAndBallistics(t *testing.T) {
 	}
 
 	acr := p.weapon(6)
-	if acr.Mag != 45 || acr.Reserve != 180 || math.Abs(acr.Range-145*.92) > 1e-6 {
+	if acr.Mag != 45 || acr.Reserve != 180 || math.Abs(acr.FalloffEnd-56*.92) > 1e-6 || acr.Range != 145 {
 		t.Fatalf("unexpected ACR build stats: %+v", acr)
 	}
 	vec := p.weapon(7)
-	if vec.Mag != 40 || vec.Reserve != 200 || math.Abs(vec.Range-75*.90) > 1e-6 {
+	if vec.Mag != 40 || vec.Reserve != 200 || math.Abs(vec.FalloffEnd-28*.90) > 1e-6 || vec.Range != 140 {
 		t.Fatalf("unexpected Vector build stats: %+v", vec)
 	}
 	scar := p.weapon(8)
-	if scar.Mag != 30 || scar.Reserve != 120 || math.Abs(scar.Range-155*.92) > 1e-6 {
+	if scar.Mag != 30 || scar.Reserve != 120 || math.Abs(scar.FalloffEnd-52*.92) > 1e-6 || scar.Range != 155 {
 		t.Fatalf("unexpected SCAR-H build stats: %+v", scar)
 	}
 	mk14 := p.weapon(9)
-	if mk14.Mag != 20 || mk14.Reserve != 100 || math.Abs(mk14.Reload-2.6*.78) > 1e-6 {
+	if mk14.Mag != 20 || mk14.Reserve != 100 || math.Abs(mk14.Reload-2.6*.78) > 1e-6 || math.Abs(mk14.FalloffEnd-68*.92) > 1e-6 {
 		t.Fatalf("unexpected Mk 14 build stats: %+v", mk14)
 	}
 	// Shared base definitions must never be mutated
@@ -83,7 +83,7 @@ func TestLegacyWeaponProtocol2ClampsArsenalV2Snapshots(t *testing.T) {
 	}
 }
 
-func TestArsenalV2OnlineEquipAndMk14OneShotHeadshot(t *testing.T) {
+func TestArsenalV2OnlineEquipAndMk14TwoTapHeadshotBalance(t *testing.T) {
 	h := NewHub(floorWorld())
 	p1 := &testPeer{}
 	p2 := &testPeer{}
@@ -117,15 +117,54 @@ func TestArsenalV2OnlineEquipAndMk14OneShotHeadshot(t *testing.T) {
 	tick := h.TickID
 	h.Unlock()
 
-	// Fire dead-level at target's head (eye=1.62, head center=1.63 at 10m -> pitch ≈ 0.001)
+	// Shot 1: dead-level headshot (46 * 1.8 = 82.8) — must NOT 1-tap full HP at 340 RPM
 	h.Handle(b1, Command{Type: "shot", Weapon: "mk14", Tick: tick, Yaw: 0, Pitch: .001, ShotSeq: 1})
+
+	h.Lock()
+	if !target.Alive || math.Abs(target.HP-(100-46*1.8)) > .2 {
+		hp, alive := target.HP, target.Alive
+		h.Unlock()
+		t.Fatalf("Mk 14 headshot at 10m should deal 82.8 (leaving 17.2 HP, no 1-tap), got alive=%v hp=%.2f", alive, hp)
+	}
+	// Shot 2: follow-up torso shot (46 dmg) eliminates cleanly -> crisp 2-tap reward for 1HS+1Body
+	h.Now += Weapons[9].Interval + .01
+	shooter.FireAt = 0
+	h.Unlock()
+	h.Handle(b1, Command{Type: "shot", Weapon: "mk14", Tick: tick, Yaw: 0, Pitch: -.05, ShotSeq: 2})
 
 	h.Lock()
 	defer h.Unlock()
 	if target.Alive {
-		t.Fatalf("Mk 14 headshot at 10m (54 * 1.9 = 102.6) should eliminate full-HP target, remaining HP=%v", target.HP)
+		t.Fatalf("Mk 14 1HS+1Body follow-up should eliminate target, remaining HP=%v", target.HP)
 	}
-	if shooter.Ammo[9] != 29 {
-		t.Fatalf("expected ammo 29 after 1 shot, got %d", shooter.Ammo[9])
+	if shooter.Ammo[9] != 28 {
+		t.Fatalf("expected ammo 28 after 2 shots, got %d", shooter.Ammo[9])
+	}
+}
+
+func TestAll10WeaponsBalanceAndFalloffHierarchy(t *testing.T) {
+	byID := map[string]Weapon{}
+	for _, w := range Weapons {
+		byID[w.ID] = w
+	}
+	ttk := func(id string, dist float64) float64 {
+		w := byID[id]
+		stk := math.Ceil(100 / (w.damageAt(dist) * float64(w.Pellets)))
+		return (stk - 1) * w.Interval
+	}
+	if !(ttk("vector", 8) < ttk("smg", 8) && ttk("smg", 10) < ttk("ar", 10)) {
+		t.Fatalf("CQB hierarchy violated: vector=%.3fs smg=%.3fs ar=%.3fs", ttk("vector", 8), ttk("smg", 10), ttk("ar", 10))
+	}
+	if !(ttk("ar", 30) < ttk("smg", 30) && ttk("acr", 40) < ttk("ar", 40) && ttk("acr", 30) < ttk("vector", 30)) {
+		t.Fatalf("Mid/long rifle hierarchy violated: ar30=%.3f smg30=%.3f acr40=%.3f ar40=%.3f", ttk("ar", 30), ttk("smg", 30), ttk("acr", 40), ttk("ar", 40))
+	}
+	if math.Ceil(100/byID["scar"].damageAt(15)) != 3 || math.Ceil(100/byID["scar"].damageAt(40)) != 4 {
+		t.Fatalf("SCAR-H must be 3-shot mid and 4-shot long: 15m=%.1f 40m=%.1f", byID["scar"].damageAt(15), byID["scar"].damageAt(40))
+	}
+	if math.Ceil(100/byID["rpk"].damageAt(20)) != 4 {
+		t.Fatalf("RPK must be 4-shot close-mid, dmg@20m=%.1f", byID["rpk"].damageAt(20))
+	}
+	if byID["mk14"].damageAt(10)*byID["mk14"].Head >= 100 || byID["mk14"].damageAt(70)*(1+byID["mk14"].Head) < 100 {
+		t.Fatalf("Mk 14 headshot balance broken: hs@10m=%.1f 1hs+1b@70m=%.1f", byID["mk14"].damageAt(10)*byID["mk14"].Head, byID["mk14"].damageAt(70)*(1+byID["mk14"].Head))
 	}
 }

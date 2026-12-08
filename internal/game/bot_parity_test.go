@@ -176,7 +176,7 @@ func TestBotTurnsBeforeFiringAndUsesShortBursts(t *testing.T) {
 }
 
 func TestBotDamageFalloffAndShotgunCannotOneShotAcrossLobby(t *testing.T) {
-	for _, test := range []struct{ distance, want float64 }{{10, 24.8}, {33, 21.28}, {60, 17.6}} {
+	for _, test := range []struct{ distance, want float64 }{{10, 24.0}, {35, 20.8738}, {60, 17.6}} {
 		h, r, p, target := botDuel()
 		p.AI = &BotState{Seed: 7}
 		target.Motion.Pos.Z = -test.distance
