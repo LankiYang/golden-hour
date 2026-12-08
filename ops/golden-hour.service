@@ -8,8 +8,10 @@ Type=simple
 User=golden-hour
 Group=golden-hour
 WorkingDirectory=/opt/golden-hour/app
-ExecStartPre=+/opt/golden-hour/ops/renew-certificate.sh --no-restart
-ExecStart=/opt/golden-hour/bin/golden-hour-server-toy-sdk -root=/opt/golden-hour/app -addr=:8008 -http-addr= -public-url=https://114.66.0.56:8008 -player-url=https://www.bilibili.com/toy/golden-hour/index.html -origins=https://www.bilibilitoy.com -rtc-addr=:8009 -rtc-public-ip=114.66.0.56
+EnvironmentFile=/etc/golden-hour/admin.env
+Environment='GH_ICE_SERVERS=[{"urls":["stun:111.170.156.109:443","stun:156.225.18.250:443"]}]'
+ExecStartPre=+/opt/golden-hour/ops/sync-ip-cert.sh
+ExecStart=/opt/golden-hour/releases/mw-lobby-balance-20261208/server -root=/opt/golden-hour/app -addr=:8008 -http-addr= -public-url=https://111.170.156.109:8008 -player-url=https://www.bilibili.com/toy/golden-hour/index.html -origins=https://www.bilibilitoy.com -rtc-addr=:8009 -rtc-public-ip=111.170.156.109 -cert=/etc/golden-hour/tls/111.170.156.109.crt -key=/etc/golden-hour/tls/111.170.156.109.key -require-uid=true -ban-file=/var/lib/golden-hour/moderation/bans.json -trusted-proxies=156.225.18.250/32
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10

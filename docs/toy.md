@@ -1,6 +1,6 @@
 # B站 Toy：运行模型、SDK 与发布交接
 
-本文说明现有作品的前端包、Toy SDK 行为和更新流程；不是 Toy 发布指令。最新已核验的正式发布为 2026-11-24：Toy `54263300497408-v60115` 已过审并发布；宁波 Go 服务也已更新，详见[发布记录](releases/2026-11-24-m200.md)。GitHub 可见性、提交与推送流程见 [HANDOFF.md](../HANDOFF.md)，服务器运维见 [docs/server.md](server.md)，迭代记录见 [CHANGELOG.md](../CHANGELOG.md)。
+本文说明现有作品的前端包、Toy SDK 行为和更新流程；不是 Toy 发布指令。最新已核验的正式发布为 **2026-12-08**：Toy `54263300497408`《随时随地cod》已过审并发布（`status: published`，`mtime: 1796657752`），襄阳 Go 正式服也已同步切换至 `mw-lobby-balance-20261208`，详见 [docs/server.md](server.md)。GitHub 可见性、提交与推送流程见 [HANDOFF.md](../HANDOFF.md)，迭代记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. Toy 是什么，代码在哪里运行
 
@@ -9,7 +9,7 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 本项目有三条独立链路：
 
 1. **入口与前端托管**：正式分享地址为 `https://www.bilibili.com/toy/golden-hour/index.html`。实际游戏文档运行在 `https://www.bilibilitoy.com` 的版本化 iframe 内；路径形态为 `/toy/golden-hour/<version>/index.html`，其中 `<version>` 只是版本占位符，不是已查询到的当前版本号。包内引用必须能在该子路径下解析。
-2. **独立游戏后端**：启用联机时，浏览器向 `https://114.66.0.56:8008` 请求配置、房间目录和信令，并建立 WebTransport 或 WebRTC 连接。当前 Toy 打包默认暂停联机，不发出这些请求；独立 IP 页面继续提供大厅联机。Go 服务在宁波服务器运行，负责房间、移动、命中、伤害、弹药、重生与比分裁决，最新部署见 [服务器记录](server.md)。Toy 不负责启动或更新它。
+2. **独立游戏后端**：启用联机时，浏览器直连襄阳主力机 `https://111.170.156.109:8008`（受信任 Let's Encrypt 短期纯 IP 证书，免自签警告）请求配置、房间目录和信令，并建立 WebTransport（UDP `:8008`）、WebRTC（UDP `:8009` + 同机 STUN UDP `:443`）或 WebSocket（TCP `:8008`）连接。Go 服务在襄阳服务器（`xiangyang-109`）运行，负责房间、移动、命中、伤害、弹药、重生与比分裁决，最新部署见 [服务器记录](server.md)。**Toy 审核只托管前端包，不会自动更新 Go 服务端**；只要存在后端改动，Toy 过审后必须按 4.5 节立即更新襄阳服务端。
 3. **平台身份与存档**：官方 Toy JS SDK 通过宿主提供 B站昵称、当前 Toy 的稳定 OpenID、云档和排行榜；这与 Go 对局服务是不同能力。联机时浏览器必须先读取 SDK profile，并且只把 profile 返回的 SDK 账号标识放进 `hello.uid`；当前 SDK 若没有单独的 `uid` / `mid` 字段，就使用同一 profile 返回的 `toyOpenId` 作为 SDK UID。昵称、URL、本地存储和玩家手填值都不能替代 SDK UID。Go 服务保存 UID 用于会话、踢人和封禁，但当前没有签名 B 站票据，因此自写客户端仍可能伪造任意字符串；真正的密码学可信账号还需要 B 站签发票据或后端验证接口。
 
 **私有 GitHub 不等于私有网页资产。** 仓库私有只限制仓库读取；已经上传给 Toy、或由游戏服务器公开提供的 HTML、JavaScript、图片和数据仍会交付给有访问权限的浏览器，访问者可以查看和保存。不得把令牌、Cookie、证书私钥或其他秘密写入前端。Toy 的可见性也不能替代保密存储；本地 `package.json` 的 `private: true` 只防止误发 npm 包，与 GitHub/Toy 可见性无关。
@@ -24,11 +24,12 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 | 线上标题 | `随时随地cod` |
 | 稳定 slug | `golden-hour` |
 | 正式分享地址 | <https://www.bilibili.com/toy/golden-hour/index.html> |
-| 最新正式版本 | `54263300497408-v60115`，2026-11-24 发布 |
-| 最近一次发布预览 | <https://www.bilibili.com/toy/preview/author_RNtgbqy1/index.html> |
-| 最近一次审核提交预览 | <https://www.bilibili.com/toy/preview/author_8m0LB2wZ/index.html> |
-| 最近一次审核提交状态 | `auditing`；后续核验版本 `v60115` 正式 iframe 与送审包一致，审核通过 |
-| 最新核验 | `2026-11-24`，作品 `status=published`，正式入口版本 `v60115`，关键文件校验通过 |
+| 正式后端入口 | `https://111.170.156.109:8008`（襄阳纯 IP 直连 + Let's Encrypt 短期 IP 证书） |
+| 最近一次发布预览 | <https://www.bilibili.com/toy/preview/author_sv7DHBDY/index.html> |
+| 最近一次审核提交预览 | <https://www.bilibili.com/toy/preview/author_jxiGU2xB/index.html> |
+| 最近一次审核提交状态 | `published`（2026-12-07 23:35 提交审核，2026-12-08 核验已过审，`mtime: 1796657752`） |
+| 配套服务端版本 | 襄阳 `/opt/golden-hour/releases/mw-lobby-balance-20261208`（2026-12-08 09:16 同步上线） |
+| 最新核验 | `2026-12-08`，作品 `status=published`（`PUBLIC` / `GAME` / `dark` / 无水印），后端公网探活与联机正常 |
 
 历史记录：2026-11-14 查询到 `status=published`，但当时没有确认对应的 SDK 送审版本是否已切换到正式入口；同日静态页面也曾返回“该内容已下架”。这些历史状态不代表当前发布状态。2026-11-24 已通过版本化正式 iframe 和关键资源指纹直接核验 `v60115` 与送审包一致，作品列表状态为 `published`。
 
@@ -51,7 +52,7 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 npm run package-toy
 ```
 
-默认生成 `bin/toy`，入口为 `bin/toy/index.html`，联机使用 `https://156.225.18.250`。该 HTTPS 入口接入宁波正式大厅，对局数据通过 WebRTC 直连宁波。需要生成纯单人训练包时，显式传入空地址：
+默认生成 `bin/toy`，入口为 `bin/toy/index.html`，联机默认指向襄阳直连后端 `https://111.170.156.109:8008`（受信任 IP TLS，同时支持 WebTransport / WebRTC / WebSocket）。需要生成纯单人训练包时，显式传入空地址：
 
 ```sh
 npm run package-toy -- --api-origin '' --out bin/toy
@@ -144,15 +145,27 @@ toy mylist --json
 
 **不要为了绕过预览删掉 `bin/toy` 参数。** 仅改元信息的 `update` 没有预览链接，会直接提交审核，也必须事先明确说明改动并取得用户批准。本文不执行此类操作。
 
+### 4.5 过审监测与服务端联动更新（铁律）
+
+**用户长期指令（2026-12-08 确立）**：Toy 提审通过不等于服务端已更新。凡本次版本包含 Go 后端变动（`internal/`、`cmd/`、武器平衡、人机配置或 `assets/maps/**/gameplay.json`），**禁止提审后就撒手不管**：
+
+1. 提审返回 `auditing` 后，定期复核 `toy mylist --json`（实测通常 1～5 分钟内完成审核）。
+2. 一旦确认 `54263300497408` 的 `status` 变为 `published`（且 `mtime` 已刷新），**立刻执行一键部署脚本同步更新襄阳正式服**：
+   ```sh
+   ./ops/deploy-xiangyang.sh <release-name>
+   ```
+3. 脚本自动完成测试、Linux amd64 交叉编译、含 `gameplay.json` 的增量同步、SHA-256 校验、旧版本备份、原子切换、公网 HTTPS / CORS / 重定向 / 端口 / 封禁探活验收。完整细节与回退命令见 [docs/server.md](server.md)。
+4. 仅当 `git diff` 确认**零后端文件变更**（纯前端样式/UI/本地存档）时，过审后才可跳过服务端重启，并在回执中明确说明“本次无后端变动，无需重启襄阳服”。
+
 ## 5. 后端、来源许可与证书诊断
 
-前端发布与 Go 部署是两次独立操作：前端包更新浏览器页面；Go 部署更新独立服务器。若协议或服务端事件有变化，需要先核对前后端兼容性，并按 [服务器文档](server.md) 单独安排部署，不能认为 Toy 审核会替你更新后端。
+前端发布与 Go 部署是两次独立操作：前端包更新浏览器页面；Go 部署更新襄阳独立服务器。若协议、武器数值、地图 `gameplay.json` 或服务端事件有变化，须在 Toy 过审后按 4.5 节与 [服务器文档](server.md) 立即联动部署襄阳服务端。
 
-当前仓库 `ops/golden-hour.service` 的配置是：
+当前仓库 `ops/golden-hour.service` 与襄阳现网配置为：
 
-- HTTPS / WebTransport：`114.66.0.56:8008`，需 TCP 和 UDP 8008。
-- WebRTC ICE：UDP 8009；信令 `POST /api/rtc/offer` 仍走 HTTPS 8008。
-- 精确允许来源：`https://114.66.0.56:8008`、`https://www.bilibilitoy.com`。配置文件是交接依据，不等于本文已重新核验在线进程；实际服务状态见服务器文档。
+- HTTPS / WebTransport / WebSocket：`111.170.156.109:8008`（TCP + UDP `8008`，受信任 Let's Encrypt 短期纯 IP 证书，经 `sync-ip-cert.sh` + Go `certutil.Reloader` 零停机热重载）。
+- WebRTC ICE：UDP `8009`（`-rtc-public-ip=111.170.156.109`）；同机 STUN：UDP `443`（`golden-hour-stun.service`）；信令 `POST /api/rtc/offer` 走 HTTPS `8008`。
+- 精确允许来源：`https://111.170.156.109:8008`、`https://www.bilibilitoy.com`。实际运行态随时可用 `./ops/deploy-xiangyang.sh --status` 核查。
 
 跨源请求由实际 iframe 发出，Origin 通常为 `https://www.bilibilitoy.com`，不是地址栏中的外层 `www.bilibili.com`。服务端对 `/api/config`、`/api/rooms`、`/api/rooms/events` 和 WebRTC 信令执行精确来源许可及所需 CORS / OPTIONS 校验；不要放开成任意来源。前端也仅信任 HTML 中配置的后端 Origin，不允许远端配置把 SDP 重定向到另一台服务器。
 
@@ -233,6 +246,7 @@ Toy 云档和训练击杀都由客户端提交；即使联机击杀来自权威�
 | `gh_growth_v1_<device>` | 本设备新增经验、场次、胜场、击杀、各枪击杀与爆头；同组件逐项取高水位，不同设备相加 |
 | `gh_legacy_v1_<device>` | 玩家主动导入的旧档基线；跨设备逐字段取最大值，避免同一旧档重复累加；总击杀至少覆盖保留的各枪击杀之和 |
 | `gh_loadout_v1_<device>` | 配件、迷彩、主武器及修订时间；按时间、设备 ID 确定最新配置，设备间不覆盖同一个云键 |
+| `gh_unlocks_v1_<device>` | 单调递增的已解锁武器与配件紧凑位图账本（跨设备只做并集、永不回退）；老用户过往解锁与新解锁永久保留，只有未来新增武器/配件才需新解锁 |
 | `gh_kills_v1_<device>` | 原有 `{online,training}` 累计击杀榜组件，语义保持不变 |
 
 本地 pending 按稳定 Toy OpenID 隔离；同浏览器使用可用的 Web Locks 串行合并。设备时钟会影响配置最新版本选择，成长计数不依赖设备时间。没有稳定 OpenID 时 pending 仅在当前页面保留。不会为了腾位置删除旧设备云键；满额、坏档、未知 schema、写失败和写后未确认都会保留错误 / 待同步状态。新增成长与旧击杀使用同一次批量云写，战斗中每杀仅本地更新，结算 / 离开 / 隐藏 / 手动时才同步；支持云档但不支持榜单的环境仍可保存成长。
