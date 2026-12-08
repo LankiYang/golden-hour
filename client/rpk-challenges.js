@@ -1,18 +1,30 @@
+import {
+  ATTACHMENT_SLOTS,
+  CAMO_CHALLENGE_WEAPONS,
+  CQB_WEAPONS,
+  DEFAULT_PRIMARY_WEAPON,
+  HEAVY_RIFLE_WEAPONS,
+  KILL_SCALE,
+  LEGACY_ENTITLED_WEAPONS,
+  LEGACY_UNLOCKABLE_ATTACHMENTS,
+  PRECISION_WEAPONS,
+  WEAPON_ATTACHMENT_CHOICES,
+  WEAPON_BY_ID,
+  WEAPON_IDS,
+  WEAPON_LABELS,
+  WEAPON_UNLOCKABLE_SET,
+  WEAPON_UNLOCKS,
+  mergeUnlockedAttachments,
+  mergeUnlockedWeapons,
+  normalizeUnlockedAttachments,
+  normalizeUnlockedWeapons,
+} from "./weapon-catalog.js";
+export { WEAPON_UNLOCKS };
+
 // The first choice in each slot is the factory configuration. Every later
 // choice is earned with that weapon on a staggered weapon-mastery ladder
 // (~1 attachment per 1-1.5 matches; never multiple slots popping on the same kill).
-const CHOICES = Object.freeze({
-  ar: { optic: ["reflex", "irons", "holo", "prism"], muzzle: ["none", "suppressor", "comp", "brake"], underbarrel: ["none", "vgrip", "angled", "laser"], magazine: ["std", "ext", "fast"], stock: ["std", "light", "heavy"] },
-  smg: { optic: ["irons", "reflex", "holo"], muzzle: ["none", "suppressor", "comp"], underbarrel: ["none", "vgrip", "laser"], magazine: ["std", "ext", "fast"], stock: ["std", "light"] },
-  shotgun: { optic: ["irons", "reflex"], muzzle: ["none", "choke", "brake"], underbarrel: ["none", "laser"], magazine: ["std", "ext"], stock: ["std", "heavy"] },
-  pistol: { optic: ["irons", "reflex"], muzzle: ["none", "suppressor", "comp"], underbarrel: ["none", "laser"], magazine: ["std", "ext"], stock: [] },
-  m200: { optic: ["m200scope", "m200prism", "m200long"], muzzle: ["none", "m200quiet", "m200brake"], underbarrel: ["m200bipod", "m200fold", "m200light"], magazine: ["std", "m200ext", "m200fast"], stock: ["std", "m200stocklight", "m200padded"] },
-  rpk: { optic: ["irons", "rpkprism", "rpkscope"], muzzle: ["none", "rpkbrake", "rpkquiet"], underbarrel: ["rpkbipod", "rpkfold"], magazine: ["rpk40", "rpk75", "rpkfast"], stock: ["rpkwood", "rpkfoldstock"] },
-  acr: { optic: ["irons", "acrreflex", "acrholo", "acrprism"], muzzle: ["none", "acrbrake", "acrquiet"], underbarrel: ["none", "acrvgrip", "acrangled"], magazine: ["acr30", "acr45", "acrfast"], stock: ["acrstd", "acrlight"] },
-  vector: { optic: ["irons", "vecreflex", "vecholo"], muzzle: ["none", "veccomp", "vecquiet"], underbarrel: ["vecvgrip", "vecangled", "veclaser"], magazine: ["vec25", "vec40", "vecfast"], stock: ["vecfold", "vecstock"] },
-  scar: { optic: ["irons", "scarholo", "scarprism", "scarscope"], muzzle: ["none", "scarbrake", "scarquiet"], underbarrel: ["none", "scarvgrip", "scarbipod"], magazine: ["scar20", "scar30", "scarfast"], stock: ["scarboot", "scarlight"] },
-  mk14: { optic: ["irons", "mk14prism", "mk14scope"], muzzle: ["none", "mk14brake", "mk14quiet"], underbarrel: ["mk14bipod", "mk14vgrip", "mk14light"], magazine: ["mk1420", "mk1430", "mk14fast"], stock: ["mk14ebr", "mk14compact"] },
-});
+const CHOICES = WEAPON_ATTACHMENT_CHOICES;
 
 // Each slot & tier occupies a distinct kill milestone so players unlock roughly
 // 1 attachment per 1-1.5 matches instead of popping 4-5 slots on match #1.
@@ -24,18 +36,144 @@ const SLOT_TIER_KILLS = Object.freeze({
   stock: Object.freeze([118, 205]),
 });
 
-const KILL_SCALE = Object.freeze({
-  ar: 1, smg: .95, shotgun: .85, pistol: .7, m200: .6, rpk: 1.05,
-  acr: 1, vector: .95, scar: .9, mk14: .8,
-});
+// Player rank curve (exact match with native dist/game.js sR/nR).
+const MAX_RANK = 55;
+export function xpForRank(rank) {
+  const r = Math.max(1, Math.min(MAX_RANK, Math.floor(rank)));
+  return 350 * (r - 1) * (r - 1) + 650 * (r - 1);
+}
+export function rankForXP(xp = 0) {
+  const value = Math.max(0, Number(xp) || 0);
+  let rank = 1;
+  while (rank < MAX_RANK && value >= xpForRank(rank + 1)) rank++;
+  return rank;
+}
 
-const CQB_WEAPONS = new Set(["smg", "shotgun", "pistol", "vector"]);
-const PRECISION_WEAPONS = new Set(["m200", "mk14"]);
-const HEAVY_RIFLE_WEAPONS = new Set(["scar", "rpk"]);
+function totalHeadshots(profile) {
+  let sum = 0;
+  for (const stats of Object.values(profile?.weapons ?? {})) {
+    sum += Number(stats?.headshots) || 0;
+  }
+  return sum;
+}
 
-// Veteran `allAttachmentsUnlocked` preserves legacy weapon loadouts only.
-// Brand-new Arsenal v2 weapons always progress along the mastery ladder.
-const LEGACY_ENTITLED_WEAPONS = new Set(["ar", "smg", "shotgun", "pistol", "m200", "rpk"]);
+export function weaponUnlockStatus(profile, weapon) {
+  const req = WEAPON_UNLOCKS[weapon];
+  if (!req) return { done: true, t: 1, text: "已解锁", requirement: null, rankNeeded: 1 };
+  if (Array.isArray(profile?.unlockedWeapons) && profile.unlockedWeapons.includes(weapon)) {
+    return { done: true, t: 1, text: "已解锁", requirement: req, rankNeeded: req.rank ?? 1 };
+  }
+  const rank = rankForXP(profile?.xp ?? 0);
+  const kills = Math.max(0, Number(profile?.kills) || 0);
+  const headshots = totalHeadshots(profile);
+  const parts = [];
+  const ratios = [];
+  if (req.rank) {
+    const cur = Math.min(rank, req.rank);
+    parts.push(`军衔 Lv.${cur}/${req.rank}`);
+    ratios.push(Math.min(1, cur / req.rank));
+  }
+  if (req.kills) {
+    const cur = Math.min(kills, req.kills);
+    parts.push(`总击杀 ${cur}/${req.kills}`);
+    ratios.push(Math.min(1, cur / req.kills));
+  }
+  if (req.headshots) {
+    const cur = Math.min(headshots, req.headshots);
+    parts.push(`总爆头 ${cur}/${req.headshots}`);
+    ratios.push(Math.min(1, cur / req.headshots));
+  }
+  const done = ratios.every(v => v >= 1);
+  const t = ratios.length ? ratios.reduce((s, v) => s + v, 0) / ratios.length : 1;
+  return { done, t, text: parts.join(" · "), requirement: req, rankNeeded: req.rank ?? 1 };
+}
+
+export function isWeaponGrowthUnlocked(profile, weapon) {
+  return weaponUnlockStatus(profile, weapon).done;
+}
+
+// Pure Gunsmith weapon gate view-model derived entirely from WEAPON_CATALOG.
+// Single place that decides tab badges, equip button state, and unlock steps.
+export function resolveWeaponGate(weapon, { profile, socialUnlocked = true } = {}) {
+  const meta = WEAPON_BY_ID[weapon];
+  if (!meta) {
+    return {
+      allowed: false,
+      reason: "unknown",
+      tabBadge: null,
+      tabBadgeTone: null,
+      buttonText: "武器不可用",
+      buttonLocked: true,
+      steps: [],
+      progress: 0,
+      confirmError: "武器不可用",
+    };
+  }
+  const needSocial = Boolean(meta.unlock?.social);
+  const hasGrowth = Boolean(meta.unlock?.growth);
+  const socialDone = !needSocial || Boolean(socialUnlocked);
+  const growth = hasGrowth
+    ? weaponUnlockStatus(profile, weapon)
+    : { done: true, t: 1, text: "已解锁", requirement: null, rankNeeded: 1 };
+
+  if (!socialDone) {
+    return {
+      allowed: false,
+      reason: "social",
+      tabBadge: "三连",
+      tabBadgeTone: "lock",
+      buttonText: hasGrowth ? "① 关注 ＋ 三连解锁" : "关注 ＋ 三连解锁",
+      buttonLocked: false,
+      steps: hasGrowth ? [
+        { done: false, text: "○ ① 关注作者 ＋ 视频三连（点击下方核验）" },
+        { done: growth.done, text: growth.done ? "✓ ② 成长任务：已达标" : `○ ② 成长任务：${growth.text}` },
+      ] : [],
+      progress: hasGrowth ? growth.t : 0,
+      confirmError: null,
+    };
+  }
+
+  if (!growth.done) {
+    return {
+      allowed: false,
+      reason: "growth",
+      tabBadge: `Lv.${growth.rankNeeded}`,
+      tabBadgeTone: "lock",
+      buttonText: needSocial
+        ? `② 未解锁 · 需军衔 Lv.${growth.rankNeeded}`
+        : `未解锁 · 需军衔 Lv.${growth.rankNeeded}`,
+      buttonLocked: true,
+      steps: needSocial ? [
+        { done: true, text: "✓ ① 关注作者 ＋ 视频三连" },
+        { done: false, text: `○ ② 成长任务：${growth.text}` },
+      ] : [
+        { done: false, text: `○ 成长任务：${growth.text}` },
+      ],
+      progress: growth.t,
+      confirmError: `武器未解锁 · ${growth.text}`,
+    };
+  }
+
+  return {
+    allowed: true,
+    reason: "ok",
+    tabBadge: meta.isNew ? "新" : null,
+    tabBadgeTone: meta.isNew ? "new" : null,
+    buttonText: null,
+    buttonLocked: false,
+    steps: [],
+    progress: 1,
+    confirmError: null,
+  };
+}
+
+function unlockedWeaponSet(profile) {
+  const out = new Set();
+  for (const weapon of Object.keys(WEAPON_UNLOCKS)) {
+    if (weaponUnlockStatus(profile, weapon).done) out.add(weapon);
+  }
+  return out;
+}
 
 const LABELS = Object.freeze({
   kills: "击杀", headshots: "爆头", adsKills: "ADS 击杀", hipfireKills: "腰射击杀",
@@ -43,11 +181,6 @@ const LABELS = Object.freeze({
 });
 const SLOT_LABELS = Object.freeze({
   optic: "瞄具", muzzle: "枪口", underbarrel: "下挂", magazine: "弹匣", stock: "枪托",
-});
-const WEAPON_NAMES = Object.freeze({
-  ar: "KR-7 突击步枪", smg: "VESPER 9 冲锋枪", shotgun: "M12 霰弹枪", pistol: "PX-9 手枪",
-  m200: "M200 狙击枪", rpk: "RPK 轻机枪",
-  acr: "ACR 6.8", vector: "KRISS Vector .45", scar: "FN SCAR-H", mk14: "Mk 14 EBR",
 });
 const ATTACHMENT_NAMES = Object.freeze({
   // Legacy & M200 / RPK
@@ -78,8 +211,6 @@ const ATTACHMENT_NAMES = Object.freeze({
   mk14vgrip: "前导轨垂直握把", mk14light: "轻量导轨护片",
   mk1430: "30 发加长钢匣", mk14fast: "20 发快换弹匣", mk14compact: "短缩近战伸缩托",
 });
-
-const CAMO_CHALLENGE_WEAPONS = new Set(["rpk", "acr", "vector", "scar", "mk14"]);
 
 function scaledCount(base, scale, min = 1) {
   return Math.max(min, Math.ceil(base * scale));
@@ -156,6 +287,37 @@ const ATTACHMENTS = Object.freeze(Object.fromEntries(Object.entries(CHOICES).map
     choices.slice(1).map((id, index) => [id, challengeFor(weapon, slot, index + 1)])))),
 ])));
 
+// Exact historical Era 1 (Nov 24 – Dec 6, pre-Arsenal-v2) thresholds on the 6
+// legacy weapons. Used strictly during one-time migration of pre-manifest saves
+// so players who unlocked attachments under the earlier ladder never lose them.
+const LEGACY_V1_KILL_SCALE = Object.freeze({ ar: 1, smg: .95, shotgun: .8, pistol: .9, m200: .55, rpk: 1.05 });
+function legacyV1ChallengeFor(weapon, slot, variant) {
+  const kills = Math.ceil((8 + (variant - 1) * 8) * (LEGACY_V1_KILL_SCALE[weapon] ?? 1));
+  const need = { kills };
+  if (slot === "optic") {
+    if (weapon === "m200") need.longshots = 3 + (variant - 1) * 3;
+    else need.adsKills = 4 + (variant - 1) * 4;
+  } else if (slot === "muzzle") {
+    if (variant % 2) need.multikills = 2 + Math.floor((variant - 1) / 2) * 2;
+    else need.headshots = 4 + (variant - 1) * 3;
+  } else if (slot === "underbarrel") {
+    need.hipfireKills = 4 + (variant - 1) * 3;
+  } else if (slot === "magazine") {
+    need.headshots = 3 + (variant - 1) * 3;
+    if (variant > 1) need.wins = 1;
+  } else if (slot === "stock") {
+    need.longshots = 3 + (variant - 1) * 3;
+  }
+  return Object.freeze({ weapon, slot, need: Object.freeze(need) });
+}
+const LEGACY_V1_ATTACHMENTS = Object.freeze(Object.fromEntries(
+  [...LEGACY_ENTITLED_WEAPONS].map(weapon => [
+    weapon,
+    Object.freeze(Object.fromEntries(Object.entries(CHOICES[weapon] ?? {}).flatMap(([slot, choices]) =>
+      choices.slice(1).map((id, index) => [id, legacyV1ChallengeFor(weapon, slot, index + 1)])))),
+  ])
+));
+
 const CAMOS = Object.freeze({
   dune: { kills: 5 },
   timberline: { kills: 15, hipfireKills: 5 },
@@ -194,11 +356,83 @@ function status(profile, weapon, need) {
 }
 
 function attachmentStatus(profile, weapon, id) {
+  if (Array.isArray(profile?.unlockedAttachments?.[weapon]) && profile.unlockedAttachments[weapon].includes(id)) {
+    return { done: true, t: 1, text: "已解锁" };
+  }
   if (profile?.allAttachmentsUnlocked === true && LEGACY_ENTITLED_WEAPONS.has(weapon)) {
     return { done: true, t: 1, text: "老玩家已解锁" };
   }
   const challenge = ATTACHMENTS[weapon]?.[id];
   return challenge ? status(profile, weapon, challenge.need) : { done: true, t: 1, text: "原厂配置" };
+}
+
+export function legacyV1UnlockedAttachments(profile) {
+  const out = {};
+  if (!profile || typeof profile !== "object") return out;
+  for (const [weapon, table] of Object.entries(LEGACY_V1_ATTACHMENTS)) {
+    const earned = [];
+    for (const [id, entry] of Object.entries(table)) {
+      if (status(profile, weapon, entry.need).done) earned.push(id);
+    }
+    if (earned.length > 0) out[weapon] = earned;
+  }
+  return normalizeUnlockedAttachments(out);
+}
+
+export function computeEarnedUnlocks(profile, { includeLegacyV1 = false, loadouts = [] } = {}) {
+  let unlockedWeapons = normalizeUnlockedWeapons(profile?.unlockedWeapons);
+  let unlockedAttachments = normalizeUnlockedAttachments(profile?.unlockedAttachments);
+
+  // 1. Pre-Nov-24 veteran entitlement explicitly archived for the 6 legacy weapons.
+  if (profile?.allAttachmentsUnlocked === true) {
+    unlockedAttachments = mergeUnlockedAttachments(unlockedAttachments, LEGACY_UNLOCKABLE_ATTACHMENTS);
+  }
+
+  // 2. Currently satisfied growth weapon unlocks.
+  const earnedWeapons = [];
+  for (const weapon of Object.keys(WEAPON_UNLOCKS)) {
+    if (weaponUnlockStatus(profile, weapon).done) earnedWeapons.push(weapon);
+  }
+  if (earnedWeapons.length) unlockedWeapons = mergeUnlockedWeapons(unlockedWeapons, earnedWeapons);
+
+  // 3. Currently satisfied attachment unlocks on all weapons.
+  const currentAtt = {};
+  for (const [weapon, table] of Object.entries(ATTACHMENTS)) {
+    const earned = [];
+    for (const [id, entry] of Object.entries(table)) {
+      if (status(profile, weapon, entry.need).done) earned.push(id);
+    }
+    if (earned.length) currentAtt[weapon] = earned;
+  }
+  unlockedAttachments = mergeUnlockedAttachments(unlockedAttachments, currentAtt);
+
+  // 4. One-time Era 1 recovery (Nov 24 – Dec 6 8/16/24-kill ladder) for existing pre-manifest saves.
+  if (includeLegacyV1 && profile && (profile.xp > 0 || profile.kills > 0 || profile.matches > 0)) {
+    unlockedAttachments = mergeUnlockedAttachments(unlockedAttachments, legacyV1UnlockedAttachments(profile));
+  }
+
+  // 5. Recover any valid non-factory attachment already equipped in saved cloud/local loadouts.
+  if (Array.isArray(loadouts) && loadouts.length) {
+    const fromLoadouts = {};
+    for (const saved of loadouts) {
+      const builds = saved?.builds;
+      if (!builds || typeof builds !== "object") continue;
+      for (const weapon of WEAPON_IDS) {
+        const build = builds[weapon];
+        if (!build || typeof build !== "object") continue;
+        const allowed = WEAPON_UNLOCKABLE_SET[weapon];
+        for (const slot of ATTACHMENT_SLOTS) {
+          const choice = build[slot];
+          if (typeof choice === "string" && allowed.has(choice)) {
+            (fromLoadouts[weapon] ??= []).push(choice);
+          }
+        }
+      }
+    }
+    unlockedAttachments = mergeUnlockedAttachments(unlockedAttachments, normalizeUnlockedAttachments(fromLoadouts));
+  }
+
+  return { unlockedWeapons, unlockedAttachments };
 }
 
 function unlockedAttachmentSet(profile) {
@@ -211,7 +445,7 @@ function unlockedAttachmentSet(profile) {
   return out;
 }
 
-export function weaponChallengeCatalog() { return { choices: CHOICES, attachments: ATTACHMENTS, camos: CAMOS }; }
+export function weaponChallengeCatalog() { return { choices: CHOICES, attachments: ATTACHMENTS, camos: CAMOS, weapons: WEAPON_UNLOCKS }; }
 export function weaponAttachmentStatus(profile, weapon, id) { return attachmentStatus(profile, weapon, id); }
 export function weaponMasteryTrack(weapon) {
   const table = ATTACHMENTS[weapon] ?? {};
@@ -239,19 +473,21 @@ function installAttachmentToast(hud) {
   hud._attachmentToastHooked = true;
   const baseToast = hud._toast.bind(hud);
   hud._toast = function (item) {
-    if (!item?.attachment) return baseToast(item);
+    if (!item?.attachment && !item?.weaponUnlock) return baseToast(item);
     const toast = this.e?.toast;
     if (!toast) return;
     const badge = document.createElement("span");
-    badge.className = "gh-att-toast-badge";
-    badge.textContent = SLOT_LABELS[item.attachment.slot] ?? "配件";
+    badge.className = item.weaponUnlock ? "gh-att-toast-badge gh-wpn-toast-badge" : "gh-att-toast-badge";
+    badge.textContent = item.weaponUnlock ? "武器" : (SLOT_LABELS[item.attachment.slot] ?? "配件");
     const info = document.createElement("div");
     const tk = document.createElement("div");
     tk.className = "tk";
-    tk.textContent = "配件已解锁";
+    const gate = item.weaponUnlock ? globalThis.GHWeaponChallenges?.weaponGate?.(item.w) : null;
+    const needSocial = item.weaponUnlock && (gate ? gate.reason === "social" : Boolean(globalThis.GHToyAccess && !globalThis.GHToyAccess.canUse(item.w)));
+    tk.textContent = item.weaponUnlock ? (needSocial ? "成长任务已达标" : "新武器已解锁") : "配件已解锁";
     const tn = document.createElement("div");
     tn.className = "tn";
-    tn.textContent = item.attachment.name;
+    tn.textContent = item.weaponUnlock ? (WEAPON_LABELS[item.w] ?? item.w) : item.attachment.name;
     const tw = document.createElement("div");
     tw.className = "tw";
     const silSrc = this.sil?.(item.w);
@@ -261,27 +497,74 @@ function installAttachmentToast(hud) {
       img.alt = "";
       tw.append(img);
     }
-    tw.append(WEAPON_NAMES[item.w] ?? item.w);
+    tw.append(item.weaponUnlock ? (needSocial ? "完成关注＋三连即可在枪匠装备" : "前往枪匠装备为主武器") : (WEAPON_LABELS[item.w] ?? item.w));
     info.append(tk, tn, tw);
     toast.replaceChildren(badge, info);
     toast.animate?.(
       [{ opacity: 0, transform: "translateX(3rem)" }, { opacity: 1, transform: "none", offset: .07 }, { opacity: 1, transform: "none", offset: .9 }, { opacity: 0, transform: "translateX(1.5rem)" }],
-      { duration: 3600, easing: "ease-out" }
+      { duration: item.weaponUnlock ? 4200 : 3600, easing: "ease-out" }
     );
     this.cb?.sound?.("unlock");
   };
 }
 
-export function installWeaponChallenges({ gh, progression, bridge = globalThis.GHProgress }) {
+export function installWeaponChallenges({ gh, progression, bridge = globalThis.GHProgress, account = null }) {
   if (!bridge) throw Error("缺少成长存档接入，无法安装武器配件挑战。");
   const hud = gh.debug.ctx.hud;
   const menus = hud.menus;
   installAttachmentToast(hud);
 
+  let socialGate = { isUnlocked: () => true, onOpen: null };
+
+  function renderWeaponUnlockCard(noteEl, gate) {
+    if (!noteEl) return;
+    if (!gate?.steps?.length) {
+      noteEl.querySelector?.(".gh-weapon-unlock")?.remove?.();
+      return;
+    }
+    if (typeof document !== "undefined") {
+      const box = document.createElement("div");
+      box.className = "gh-weapon-unlock";
+      for (const step of gate.steps) {
+        const row = document.createElement("div");
+        row.className = step.done ? "gh-step-row is-done" : "gh-step-row";
+        row.textContent = step.text;
+        box.append(row);
+      }
+      const bar = document.createElement("div");
+      bar.className = "gh-prog";
+      const fill = document.createElement("i");
+      fill.className = "gh-prog-fill";
+      fill.style.width = `${Math.round(Math.max(0, Math.min(1, gate.progress ?? 0)) * 100)}%`;
+      bar.append(fill);
+      box.append(bar);
+      noteEl.replaceChildren?.(box);
+    } else {
+      noteEl.textContent = gate.steps.map(step => step.text).join(" | ");
+    }
+  }
+
   const challengeAPI = {
     attachmentStatus(weapon, id) { return attachmentStatus(bridge.readProfile(), weapon, id); },
     attachment(weapon, id) { return ATTACHMENTS[weapon]?.[id] ?? null; },
     canUseAttachment(weapon, id) { return attachmentStatus(bridge.readProfile(), weapon, id).done; },
+    weaponUnlockStatus(weapon) { return weaponUnlockStatus(bridge.readProfile(), weapon); },
+    canUseWeapon(weapon) { return isWeaponGrowthUnlocked(bridge.readProfile(), weapon); },
+    weaponGate(weapon) {
+      return resolveWeaponGate(weapon, {
+        profile: bridge.readProfile(),
+        socialUnlocked: Boolean(socialGate.isUnlocked(weapon)),
+      });
+    },
+    canEquipWeapon(weapon) { return challengeAPI.weaponGate(weapon).allowed; },
+    setSocialGate({ isUnlocked, onOpen } = {}) {
+      socialGate = {
+        isUnlocked: typeof isUnlocked === "function" ? isUnlocked : () => true,
+        onOpen: typeof onOpen === "function" ? onOpen : null,
+      };
+      if (menus.page === "gunsmith") menus._gsRender(false);
+    },
+    renderWeaponUnlockCard,
     masteryTrack(weapon) { return weaponMasteryTrack(weapon); },
     camo(weapon, id) {
       if (!CAMO_CHALLENGE_WEAPONS.has(weapon)) return null;
@@ -295,24 +578,84 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
   globalThis.GHWeaponChallenges = challengeAPI;
   globalThis.GHRPKChallenges = challengeAPI;
 
-  // Imported builds may come from another device or an older version. Check
-  // every gun before the renderer can equip or send one to the match server.
-  const saved = bridge.readLoadout();
-  const builds = { ...saved.builds };
-  let changed = false;
-  for (const weapon of Object.keys(CHOICES)) {
-    const safe = challengeAPI.sanitize(weapon, builds[weapon]);
-    if (JSON.stringify(safe) !== JSON.stringify(builds[weapon])) changed = true;
-    builds[weapon] = safe;
+  // Imported builds/loadouts may come from another device or an older version.
+  // Sanitize locked primary weapons and locked attachments ONLY once cloud sync
+  // is settled (or in standalone/local play) so Toy boot never wipes a veteran's
+  // cached loadout before getCloudStorage() restores their unlocks.
+  function sanitizeCurrentLoadout() {
+    if (account?.isToy && account.state?.status !== "ready") return;
+    const saved = bridge.readLoadout();
+    const builds = { ...saved.builds };
+    let primary = saved.primary;
+    let changed = false;
+    if (!challengeAPI.canUseWeapon(primary)) {
+      primary = DEFAULT_PRIMARY_WEAPON;
+      changed = true;
+    }
+    for (const weapon of Object.keys(CHOICES)) {
+      if (!builds[weapon]) continue;
+      const safe = challengeAPI.sanitize(weapon, builds[weapon]);
+      if (JSON.stringify(safe) !== JSON.stringify(builds[weapon])) changed = true;
+      builds[weapon] = safe;
+    }
+    if (changed) bridge.writeLoadout({ ...saved, primary, builds });
   }
-  if (changed) bridge.writeLoadout({ ...saved, builds });
+  sanitizeCurrentLoadout();
+
+  const arsenal = gh.debug?.ctx?.arsenal;
+  if (arsenal && typeof arsenal.reset === "function") {
+    const baseReset = arsenal.reset;
+    arsenal.reset = function (wantedPrimary, ...args) {
+      if (!challengeAPI.canEquipWeapon(wantedPrimary)) {
+        wantedPrimary = DEFAULT_PRIMARY_WEAPON;
+        if (gh.debug?.ctx?.settings) gh.debug.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
+      }
+      return baseReset.call(this, wantedPrimary, ...args);
+    };
+  }
 
   const render = menus._gsRender;
   menus._gsRender = function (...args) {
     const result = render.apply(this, args);
+    const gsPage = this.pages?.gunsmith;
     const weapon = this.gs?.w;
+
+    // 1. Data-driven weapon tab grid & badges (single presenter via resolveWeaponGate)
+    if (gsPage?.querySelectorAll) {
+      const tabs = [...gsPage.querySelectorAll("#gs-tabs .tab[data-w]")];
+      const tabsEl = gsPage.querySelector?.("#gs-tabs");
+      if (tabsEl?.style?.setProperty && tabs.length > 0) {
+        const cols = tabs.length <= 6 ? tabs.length : Math.ceil(tabs.length / 2);
+        tabsEl.style.setProperty("--gs-cols", String(cols));
+      }
+      for (const tab of tabs) {
+        const gate = challengeAPI.weaponGate(tab.dataset?.w);
+        tab.classList?.toggle?.("gh-wlocked", !gate.allowed);
+        if (gate.tabBadge) {
+          tab.dataset.badge = gate.tabBadge;
+          tab.dataset.badgeTone = gate.tabBadgeTone ?? "lock";
+        } else {
+          delete tab.dataset.badge;
+          delete tab.dataset.badgeTone;
+        }
+      }
+    }
+
+    // 2. Active weapon equip CTA & multi-step unlock card (both att and camo tabs)
+    const currentGate = challengeAPI.weaponGate(weapon);
+    const equipBtn = gsPage?.querySelector?.("#gs-equip");
+    const noteEl = gsPage?.querySelector?.("#gs-note");
+    if (equipBtn) {
+      equipBtn.classList?.toggle?.("gh-equip-locked", currentGate.buttonLocked);
+      if (!currentGate.allowed && currentGate.buttonText) {
+        equipBtn.disabled = false;
+        equipBtn.textContent = currentGate.buttonText;
+      }
+    }
+    if (noteEl) renderWeaponUnlockCard(noteEl, currentGate);
+
     if (!ATTACHMENTS[weapon] || this.gs.mode !== "att") return result;
-    const options = this.pages.gunsmith.querySelector("#gs-opts");
+    const options = gsPage.querySelector("#gs-opts");
     for (const button of options.querySelectorAll(".opt[data-id]")) {
       const challenge = challengeAPI.attachment(weapon, button.dataset.id);
       const detail = button.querySelector(".gh-challenge");
@@ -332,7 +675,7 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
       let progressBar = bar;
       if (!progress.done) {
         if (!challengeDetail) { challengeDetail = document.createElement("div"); challengeDetail.className = "gh-challenge"; button.append(challengeDetail); }
-        challengeDetail.textContent = `解锁挑战（${WEAPON_NAMES[weapon]}）：${progress.text}`;
+        challengeDetail.textContent = `解锁挑战（${WEAPON_LABELS[weapon] ?? weapon}）：${progress.text}`;
         if (!progressBar) {
           progressBar = document.createElement("div");
           progressBar.className = "gh-prog";
@@ -351,6 +694,26 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
     return result;
   };
 
+  const baseEquip = menus._gsEquip;
+  if (typeof baseEquip === "function") {
+    menus._gsEquip = function (...args) {
+      const gate = challengeAPI.weaponGate(this.gs?.w);
+      if (gate.reason === "social" && typeof socialGate.onOpen === "function") {
+        return socialGate.onOpen();
+      }
+      if (!gate.allowed) {
+        this.cb?.sound?.("error");
+        this._gsConfirm?.(gate.confirmError ?? "武器未解锁");
+        this.pages?.gunsmith?.querySelector?.("#gs-equip")?.animate?.(
+          [{ transform: "translateX(-.6rem)" }, { transform: "translateX(.5rem)" }, { transform: "translateX(-.25rem)" }, { transform: "none" }],
+          { duration: 260 }
+        );
+        return;
+      }
+      return baseEquip.apply(this, args);
+    };
+  }
+
   const pick = menus._gsPick;
   menus._gsPick = function (id, ...args) {
     const weapon = this.gs?.w;
@@ -367,13 +730,42 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
   };
 
   let knownUnlocked = unlockedAttachmentSet(bridge.readProfile());
+  let knownUnlockedWeapons = unlockedWeaponSet(bridge.readProfile());
   const syncAndNotify = () => {
     const currentProfile = bridge.readProfile();
     const nextUnlocked = unlockedAttachmentSet(currentProfile);
+    const nextWeapons = unlockedWeaponSet(currentProfile);
     const inMatch = gh.G?.state === "playing";
+    const inMatchOrEnd = inMatch || gh.G?.state === "over";
+    const freshWeapons = [];
+    for (const w of nextWeapons) {
+      if (!knownUnlockedWeapons.has(w)) freshWeapons.push(w);
+    }
+    if (inMatchOrEnd && Array.isArray(hud?.toasts) && freshWeapons.length > 0 && freshWeapons.length <= 2) {
+      for (const w of freshWeapons) {
+        hud.toasts.push({ w, weaponUnlock: true });
+      }
+    }
     const fresh = [];
     for (const token of nextUnlocked) {
       if (!knownUnlocked.has(token)) fresh.push(token);
+    }
+    if (freshWeapons.length > 0 || fresh.length > 0) {
+      const freshAttachments = {};
+      for (const token of fresh) {
+        const [weapon, id] = token.split(":");
+        if (!weapon || !id) continue;
+        (freshAttachments[weapon] ??= []).push(id);
+      }
+      if (typeof progression?.recordUnlocks === "function") {
+        progression.recordUnlocks({ unlockedWeapons: freshWeapons, unlockedAttachments: freshAttachments });
+      } else if (typeof bridge.writeProfile === "function") {
+        const p = bridge.readProfile();
+        p.unlockedWeapons = mergeUnlockedWeapons(p.unlockedWeapons ?? [], freshWeapons);
+        p.unlockedAttachments = mergeUnlockedAttachments(p.unlockedAttachments ?? {}, freshAttachments);
+        bridge.writeProfile(p);
+        bridge.persist?.(bridge.profileKey, p);
+      }
     }
     if (inMatch && Array.isArray(hud?.toasts) && fresh.length > 0 && fresh.length <= 4) {
       for (const token of fresh) {
@@ -387,17 +779,27 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
       }
     }
     knownUnlocked = nextUnlocked;
+    knownUnlockedWeapons = nextWeapons;
     if (menus.page === "gunsmith") menus._gsRender(false);
   };
 
   const onProgress = progression.onChallengesChanged;
   progression.onChallengesChanged = () => { onProgress?.(); syncAndNotify(); };
+  const onApplied = () => {
+    sanitizeCurrentLoadout();
+    const p = bridge.readProfile();
+    knownUnlocked = unlockedAttachmentSet(p);
+    knownUnlockedWeapons = unlockedWeaponSet(p);
+  };
+  const prevOnApplied = progression.onProfileApplied;
+  progression.onProfileApplied = () => { prevOnApplied?.(); onApplied(); };
   const baseRefresh = progression.refresh;
   if (typeof baseRefresh === "function") {
     progression.refresh = (...args) => {
       const res = baseRefresh.apply(progression, args);
-      // Sync baseline without firing stale toasts after cloud profile sync/login.
-      knownUnlocked = unlockedAttachmentSet(bridge.readProfile());
+      // Sync baseline without firing stale toasts after cloud profile sync/login,
+      // and sanitize locked builds only after cloud unlocks have been restored.
+      onApplied();
       return res;
     };
   }

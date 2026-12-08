@@ -26,7 +26,8 @@ const publicFiles = [
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",
   "client/toy-account.js", "client/toy-menu.js", "client/toy-play-auth.js", "client/training-kills.js",
   "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
-  "client/progress-ledger.js", "client/native-progress.js", "client/rpk-challenges.js", "client/toy-weapons.js",
+  "client/weapon-catalog.js", "client/progress-ledger.js", "client/native-progress.js", "client/rpk-challenges.js", "client/toy-weapons.js",
+  "client/ui/primitives.js", "client/ui/menu-router.js", "client/ui/menu-slots.js", "client/ui/lobby-theme.js", "client/ui/mw-lobby.css",
   "client/webgl-context.js", "client/webrtc.js",
   "client/pvp.css", "client/touch-controls.css", "client/menu-layout.css",
 ];

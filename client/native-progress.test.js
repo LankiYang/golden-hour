@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ToyAccount } from "./toy-account.js";
 import { installNativeProgress } from "./native-progress.js";
-import { emptyProfile, GROWTH_PREFIX } from "./progress-ledger.js";
+import { emptyProfile, GROWTH_PREFIX, UNLOCKS_PREFIX } from "./progress-ledger.js";
 
 function setup({ legacy = false, legacyBlank = false } = {}) {
   const disk = new Map(), clouds = new Map();
@@ -105,4 +105,31 @@ test("a failed cloud baseline keeps native play as local guest progress, with an
   assert.equal(s.progression.legacy.xp, 150);
   assert.equal(s.account.progress.ready, false);
   assert.equal(s.progression.hasLegacy, true);
+});
+
+test("veteran cloud account auto-archives recovered unlocks into gh_unlocks_v1_* on login and live recordUnlocks persists to cloud", async () => {
+  const s = setup();
+  const era1 = emptyProfile();
+  era1.allAttachmentsUnlocked = false;
+  era1.xp = 2400; era1.matches = 2; era1.wins = 1; era1.kills = 16;
+  era1.weapons.ar = { kills: 16, headshots: 4, adsKills: 8, hipfireKills: 5, longshots: 4, multikills: 2 };
+  s.clouds.set("a", { [GROWTH_PREFIX + "old-pc"]: JSON.stringify({ v: 1, p: era1 }) });
+
+  await s.account.authorize();
+  await settle();
+  await new Promise(r => setTimeout(r, 20));
+
+  const cloudAfterLogin = s.clouds.get("a");
+  const unlockKeys = Object.keys(cloudAfterLogin).filter(k => k.startsWith(UNLOCKS_PREFIX));
+  assert.equal(unlockKeys.length, 1, "recovered Era 1 unlocks are automatically archived to Toy cloud");
+  assert.ok(s.bridge.readProfile().unlockedAttachments.ar.includes("holo"));
+  assert.ok(s.bridge.readProfile().unlockedAttachments.ar.includes("suppressor"));
+
+  // Unlocking a brand-new weapon & its attachment persists into Toy cloud unlocks too
+  assert.equal(s.progression.recordUnlocks({ unlockedWeapons: ["acr"], unlockedAttachments: { acr: ["acrreflex"] } }), true);
+  await settle();
+  await s.account.flush();
+  const persisted = JSON.parse(s.clouds.get("a")[unlockKeys[0]]);
+  assert.deepEqual(persisted.w, ["acr"]);
+  assert.ok(persisted.a.acr > 0);
 });

@@ -58,23 +58,57 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
 @media (prefers-reduced-motion: reduce) {
   .match-loading-track i { transition: none; }
 }
-#pg-main .vnav {
-  top: 38rem;
+/* ==========================================================================
+   1. Shared Desktop Menu Rails & Page Layout Primitives
+   ========================================================================== */
+#pg-main .main-rail {
+  position: absolute;
+  left: 9.6rem;
+  top: 7.2rem;
+  bottom: 9.2rem;
+  width: 50rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2.2rem;
+}
+#pg-main .main-rail > :is(.lockup, .vnav, #loadcard) {
+  position: static;
+  inset: auto;
+}
+#pg-main .main-rail > .vnav {
+  margin-top: auto;
 }
 #pg-main .nv:not(.primary) {
   height: 4.8rem;
 }
+#pg-pause .pause-rail {
+  position: absolute;
+  left: 9.6rem;
+  top: 8rem;
+  bottom: 9.6rem;
+  width: 50rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3rem;
+}
+#pg-pause .pause-rail > :is(.lockup, .vnav) {
+  position: static;
+  inset: auto;
+}
 #pg-online [hidden],
 #pg-pause [hidden],
-#pg-toy-ranks [hidden] {
+#pg-toy-ranks [hidden],
+#pg-toy-unlock [hidden] {
   display: none !important;
 }
+.page-meta,
 .online-mode {
   margin-left: auto;
   color: rgba(255, 255, 255, 0.55);
   font-size: var(--f2);
   letter-spacing: 0.12em;
 }
+.page-split,
 .online-layout {
   position: absolute;
   left: 9.6rem;
@@ -86,26 +120,35 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   gap: 7rem;
 }
 /* Each desktop column remains reachable inside short Toy/browser windows. */
+.page-col,
 .online-commands,
 .online-squad {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.page-col-main .nv,
 .online-commands .nv {
   width: 100%;
   margin-top: 0.8rem;
 }
+.page-col-main > .btn {
+  margin-top: 1.2rem;
+}
+.gh-field,
 .online-field {
   grid-template-columns: 11rem 1fr;
   margin: 2.4rem 0 1.4rem;
   padding: 0 1.8rem;
 }
+.gh-field span,
 .online-field span {
   font-size: var(--f2);
   color: rgba(255, 255, 255, 0.55);
   letter-spacing: 0.12em;
 }
+.gh-field input,
+.gh-field select,
 .online-field input,
 .online-field select {
   min-width: 0;
@@ -118,23 +161,33 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   font-size: var(--f3);
   letter-spacing: 0.08em;
 }
+.gh-field input::placeholder,
 .online-field input::placeholder {
   color: rgba(255, 255, 255, 0.3);
 }
+.gh-field select option,
 .online-field select option {
   background: #171a1d;
   color: #fff;
 }
+.gh-field :is(input, select):focus-visible,
 .online-field :is(input, select):focus-visible {
   outline: 1px solid var(--or2);
   outline-offset: 3px;
 }
+.page-col p,
 .online-commands p,
 .online-squad p {
   color: rgba(255, 255, 255, 0.55);
   font-size: var(--f2);
   line-height: 1.8;
   letter-spacing: 0.06em;
+}
+.page-col-main h3 {
+  margin: 1.4rem 0 1rem;
+  font-size: max(18px, 2.4rem);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 #online-status {
   margin-top: 2rem;
@@ -144,10 +197,12 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   color: var(--en);
   margin-top: 1rem;
 }
+.page-col-side,
 .online-squad {
   padding-top: 0.3rem;
   min-width: 0;
 }
+.page-col-side h3,
 .online-squad h3 {
   font-size: 7.8rem;
   font-weight: 600;
@@ -240,9 +295,6 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   opacity: 0.4;
   cursor: default;
 }
-#pg-pause .vnav:has([data-act="online"]:not([hidden])) {
-  top: 41rem;
-}
 #pg-pause .vnav:has([data-act="online"]:not([hidden])) .nv:not(.primary) {
   height: 4.8rem;
 }
@@ -263,7 +315,7 @@ body.online-session #gs-fu {
   align-items: flex-start;
 }
 
-body.compact-menu #ui :is(.online-commands, .online-squad) {
+body.compact-menu #ui :is(.page-col, .online-commands, .online-squad) {
   overflow: visible;
 }
 body.compact-menu #ui .online-field select {
@@ -412,12 +464,13 @@ body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
   row-gap: clamp(12px, 1.8vh, 22px);
 }
 .map-briefing { grid-column: 1 / -1; min-width: 0; }
+.page-stack,
 .training-layout {
   position: absolute;
   inset: 17rem 9.6rem 13rem;
   overflow: auto;
 }
-:is(.map-briefing, .training-layout) > .sech {
+:is(.map-briefing, .page-stack, .training-layout) > .sech {
   margin: 0 0 8px;
   font-weight: 500;
 }
@@ -625,14 +678,21 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
 @media (max-width: 920px) and (max-height: 530px) {
   body.compact-menu #ui #online-connect.coop-connect .online-connect-hint { grid-row: auto; }
 }
+.gh-modal-overlay,
 .bilibili-login-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: max(20px, 3rem); pointer-events: auto; background: rgba(5, 4, 3, .82); backdrop-filter: blur(8px); }
+.gh-modal-dialog,
 .bilibili-login-dialog { width: min(46rem, 100%); padding: 3.2rem; background: #15110e; border: 1px solid rgba(255, 255, 255, .24); border-left: .4rem solid var(--or); box-shadow: 0 2rem 7rem rgba(0, 0, 0, .65); text-align: left; }
+.gh-modal-dialog h2,
 .bilibili-login-dialog h2 { margin: 0; font-size: 3rem; letter-spacing: 0; }
+.gh-modal-dialog p,
 .bilibili-login-dialog p { margin: 1.4rem 0 2.4rem; color: rgba(255, 255, 255, .78); font-size: var(--f2); line-height: 1.65; letter-spacing: 0; text-transform: none; }
+.gh-modal-actions,
 .bilibili-login-actions { display: flex; align-items: center; gap: 1rem; }
+.gh-modal-actions .nv,
 .bilibili-login-actions .nv { min-width: 18rem; min-height: 5.2rem; display: flex; align-items: center; justify-content: center; padding: 0 2rem; text-decoration: none; }
+.gh-modal-actions .btn,
 .bilibili-login-actions .btn { min-height: 4.4rem; padding: 0 1.6rem; }
-@media (max-width: 600px), (max-height: 520px) { .bilibili-login-dialog { padding: 2.4rem; } .bilibili-login-actions { align-items: stretch; flex-direction: column; } .bilibili-login-actions .nv, .bilibili-login-actions .btn { width: 100%; } }
+@media (max-width: 600px), (max-height: 520px) { .gh-modal-dialog, .bilibili-login-dialog { padding: 2.4rem; } .gh-modal-actions, .bilibili-login-actions { align-items: stretch; flex-direction: column; } .gh-modal-actions :is(.nv, .btn), .bilibili-login-actions :is(.nv, .btn) { width: 100%; } }
 
 /* Compact objective status sits below the native round score. */
 #gh-defusal {
@@ -754,7 +814,7 @@ body.input-touch .ghd-action kbd { display: none; }
 @media (max-width: 700px) {
   #gh-hardpoint { font-size: 11px; gap: 5px; padding: 4px 8px; flex-wrap: wrap; justify-content: center; }
 }
-/* 10-weapon Gunsmith tab bar: crisp 5x2 grid on desktop so all 10 weapons are visible at once */
+/* Data-driven Gunsmith tab bar: automatic 2-row grid via --gs-cols on desktop */
 #pg-gunsmith .topbar {
   top: 2.2rem;
   height: 8.2rem;
@@ -767,7 +827,7 @@ body.input-touch .ghd-action kbd { display: none; }
 }
 #pg-gunsmith .tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--gs-cols, 5), minmax(0, 1fr));
   gap: .4rem .55rem;
   flex: 1 1 auto;
   min-width: 0;
@@ -800,20 +860,75 @@ body.input-touch .ghd-action kbd { display: none; }
   background: linear-gradient(180deg, rgba(255, 138, 42, .08), rgba(255, 138, 42, .26));
   box-shadow: inset 0 0 0 1px rgba(255, 138, 42, .38);
 }
-#pg-gunsmith .tab[data-w="acr"]::after,
-#pg-gunsmith .tab[data-w="vector"]::after,
-#pg-gunsmith .tab[data-w="scar"]::after,
-#pg-gunsmith .tab[data-w="mk14"]::after {
-  content: '新';
+#pg-gunsmith .tab[data-badge]::after {
+  content: attr(data-badge);
   margin-left: auto;
   flex: 0 0 auto;
   font-size: max(9.5px, .9rem);
   letter-spacing: 0;
+  line-height: 1.25;
+}
+#pg-gunsmith .tab[data-badge-tone="new"]::after {
   font-weight: 800;
   padding: .08rem .35rem;
   color: #160b02;
   background: var(--or2);
-  line-height: 1.25;
+}
+#pg-gunsmith .tab[data-badge-tone="lock"]::after {
+  color: var(--or2);
+  background: rgba(255, 179, 92, .16);
+  border: 1px solid rgba(255, 179, 92, .52);
+  font-weight: 700;
+  padding: .04rem .36rem;
+}
+#pg-gunsmith .tab.gh-wlocked {
+  opacity: .56;
+}
+#pg-gunsmith .tab.gh-wlocked:hover,
+#pg-gunsmith .tab.gh-wlocked.on {
+  opacity: .94;
+}
+#gs-equip.gh-equip-locked {
+  background: linear-gradient(180deg, rgba(255, 179, 92, .16), rgba(255, 138, 42, .08));
+  color: var(--or2);
+  border: 1px solid rgba(255, 179, 92, .52);
+  clip-path: none;
+  letter-spacing: .12em;
+}
+#gs-equip.gh-equip-locked:hover,
+#gs-equip.gh-equip-locked:focus-visible {
+  background: linear-gradient(180deg, rgba(255, 179, 92, .24), rgba(255, 138, 42, .14));
+  color: #fff;
+}
+#gs-note:has(.gh-weapon-unlock) {
+  opacity: 1;
+}
+#gs-note .gh-weapon-unlock {
+  text-align: left;
+  padding: .75rem 1rem;
+  margin-bottom: .35rem;
+  background: rgba(255, 179, 92, .08);
+  border-left: .25rem solid var(--or2);
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+}
+#gs-note .gh-step-row {
+  font-size: var(--f1);
+  line-height: 1.32;
+  color: var(--or2);
+  letter-spacing: .04em;
+  text-transform: none;
+}
+#gs-note .gh-step-row.is-done {
+  color: var(--good);
+}
+#gs-note .gh-prog {
+  margin-top: .25rem;
+}
+.gh-wpn-toast-badge {
+  background: linear-gradient(135deg, #ff8a2a, #ffd28a);
+  color: #160b02;
 }
 #pg-gunsmith .tab img {
   height: 1.4rem;

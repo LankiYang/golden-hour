@@ -22,6 +22,14 @@ import { installInputSettings } from "./input-settings.js";
 import { installNativeProgress } from "./native-progress.js";
 import { installWeaponChallenges } from "./rpk-challenges.js";
 import { ToyWeaponAccess, installWeaponGate } from "./toy-weapons.js";
+import { DEFAULT_PRIMARY_WEAPON, WEAPON_DISPLAY_NAMES } from "./weapon-catalog.js";
+import {
+  STANDARD_LEGEND, actionButton, el, fieldRow, navButton, pageShell,
+  sectionHeader, selectControl, splitLayout, stackLayout,
+} from "./ui/primitives.js";
+import { createMenuRouter } from "./ui/menu-router.js";
+import { configureMenuSlots } from "./ui/menu-slots.js";
+import { installMWLobby } from "./ui/lobby-theme.js";
 
 const net = new Connection();
 const engine = new Engine(net);
@@ -35,8 +43,7 @@ let lastRosterAt = 0;
 let joinGeneration = 0;
 let room = null,
   busy = false,
-  identityAuthBusy = false,
-  returnPage = null;
+  identityAuthBusy = false;
 let roomGeometryReady = false,
   latestSnapshot = null,
   roomSetupPromise = null,
@@ -54,9 +61,10 @@ ctx.audio.casing = () => {};
 // Read-only diagnostics consumed by the local graphics settings report.
 engine.debug.network = net.metrics;
 const menus = ctx.hud.menus;
+const router = createMenuRouter(menus);
 let trainingRequest = null, activeTraining = null;
 const matchLoading = new MatchLoading({ cancel: () => void leave() });
-installTouchSettings({ menus, controls: globalThis.GHTouch });
+installTouchSettings({ menus, controls: globalThis.GHTouch, router });
 installInputSettings({ menus, devices: globalThis.GHInput, controls: globalThis.GHTouch });
 const $ = (id) => document.getElementById(id);
 const visible = (id, value) => {
@@ -87,75 +95,146 @@ function getMapData(id, version) {
   return mapDataCache.get(key);
 }
 
-// Register one more page with the game's own menu controller. All navigation,
-// backgrounds, transitions, keyboard controls, gunsmith and HUD stay native.
-const deploy = menus.pages.main.querySelector('[data-act="deploy"]');
-deploy.dataset.act = "online";
-deploy.querySelector("b").textContent = "联机对战";
-const training = document.createElement("button");
-training.className = "nv";
-training.dataset.nav = "";
-training.dataset.act = "training";
-training.innerHTML = "<b>单人训练</b><em>离线 · 人机作战</em>";
-deploy.after(training);
-if (!multiplayerEnabled) {
-  training.classList.add("primary");
-  deploy.remove();
-}
-const page = menus._page(
-  "online",
-  `
-  <header class="topbar"><button class="backb" data-nav data-act="online-back">‹ <span>返回</span></button><h2>联机作战</h2><span class="online-mode">暮色酒店 · 团队死斗 · 先到 40 分</span></header>
-  <div class="online-layout">
-    <div class="map-briefing" id="online-maps">
-      <h3 class="sech" id="online-map-heading">选择地图</h3>
-      <div id="online-map" class="map-grid" role="radiogroup" aria-labelledby="online-map-heading"></div>
-      <p class="map-notice" id="online-map-status" role="status">正在读取可用地图…</p>
-    </div>
-    <div class="online-commands">
-      <div class="sech"><span id="online-section">公共房间大厅</span><span id="online-members">房间规则</span></div>
-      <div id="online-connect">
-        <div class="row online-field"><span>干员呼号</span><strong id="online-name" data-toy-name>匿名干员</strong></div>
-        <label class="row online-field"><span>模式</span><select id="online-mode-select" aria-label="选择模式"><option value="tdm">团队死斗</option></select></label>
-        <label class="row online-field" id="online-coop-difficulty" hidden><span>难度</span><select id="online-coop-select" aria-label="僵尸难度"><option value="recruit">新兵 · 适合初次探索</option><option value="normal" selected>普通 · 标准尸潮</option><option value="veteran">老兵 · 高压围攻</option></select></label>
-        <button class="nv primary" id="online-quick" data-nav data-act="online-quick"><b>快速加入</b><em>立即进入战场 ›</em></button>
-        <p class="online-connect-hint">优先加入所选地图的公开对局，没空位就自动补齐人机开战。</p>
-        <button class="nv" id="online-create" data-nav data-act="online-create"><b>创建房间</b><em>编队准备 · 房主开战 ›</em></button>
-      </div>
-      <div id="online-room" hidden>
-        <button class="nv primary" id="online-next" data-nav data-act="online-next" hidden><b>再来一局</b><em>当前房间立即开战 ›</em></button>
-        <button class="nv" id="online-resume" data-nav data-act="online-resume" hidden><b>返回战场</b><em>›</em></button>
-      </div>
-      <button class="nv" data-nav data-act="online-gunsmith"><b>枪匠</b><em id="online-loadout">使用当前装备 ›</em></button>
-      <button class="nv" id="online-leave" data-nav data-act="online-leave" hidden><b>退出房间</b><em>返回主菜单</em></button>
-      <p id="online-status" role="status">快速加入或在大厅选择房间，空位自动补齐人机。</p>
-      <p id="online-error" role="alert" hidden></p>
-    </div>
-    <div class="online-squad">
-      <div id="online-hall">
-        <div class="kicker">PUBLIC ROOMS · 公开战场</div>
-        <div class="sech online-hall-heading"><span>实时房间列表</span><button class="btn" id="online-refresh" data-nav data-act="online-refresh">刷新连接</button></div>
-        <p id="online-directory-status" role="status">正在获取公开房间…</p>
-        <div id="online-list" class="online-room-list" aria-label="公开房间"></div>
-        <p class="online-fill">真人加入接替人机。快速加入立即作战；自建房间由房主开战。可前往枪匠配置武器。</p>
-      </div>
-      <div id="online-roster" hidden><div class="sech"><span id="online-phase">编队准备</span><span>真人优先 · 自动补位</span></div><h3 id="online-result" hidden></h3><div class="tbl" id="online-teams"></div><div class="online-team-actions"><button class="btn" id="online-team-a" data-nav data-act="online-team-a">加入先锋</button><button class="btn" id="online-team-b" data-nav data-act="online-team-b">加入余烬</button></div><p class="online-fill">人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打</p></div>
-    </div>
-  </div>
-  <footer class="legend"><span><kbd>↑</kbd><kbd>↓</kbd> 导航</span><span><kbd>ENTER</kbd> 选择</span><span><kbd>ESC</kbd> 返回</span></footer>`,
-);
-const trainingPage = menus._page('training', `
-  <header class="topbar"><button class="backb" data-nav data-act="training-back">‹ <span>返回</span></button><h2>单人训练</h2><span class="online-mode">离线 · 人机作战</span></header>
-  <div class="training-layout">
-    <h3 class="sech" id="training-map-heading">选择地图</h3>
-    <div id="training-map" class="map-grid" role="radiogroup" aria-labelledby="training-map-heading"></div>
-    <p class="map-notice" id="training-status" role="status"></p>
-    <div class="training-actions">
-      <span id="training-difficulty"></span>
-      <button type="button" class="nv primary" id="training-start" data-nav data-act="training-start"><b>开始训练</b><em>›</em></button>
-    </div>
-  </div>
-  <footer class="legend"><span><kbd>↑</kbd><kbd>↓</kbd> 导航</span><span><kbd>←</kbd><kbd>→</kbd> 选择地图</span><span><kbd>ENTER</kbd> 确认</span><span><kbd>ESC</kbd> 返回</span></footer>`);
+// Declaratively configure main & pause menu navigation slots and desktop rails.
+const menuSlots = configureMenuSlots(menus, {
+  main: [
+    { key: "online", native: "deploy", act: "online", label: "联机对战", primary: true, visible: multiplayerEnabled },
+    { key: "training", act: "training", label: "单人训练", hint: "离线 · 人机作战", primary: !multiplayerEnabled },
+    { native: "gunsmith" },
+    { native: "difficulty" },
+    { native: "settings" },
+    { key: "ranks", act: "toy-ranks", label: "击杀排行榜", hint: "Toy · 跨局累计 ›", visible: account.isToy },
+  ],
+  pause: [
+    { native: "resume" },
+    { native: "gunsmith" },
+    { native: "settings" },
+    { key: "online", act: "online", label: "查看房间", hint: "编队 · 当前对局", hidden: true },
+    { key: "drag", act: "online-drag", label: "拖动瞄准", hint: "当前窗口的备用操作", hidden: true },
+    { key: "ranks", act: "toy-ranks", label: "击杀排行榜", hint: "Toy · 跨局累计 ›", visible: account.isToy },
+    { native: "quit" },
+  ],
+});
+const training = menuSlots.main.training;
+const roomButton = menuSlots.pause.online;
+const dragButton = menuSlots.pause.drag;
+
+const page = pageShell({
+  menus,
+  id: "online",
+  title: "联机作战",
+  meta: "暮色酒店 · 团队死斗 · 先到 40 分",
+  metaClass: "online-mode",
+  backAct: "online-back",
+  legend: STANDARD_LEGEND,
+  body: splitLayout({
+    className: "online-layout",
+    leftClass: "online-commands",
+    rightClass: "online-squad",
+    leftTag: "div",
+    rightTag: "div",
+    header: el("div", { className: "map-briefing", id: "online-maps" },
+      el("h3", { className: "sech", id: "online-map-heading", text: "选择地图" }),
+      el("div", { id: "online-map", className: "map-grid", role: "radiogroup", "aria-labelledby": "online-map-heading" }),
+      el("p", { className: "map-notice", id: "online-map-status", role: "status", text: "正在读取可用地图…" }),
+    ),
+    left: [
+      sectionHeader({ title: "公共房间大厅", titleId: "online-section", meta: "房间规则", metaId: "online-members" }),
+      el("div", { id: "online-connect" },
+        fieldRow({
+          label: "干员呼号",
+          control: el("strong", { id: "online-name", dataset: { toyName: "" }, text: "匿名干员" }),
+        }),
+        el("div", { className: "mw-seg-field" },
+          el("span", { className: "mw-seg-label", text: "作战模式" }),
+          el("div", { id: "online-mode-tabs", className: "mw-seg-group", role: "radiogroup", "aria-label": "选择模式" }),
+          selectControl({
+            id: "online-mode-select",
+            ariaLabel: "选择模式",
+            options: [{ value: "tdm", label: "团队死斗" }],
+          }),
+        ),
+        el("div", { id: "online-coop-difficulty", className: "mw-seg-field", hidden: true },
+          el("span", { className: "mw-seg-label", text: "尸潮难度" }),
+          el("div", { id: "online-coop-tabs", className: "mw-seg-group", role: "radiogroup", "aria-label": "僵尸难度" }),
+          selectControl({
+            id: "online-coop-select",
+            ariaLabel: "僵尸难度",
+            value: "normal",
+            options: [
+              { value: "recruit", label: "新兵" },
+              { value: "normal", label: "普通", selected: true },
+              { value: "veteran", label: "老兵" },
+            ],
+          }),
+        ),
+        navButton({ id: "online-quick", act: "online-quick", label: "快速加入", hint: "自动匹配 · 空位补齐人机 ▸", primary: true }),
+        navButton({ id: "online-create", act: "online-create", label: "创建房间", hint: "自建编队 · 房主开战 ›" }),
+        el("p", { className: "online-connect-hint", text: "优先加入所选地图的公开对局，没空位时自动建房开战。" }),
+      ),
+      el("div", { id: "online-room", hidden: true },
+        navButton({ id: "online-next", act: "online-next", label: "再来一局", hint: "当前房间立即开战 ›", primary: true, hidden: true }),
+        navButton({ id: "online-resume", act: "online-resume", label: "返回战场", hint: "›", hidden: true }),
+      ),
+      navButton({ act: "online-gunsmith", label: "枪匠", hint: "使用当前装备 ›", hintId: "online-loadout" }),
+      navButton({ id: "online-leave", act: "online-leave", label: "退出房间", hint: "返回主菜单", hidden: true }),
+      el("p", { id: "online-status", role: "status", text: "快速加入或在大厅选择房间，空位自动补齐人机。" }),
+      el("p", { id: "online-error", role: "alert", hidden: true }),
+    ],
+    right: [
+      el("div", { id: "online-hall" },
+        el("div", { className: "kicker", text: "PUBLIC ROOMS · 公开战场" }),
+        sectionHeader({
+          title: "实时房间列表",
+          className: "online-hall-heading",
+          action: actionButton({ id: "online-refresh", act: "online-refresh", label: "刷新连接" }),
+        }),
+        el("p", { id: "online-directory-status", role: "status", text: "正在获取公开房间…" }),
+        el("div", { id: "online-list", className: "online-room-list", "aria-label": "公开房间" }),
+        el("p", { className: "online-fill", text: "真人加入接替人机。快速加入立即作战；自建房间由房主开战。可前往枪匠配置武器。" }),
+      ),
+      el("div", { id: "online-roster", hidden: true },
+        sectionHeader({ title: "编队准备", titleId: "online-phase", meta: "真人优先 · 自动补位" }),
+        el("h3", { id: "online-result", hidden: true }),
+        el("div", { className: "tbl", id: "online-teams" }),
+        el("div", { className: "online-team-actions" },
+          actionButton({ id: "online-team-a", act: "online-team-a", label: "加入先锋" }),
+          actionButton({ id: "online-team-b", act: "online-team-b", label: "加入余烬" }),
+        ),
+        el("p", { className: "online-fill", text: "人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打" }),
+      ),
+    ],
+  }),
+});
+
+const trainingPage = pageShell({
+  menus,
+  id: "training",
+  title: "单人训练",
+  meta: "离线 · 人机作战",
+  backAct: "training-back",
+  legend: [
+    { keys: ["↑", "↓"], label: "导航" },
+    { keys: ["←", "→"], label: "选择地图" },
+    { keys: ["ENTER"], label: "确认" },
+    { keys: ["ESC"], label: "返回" },
+  ],
+  body: stackLayout({
+    className: "training-layout",
+    children: [
+      el("h3", { className: "sech", id: "training-map-heading", text: "选择地图" }),
+      el("div", { id: "training-map", className: "map-grid", role: "radiogroup", "aria-labelledby": "training-map-heading" }),
+      el("p", { className: "map-notice", id: "training-status", role: "status" }),
+      el("div", { className: "training-actions" },
+        el("div", { className: "mw-training-diff" },
+          el("span", { id: "training-difficulty", className: "mw-seg-label", text: "人机难度" }),
+          el("div", { id: "training-difficulty-tabs", className: "mw-seg-group", role: "radiogroup", "aria-label": "人机难度" }),
+        ),
+        navButton({ id: "training-start", act: "training-start", label: "开始训练", hint: "部署演练 ▸", primary: true }),
+      ),
+    ],
+  }),
+});
 const onlinePicker = new MapPicker($('online-map'), 'online-map');
 const trainingPicker = new MapPicker($('training-map'), 'training-map');
 const directory = new RoomDirectory({
@@ -164,6 +243,65 @@ const directory = new RoomDirectory({
   onChange: renderDirectory,
 });
 let catalogPromise;
+const TRAINING_DIFFICULTIES = [
+  { id: "recruit", label: "新兵" },
+  { id: "regular", label: "普通" },
+  { id: "hardened", label: "强化" },
+  { id: "veteran", label: "老兵" },
+];
+
+function renderSelectTabs(containerId, selectId, { disabled = false } = {}) {
+  const container = $(containerId);
+  const select = $(selectId);
+  if (!container || !select) return;
+  const options = [...select.options];
+  container.replaceChildren(...options.map(opt => {
+    const active = opt.value === select.value;
+    return el("button", {
+      type: "button",
+      className: active ? "mw-seg-btn is-active" : "mw-seg-btn",
+      role: "radio",
+      "aria-checked": String(active),
+      disabled: disabled || select.disabled,
+      text: opt.textContent,
+      on: {
+        click: () => {
+          if (select.disabled || select.value === opt.value) return;
+          select.value = opt.value;
+          menus.cb?.sound?.("click");
+          select.dispatchEvent(new Event("change"));
+        },
+      },
+    });
+  }));
+}
+
+function renderTrainingDifficultyTabs() {
+  const container = $("training-difficulty-tabs");
+  if (!container) return;
+  const currentTier = ctx.settings.difficulty || "regular";
+  label("training-difficulty", "人机难度 · " + difficultyLabel(currentTier));
+  container.replaceChildren(...TRAINING_DIFFICULTIES.map((tier, targetIdx) => {
+    const active = tier.id === currentTier;
+    return el("button", {
+      type: "button",
+      className: active ? "mw-seg-btn is-active" : "mw-seg-btn",
+      role: "radio",
+      "aria-checked": String(active),
+      disabled: Boolean(trainingRequest),
+      text: tier.label,
+      on: {
+        click: () => {
+          const curIdx = Math.max(0, TRAINING_DIFFICULTIES.findIndex(t => t.id === (ctx.settings.difficulty || "regular")));
+          const delta = targetIdx - curIdx;
+          if (delta !== 0) menus._act("difficulty", delta);
+          renderTrainingDifficultyTabs();
+        },
+      },
+    });
+  }));
+}
+
 function syncModeSelection() {
   if (!onlinePicker.selected || !clientCatalog) return;
   const select = $('online-mode-select');
@@ -179,13 +317,16 @@ function syncOnlineModeRules() {
   const coop = $('online-mode-select').value === 'zombie-coop';
   visible('online-coop-difficulty', coop);
   $('online-connect').classList.toggle('coop-connect', coop);
-  if (!room) status(coop ? '选择难度，创建房间或快速开始行动。' : '快速加入或在大厅选择房间，空位自动补齐人机。');
+  if (!room) status(coop ? '选择难度，创建房间或快速开始行动。' : '选择地图与模式，快速加入或在大厅加入公开房。');
   page.querySelector('.online-connect-hint').textContent = coop
-    ? '最多四人合作。对局中加入可先观战，在下一轮整备入场。'
-    : '优先加入所选地图的公开对局，没空位就自动补齐人机开战。';
+    ? '最多四人合作 · 中途加入将在下一轮整备入场。'
+    : '优先加入所选地图的公开对局，没空位时自动建房开战。';
   setJoinBusy();
 }
 $('online-mode-select').addEventListener('change', syncOnlineModeRules);
+$('online-coop-select').addEventListener('change', () => renderSelectTabs('online-coop-tabs', 'online-coop-select', { disabled: busy }));
+renderSelectTabs('online-mode-tabs', 'online-mode-select');
+renderSelectTabs('online-coop-tabs', 'online-coop-select');
 
 function ensureCatalog({ force = false } = {}) {
   if (!multiplayerEnabled) return Promise.resolve(null);
@@ -215,7 +356,7 @@ let trainingCatalog;
 function openTraining() {
   if (!trainingPicker.selected)
     trainingPicker.setMaps([{ id: 'hotel', name: '暮色酒店', clientScene: 'hotel' }], 'hotel');
-  label('training-difficulty', '人机难度 · ' + difficultyLabel(ctx.settings.difficulty));
+  renderTrainingDifficultyTabs();
   menus.go('training');
   if (trainingCatalog) return;
   label('training-status', '正在读取地图…');
@@ -261,7 +402,7 @@ async function startTraining() {
   label('training-status', '');
   ctx.audio.init();
   if (map.clientScene === 'hotel') {
-    originalAct.call(menus, 'deploy', 1);
+    menus._act('deploy', 1);
     return;
   }
   const request = trainingRequest = new AbortController();
@@ -284,7 +425,7 @@ async function startTraining() {
     world = prepareTrainingWorld(engine, mapData);
     activeTraining = { scene, world };
     engine.deploymentRequested = false;
-    originalAct.call(menus, 'deploy', 1);
+    menus._act('deploy', 1);
     matchLoading.finish();
   } catch (failure) {
     activeTraining = null;
@@ -317,12 +458,8 @@ function syncDirectory() {
   directory.setActive(multiplayerEnabled && menus.page === "online" && !menus.root.classList.contains("hidden") && !room && !busy && !document.hidden);
 }
 document.addEventListener("visibilitychange", syncDirectory);
-for (const menuPage of [page, trainingPage]) {
-  menuPage.addEventListener('click', event => {
-    const button = event.target.closest('button[data-act]');
-    if (button && !button.disabled) menus._act(button.dataset.act);
-  });
-}
+router.onVisibilityChange(syncDirectory);
+
 const originalKey = menus._key;
 menus._key = function (event) {
   const picker = this.page === 'online' ? onlinePicker : this.page === 'training' ? trainingPicker : null;
@@ -336,72 +473,45 @@ menus._key = function (event) {
   }
   return originalKey.call(this, event);
 };
-const originalGo = menus.go;
-menus.go = function (name, force) {
-  if (!multiplayerEnabled && name === "online") return;
-  originalGo.call(this, name, force);
-  if (name === "online") {
-    this.root.dataset.bg = room ? "dim" : "menu";
-    const first = page.querySelector("[data-nav]:not([hidden]):not(:disabled)");
-    first?.focus({ preventScroll: true });
+
+router.registerPage("online", {
+  element: page,
+  allowOpen: () => multiplayerEnabled,
+  onEnter() {
+    menus.root.dataset.bg = room ? "dim" : "menu";
+    page.querySelector("[data-nav]:not([hidden]):not(:disabled)")?.focus({ preventScroll: true });
     updateLoadout();
-  }
-  if (name === 'training') trainingPicker.focus();
-  syncDirectory();
-};
-const originalHide = menus._hide;
-menus._hide = function (...args) {
-  originalHide.apply(this, args);
-  syncDirectory();
-};
-const originalBack = menus.back;
-menus.back = function () {
-  if (this.page === "gunsmith" && this.gs.mode === "camo")
-    return originalBack.call(this);
-  if (returnPage && ["gunsmith", "settings"].includes(this.page)) {
-    const target = returnPage;
-    returnPage = null;
-    this.go(target);
-    updateLoadout();
-    return;
-  }
-  if (this.page === "online") {
+  },
+  onBack() {
     if (busy) { void leave(); return; }
-    this.go(inMatch() ? "pause" : "main");
-    return;
-  }
-  if (this.page === 'training') {
+    menus.go(inMatch() ? "pause" : "main");
+  },
+});
+
+router.registerPage("training", {
+  element: trainingPage,
+  onEnter() { trainingPicker.focus(); },
+  onBack() {
     if (trainingRequest) { cancelTraining(); return; }
-    this.go('main');
-    training.focus({ preventScroll: true });
-    return;
-  }
-  return originalBack.call(this);
-};
-const originalAct = menus._act;
-menus._act = function (action, direction) {
-  if (!multiplayerEnabled && (action === "online" || action?.startsWith("online-"))) return;
-  if (action?.startsWith("online-room:")) {
-    this.cb.sound("click");
-    join("listed", action.slice("online-room:".length));
-    return;
-  }
-  for (const picker of [onlinePicker, trainingPicker]) {
-    const prefix = picker.action + ':';
-    if (!action?.startsWith(prefix)) continue;
-    if (picker.select(action.slice(prefix.length))) {
-      this.cb.sound('click');
+    menus.go("main");
+    training?.focus({ preventScroll: true });
+  },
+});
+
+if (multiplayerEnabled) {
+  router.registerPrefix("online-room:", roomId => {
+    join("listed", roomId);
+  }, { sound: "click" });
+}
+for (const picker of [onlinePicker, trainingPicker]) {
+  router.registerPrefix(picker.action + ":", mapId => {
+    if (picker.select(mapId)) {
+      menus.cb.sound("click");
       if (picker === onlinePicker) syncModeSelection();
     }
-    return;
-  }
-  if (actions[action]) {
-    this.cb.sound("click");
-    actions[action]();
-    return;
-  }
-  return originalAct.call(this, action, direction);
-};
+  });
+}
+
 const originalResume = menus.cb.onResume,
   originalQuit = menus.cb.onQuit,
   originalAgain = menus.cb.onAgain;
@@ -421,26 +531,16 @@ menus.cb.onAgain = () => {
   }
   originalAgain();
 };
-const roomButton = document.createElement("button");
-roomButton.className = "nv";
-roomButton.dataset.nav = "";
-roomButton.dataset.act = "online";
-roomButton.innerHTML = "<b>查看房间</b><em>编队 · 当前对局</em>";
-roomButton.hidden = true;
-menus.pages.pause.querySelector(".vnav").append(roomButton);
-const dragButton = roomButton.cloneNode(true);
-dragButton.dataset.act = "online-drag";
-dragButton.innerHTML = "<b>拖动瞄准</b><em>当前窗口的备用操作</em>";
-menus.pages.pause.querySelector(".vnav").append(dragButton);
 const progression = installNativeProgress({ gh: engine.gh, account });
-installWeaponChallenges({ gh: engine.gh, progression });
+installWeaponChallenges({ gh: engine.gh, progression, account });
 const access = new ToyWeaponAccess(account, undefined, { localDev });
 onlineKills.progression = progression;
-const toyMenus = installToyMenus({ account, engine, progression, access, localDev });
-installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize });
+const toyMenus = installToyMenus({ account, engine, progression, access, localDev, router });
+installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize, router });
 void autoAuthorizeToyIdentity({ account, authorize: toyMenus.authorize, promptLogin: showBilibiliLoginPrompt })
   .catch(() => {});
 installMenuPages(menus);
+installMWLobby({ menus, account });
 const trainingKills = installTrainingKills({ gh: engine.gh, account, progression, isOnline: () => engine.active });
 function saveKills() {
   trainingKills.sample();
@@ -452,18 +552,11 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("pagehide", saveKills);
 
 function updateLoadout() {
-  const names = {
-    ar: "KR-7 CARBINE",
-    smg: "VESPER 9",
-    shotgun: "M12 BREACHER",
-    m200: "M200 INTERVENTION",
-    rpk: "RPK LIGHT MACHINE GUN",
-    acr: "ACR 6.8",
-    vector: "KRISS VECTOR .45",
-    scar: "FN SCAR-H",
-    mk14: "MK 14 EBR",
-  };
-  label("online-loadout", (names[ctx.settings.primary] || names.ar) + " ›");
+  const canEquip = globalThis.GHWeaponChallenges?.canEquipWeapon?.(ctx.settings.primary) ?? access.canUse(ctx.settings.primary);
+  if (!canEquip) {
+    ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
+  }
+  label("online-loadout", (WEAPON_DISPLAY_NAMES[ctx.settings.primary] || WEAPON_DISPLAY_NAMES[DEFAULT_PRIMARY_WEAPON]) + " ›");
   const loadout = engine.equipCommand(ctx.settings.primary);
   const loadoutKey = JSON.stringify(loadout);
   if (engine.active && room && net.writer && !busy && engine.loadoutKey !== loadoutKey) {
@@ -569,6 +662,8 @@ function setJoinBusy() {
   $('online-refresh').disabled = busy;
   $('online-coop-select').disabled = busy;
   $('online-mode-select').disabled = busy || $('online-mode-select').options.length < 2;
+  renderSelectTabs('online-mode-tabs', 'online-mode-select', { disabled: busy });
+  renderSelectTabs('online-coop-tabs', 'online-coop-select', { disabled: busy });
   onlinePicker.setDisabled(busy);
   for (const button of $("online-list").querySelectorAll("button"))
     button.disabled = busy || identityAuthBusy || button.dataset.joinable !== "true";
@@ -684,6 +779,12 @@ function renderDirectory({ state, rooms, message }) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   list.replaceChildren();
   const phases = { lobby: "房间准备", countdown: "开战倒计时", live: "对局进行中", over: "等待再战" };
+  if (!rooms.length) {
+    list.append(el("div", { className: "mw-empty-rooms" },
+      el("strong", { text: state === "loading" ? "正在扫描活跃战区…" : state === "offline" ? "服务器连接受限" : "当前暂无公开房间" }),
+      el("span", { text: state === "offline" ? "点击右上角「刷新连接」重试，或先进入单人训练。" : "点击左侧「快速加入」将自动创建房间并补齐人机立即开战。" }),
+    ));
+  }
   for (const summary of rooms) {
     const entry = document.createElement("section");
     entry.className = "online-room-entry";
@@ -694,13 +795,12 @@ function renderDirectory({ state, rooms, message }) {
     const roster = summary.modeId === "zombie-coop" ? difficultyLabel(summary.difficulty) : `${difficultyLabel(summary.difficulty)}人机 · ${summary.humans} 真人 / ${summary.bots} 人机`;
     details.textContent = `${summary.mapName || "暮色酒店"} · ${summary.modeName || "团队死斗"} · ${phases[summary.phase]} · ${roster} · ${summary.humans}/${summary.capacity} 席`;
     info.append(host, details);
-    const button = document.createElement("button");
-    button.className = "btn";
-    button.dataset.nav = "";
-    button.dataset.act = "online-room:" + summary.room;
-    button.dataset.joinable = String(summary.joinable);
-    button.disabled = busy || identityAuthBusy || !summary.joinable;
-    button.textContent = summary.joinable ? "加入战场 ›" : "真人已满";
+    const button = actionButton({
+      act: "online-room:" + summary.room,
+      label: summary.joinable ? "加入战场 ›" : "真人已满",
+      disabled: busy || identityAuthBusy || !summary.joinable,
+      dataset: { joinable: String(summary.joinable) },
+    });
     entry.append(info, button);
     list.append(entry);
   }
@@ -824,7 +924,7 @@ async function leave() {
   resolveRoomSetup = rejectRoomSetup = null;
   busy = false;
   setJoinBusy();
-  returnPage = null;
+  router.clearReturn("gunsmith");
   reportGate.reset();
   roomButton.hidden = dragButton.hidden = true;
   menus.pages.pause.querySelector("h1").textContent = "已暂停";
@@ -833,38 +933,37 @@ async function leave() {
   menus.go("main");
   status("已退出房间。空位由人机接替。");
 }
-const actions = {
-  online: () => void openOnlineLobby(),
+router.registerActions({
   training: () => {
     if (room || busy) void leave().then(openTraining);
     else openTraining();
   },
-  'training-back': () => menus.back(),
-  'training-start': startTraining,
-  "online-back": () => menus.back(),
-  "online-quick": () => join("quick"),
-  "online-create": () => join("create"),
-  "online-refresh": () => {
-    directory.retry();
-    void ensureCatalog().catch(() => {});
-  },
-  "online-next": () => {
-    if (!room || inMatch() || current()?.id !== room.host || !net.writer || !roomGeometryReady) return;
-    engine.prepareDeployment();
-    matchLoading.begin(room.mapName || room.mapId, room.modeName || room.modeId);
-    matchLoading.update(94, '正在等待服务器开战');
-    void command({ type: "start" });
-  },
-  "online-team-a": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 0 }); },
-  "online-team-b": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 1 }); },
-  "online-leave": leave,
-  "online-resume": () => resume(),
-  "online-drag": () => resume(true),
-  "online-gunsmith": () => {
-    returnPage = "online";
-    menus.go("gunsmith");
-  },
-};
+  "training-back": () => menus.back(),
+  "training-start": startTraining,
+  ...(multiplayerEnabled ? {
+    online: () => void openOnlineLobby(),
+    "online-back": () => menus.back(),
+    "online-quick": () => join("quick"),
+    "online-create": () => join("create"),
+    "online-refresh": () => {
+      directory.retry();
+      void ensureCatalog().catch(() => {});
+    },
+    "online-next": () => {
+      if (!room || inMatch() || current()?.id !== room.host || !net.writer || !roomGeometryReady) return;
+      engine.prepareDeployment();
+      matchLoading.begin(room.mapName || room.mapId, room.modeName || room.modeId);
+      matchLoading.update(94, "正在等待服务器开战");
+      void command({ type: "start" });
+    },
+    "online-team-a": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 0 }); },
+    "online-team-b": () => { if (room && !inMatch() && net.writer) void command({ type: "team", team: 1 }); },
+    "online-leave": leave,
+    "online-resume": () => resume(),
+    "online-drag": () => resume(true),
+    "online-gunsmith": () => router.go("gunsmith", { returnTo: "online", onReturn: updateLoadout }),
+  } : {}),
+}, { sound: "click" });
 function renderRoom() {
   setTeamPerspective(page, current()?.team);
   const coop = room?.modeId === "zombie-coop";

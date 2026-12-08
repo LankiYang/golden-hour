@@ -1,3 +1,5 @@
+import { modalDialog } from "./ui/primitives.js";
+
 const TOY_PLAY_AUTH_ERROR = "游玩《随时随地COD》需要登录 B站并授权 Toy 身份。请在授权弹窗中完成登录与授权后重试。";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -46,40 +48,21 @@ export function showBilibiliLoginPrompt(document = globalThis.document) {
   }
   const returnURL = "https://www.bilibili.com/toy/golden-hour/index.html";
   const loginURL = `https://passport.bilibili.com/login?gourl=${encodeURIComponent(returnURL)}`;
-  const overlay = document.createElement("div");
-  overlay.id = "bilibili-login-required";
-  overlay.className = "bilibili-login-overlay";
-  const dialog = document.createElement("section");
-  dialog.className = "bilibili-login-dialog";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-labelledby", "bilibili-login-title");
-  const title = document.createElement("h2");
-  title.id = "bilibili-login-title";
-  title.textContent = "登录 B站后继续";
-  const message = document.createElement("p");
-  message.textContent = "《随时随地COD》需要 B站账号身份。登录完成后回到本页，再次点击开始或加入。";
-  const actions = document.createElement("div");
-  actions.className = "bilibili-login-actions";
-  const login = document.createElement("a");
-  login.className = "nv primary";
-  login.href = loginURL;
-  login.target = "_blank";
-  login.rel = "noopener noreferrer";
-  login.textContent = "登录 B站";
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "btn";
-  cancel.textContent = "暂不登录";
-  const close = () => overlay.remove();
-  cancel.addEventListener("click", close);
-  overlay.addEventListener("click", event => { if (event.target === overlay) close(); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
-  actions.append(login, cancel);
-  dialog.append(title, message, actions);
-  overlay.append(dialog);
+  const { overlay, actions } = modalDialog({
+    doc: document,
+    id: "bilibili-login-required",
+    titleId: "bilibili-login-title",
+    className: "bilibili-login-overlay",
+    dialogClassName: "bilibili-login-dialog",
+    title: "登录 B站后继续",
+    message: "《随时随地COD》需要 B站账号身份。登录完成后回到本页，再次点击开始或加入。",
+    actions: [
+      { label: "登录 B站", primary: true, href: loginURL, target: "_blank", rel: "noopener noreferrer" },
+      { label: "暂不登录" },
+    ],
+  });
   document.body.append(overlay);
-  login.focus();
+  actions[0]?.focus?.();
   return true;
 }
 

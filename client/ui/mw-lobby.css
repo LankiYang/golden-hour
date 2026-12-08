@@ -1,0 +1,1485 @@
+/* ==========================================================================
+   Call of Duty: Modern Warfare II — Hardcore Tactical Bottom-Card Lobby (V2)
+   Palette: Deep Obsidian (#0D0B0A) + Golden Hour Amber (#FF8A2A / #FFB35C) + Crisp White.
+   Unified with native Gunsmith, Pause, Settings, and After-Action report palette.
+   ========================================================================== */
+
+:root {
+  --mw-accent: var(--or, #ff8a2a);
+  --mw-accent-hi: var(--or2, #ffb35c);
+  --mw-accent-rgb: 255, 138, 42;
+  --mw-accent-dim: rgba(var(--mw-accent-rgb), .16);
+  --mw-accent-border: rgba(var(--mw-accent-rgb), .62);
+  --mw-ink: #160b02;
+  --mw-carbon: rgba(13, 11, 10, .86);
+  --mw-carbon-hi: rgba(20, 17, 15, .94);
+  --mw-line: rgba(255, 255, 255, .14);
+}
+
+/* ==========================================================================
+   Compact / Mobile MWII Hardcore Bottom-Card Lobby (Portrait + Landscape + Tablet)
+   Synchronized 3-zone architecture: Top Command Bar + Open 3D Stage + 3-Card Dock.
+   ========================================================================== */
+body.compact-menu #ui:has(#pg-main.mw-lobby.on) #ui-scrim {
+  background:
+    linear-gradient(180deg, rgba(8, 7, 6, .84) 0%, rgba(8, 7, 6, .22) 24%, rgba(8, 7, 6, .08) 50%, rgba(8, 7, 6, .92) 84%, rgba(6, 5, 4, .98) 100%);
+}
+body.compact-menu #ui #pg-main.mw-lobby {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "header"
+    "career"
+    "."
+    "dock";
+  align-content: stretch;
+  align-items: start;
+  gap: 8px;
+  padding:
+    calc(var(--touch-safe-top) + 10px)
+    calc(var(--touch-safe-right) + 12px)
+    calc(var(--touch-safe-bottom) + 12px)
+    calc(var(--touch-safe-left) + 12px);
+  overflow: hidden;
+}
+body.compact-menu #ui #pg-main.mw-lobby .main-rail {
+  display: contents;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-top-header {
+  grid-area: header;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+body.compact-menu #ui #pg-main.mw-lobby .lockup {
+  grid-area: auto;
+  padding: 0 var(--home-utility) 0 10px;
+  border-left: 3px solid var(--mw-accent);
+}
+body.compact-menu #ui #pg-main.mw-lobby .kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: .16em;
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby .kicker::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: var(--mw-accent);
+  box-shadow: 0 0 6px var(--mw-accent);
+  flex: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby h1 {
+  font-size: clamp(26px, 6.8vw, 36px);
+  line-height: 1;
+  margin: 2px 0 0;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, .65);
+}
+body.compact-menu #ui #pg-main.mw-lobby h1 span {
+  display: inline;
+  margin-left: .14em;
+  color: var(--mw-accent);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mode {
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: rgba(235, 232, 228, .72);
+  margin: 3px 0 0;
+}
+
+/* Mobile Top Utility Nav (Mastery Drawer Toggle / Ranks / Settings) */
+body.compact-menu #ui #pg-main.mw-lobby .mw-top-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-top-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: rgba(14, 12, 11, .82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, .15);
+  border-bottom: 2px solid transparent;
+  color: rgba(242, 238, 234, .88);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-top-btn.is-active {
+  background: rgba(var(--mw-accent-rgb), .2);
+  border-color: var(--mw-accent-border);
+  border-bottom-color: var(--mw-accent);
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-nav-pill-arrow {
+  color: var(--mw-accent);
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* Compact Operator Calling Card + Collapsible Mastery Glass Drawer */
+body.compact-menu #ui #pg-main.mw-lobby .toy-career {
+  grid-area: career;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  z-index: 25;
+}
+body.compact-menu #ui #pg-main.mw-lobby #pcard {
+  grid-area: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(92px, .58fr);
+  gap: 6px 10px;
+  padding: 9px 11px;
+  background: linear-gradient(155deg, rgba(20, 17, 15, .88), rgba(11, 9, 8, .84));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-top: 2px solid var(--mw-accent);
+  clip-path: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .48);
+}
+body.compact-menu #ui #pg-main.mw-lobby .pc-lvl span {
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby .xpbar i,
+body.compact-menu #ui #pg-main.mw-lobby .ms .mbar i {
+  background: var(--mw-accent);
+}
+body.compact-menu #ui #pg-main.mw-lobby .toy-profile > .btn {
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 11px;
+  clip-path: none;
+  background: var(--mw-accent);
+  color: var(--mw-ink);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-mastery-shell {
+  position: relative;
+  display: block;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-mastery-shell #mastery {
+  display: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-mastery-shell.is-open #mastery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 10px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  max-height: min(48dvh, 360px);
+  padding: 10px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: rgba(14, 11, 10, .96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top: 2px solid var(--mw-accent);
+  clip-path: none;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .78);
+  z-index: 40;
+}
+body.compact-menu #ui #pg-main.mw-lobby #mastery .ms.eq {
+  box-shadow: inset 3px 0 0 var(--mw-accent);
+  background: linear-gradient(90deg, rgba(var(--mw-accent-rgb), .18), transparent 72%);
+}
+
+/* Bottom 3-Card Hardcore Play Dock on Mobile Portrait (1 Hero + 2 Side-by-Side) */
+body.compact-menu #ui #pg-main.mw-lobby .mw-dock {
+  grid-area: dock;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  z-index: 10;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav {
+  display: contents;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv:not([data-act="online"]):not([data-act="training"]) {
+  display: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv,
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv.primary {
+  width: 100%;
+  min-width: 0;
+  height: 112px;
+  min-height: 92px;
+  padding: 10px 12px 0;
+  margin: 0;
+  align-self: stretch;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 2px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(168deg, rgba(24, 20, 18, .92) 0%, rgba(11, 9, 8, .96) 100%);
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top: 2px solid rgba(255, 255, 255, .3);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .54);
+  transform: none;
+  transition: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv.primary {
+  grid-column: 1 / -1;
+  height: 126px;
+  border-color: var(--mw-accent-border);
+  border-top: 3px solid var(--mw-accent);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .62), 0 0 18px rgba(var(--mw-accent-rgb), .12);
+}
+body.compact-menu #ui #pg-main.mw-lobby .nv .mw-card-art {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background-size: cover;
+  background-position: center;
+  filter: saturate(.78) contrast(1.06) brightness(.78);
+}
+body.compact-menu #ui #pg-main.mw-lobby .nv.primary .mw-card-art {
+  filter: saturate(.9) contrast(1.08) brightness(.84);
+}
+body.compact-menu #ui #pg-main.mw-lobby .nv.has-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, rgba(12, 10, 9, .14) 0%, rgba(12, 10, 9, .42) 44%, rgba(9, 8, 7, .94) 86%, rgba(9, 8, 7, .98) 100%);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-card-eyebrow {
+  margin-bottom: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  background: rgba(12, 10, 9, .78);
+  border-left: 2px solid rgba(255, 255, 255, .44);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  color: rgba(235, 238, 242, .88);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-card-eyebrow.is-live {
+  border-left-color: var(--mw-accent);
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-card-eyebrow.is-live::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: var(--mw-accent);
+  box-shadow: 0 0 6px var(--mw-accent);
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv b {
+  font-size: 18px;
+  line-height: 1.08;
+  letter-spacing: .06em;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .75);
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv.primary b {
+  font-size: 23px;
+  letter-spacing: .08em;
+  color: #fff;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv em {
+  display: block;
+  font-size: 10px;
+  line-height: 1.25;
+  letter-spacing: .04em;
+  color: rgba(232, 234, 238, .82);
+  opacity: 1;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  text-align: left;
+}
+body.compact-menu #ui #pg-main.mw-lobby .mw-card-cta {
+  margin: 0 -12px;
+  width: calc(100% + 24px);
+  height: 24px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  background: rgba(255, 255, 255, .07);
+  border-top: 1px solid rgba(255, 255, 255, .11);
+  color: rgba(242, 238, 234, .88);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+body.compact-menu #ui #pg-main.mw-lobby .nv.primary .mw-card-cta {
+  background: var(--mw-accent);
+  border-top-color: var(--mw-accent-hi);
+  color: var(--mw-ink);
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv:is(:focus-visible, :active) {
+  border-color: var(--mw-accent-hi);
+  border-top-color: var(--mw-accent);
+  background: linear-gradient(168deg, rgba(32, 25, 21, .94) 0%, rgba(13, 10, 9, .97) 100%);
+  transform: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv:is(:focus-visible, :active) b,
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv:is(:focus-visible, :active) em {
+  color: #fff;
+  opacity: 1;
+}
+body.compact-menu #ui #pg-main.mw-lobby .vnav .nv:is(:focus-visible, :active) .mw-card-cta,
+body.compact-menu #ui #pg-main.mw-lobby #loadcard:is(:focus-visible, :active) .mw-card-cta {
+  background: var(--mw-accent-hi);
+  border-top-color: var(--mw-accent-hi);
+  color: var(--mw-ink) !important;
+}
+
+/* Mobile Merged Armory Showcase Card (#loadcard) inside Bottom Dock */
+body.compact-menu #ui #pg-main.mw-lobby #loadcard {
+  grid-area: auto;
+  width: 100%;
+  height: 112px;
+  min-height: 92px;
+  padding: 8px 12px 0;
+  margin: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  background:
+    radial-gradient(ellipse 75% 65% at 32% 48%, rgba(var(--mw-accent-rgb), .12), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .024) 0 1px, transparent 1px 20px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .024) 0 1px, transparent 1px 20px),
+    linear-gradient(168deg, rgba(24, 20, 18, .94), rgba(11, 9, 8, .97));
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top: 2px solid rgba(255, 255, 255, .36);
+  border-left: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .54);
+  transform: none;
+  transition: none;
+}
+body.compact-menu #ui #pg-main.mw-lobby #loadcard .sech {
+  margin: 0;
+  font-size: 9px;
+  letter-spacing: .14em;
+  opacity: .78;
+}
+body.compact-menu #ui #pg-main.mw-lobby #loadcard .sech span:last-child {
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby #loadcard .lc-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+body.compact-menu #ui #pg-main.mw-lobby #lc-img {
+  width: 58px;
+  height: 36px;
+  flex: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .8));
+}
+body.compact-menu #ui #pg-main.mw-lobby .lc-t {
+  min-width: 0;
+  flex: 1;
+}
+body.compact-menu #ui #pg-main.mw-lobby .lc-t span {
+  display: block;
+  font-size: 9px;
+  letter-spacing: .1em;
+  color: var(--mw-accent-hi);
+}
+body.compact-menu #ui #pg-main.mw-lobby .lc-t b {
+  display: block;
+  font-size: 13px;
+  line-height: 1.15;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.compact-menu #ui #pg-main.mw-lobby .lc-t i {
+  display: block;
+  font-size: 9px;
+  margin-top: 1px;
+  color: rgba(235, 232, 228, .66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.compact-menu #ui #pg-main.mw-lobby #loadcard :is(.lc-sub, .lc-fu) {
+  display: none;
+}
+
+/* Mobile Landscape & Tablet (data-menu-layout="wide"): Exact Desktop 3-Card Horizontal Dock */
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 340px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "header career"
+    ". ."
+    "dock dock";
+  column-gap: 12px;
+  row-gap: 8px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-top-header {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .lockup {
+  width: auto;
+  flex: 0 0 auto;
+  padding-right: 0;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-top-nav {
+  flex: 0 1 auto;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-top-btn {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .toy-career {
+  padding-top: 0;
+  padding-right: var(--home-utility);
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-mastery-shell.is-open #mastery {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: calc(var(--menu-height, 100dvh) - 110px);
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-dock {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 10px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .vnav .nv.primary {
+  grid-column: auto;
+  height: 152px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .vnav .nv,
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby #loadcard {
+  height: 152px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby #lc-img {
+  width: 96px;
+  height: 48px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .lc-t b {
+  font-size: 16px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby #loadcard .lc-sub {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, .1);
+  font-size: 10px;
+}
+
+/* Short Landscape Phone (e.g. 844x390, 667x375) & Short Portrait Safe Density */
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby {
+  padding:
+    calc(var(--touch-safe-top) + 8px)
+    calc(var(--touch-safe-right) + 12px)
+    calc(var(--touch-safe-bottom) + 8px)
+    calc(var(--touch-safe-left) + 12px);
+  row-gap: 6px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .lockup {
+  height: auto;
+  display: block;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby h1 {
+  font-size: 24px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .mw-top-btn {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby #pcard {
+  padding: 6px 9px;
+  gap: 4px 8px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .pc-stats {
+  display: none;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .vnav .nv,
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .vnav .nv.primary,
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby #loadcard {
+  height: 116px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .vnav .nv b {
+  font-size: 17px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .vnav .nv.primary b {
+  font-size: 20px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby #lc-img {
+  width: 74px;
+  height: 36px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby .lc-t b {
+  font-size: 14px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-main.mw-lobby #loadcard .lc-sub {
+  display: none;
+}
+body.compact-menu[data-menu-layout="portrait"][data-menu-density="tight"] #ui #pg-main.mw-lobby .vnav .nv.primary {
+  height: 106px;
+}
+body.compact-menu[data-menu-layout="portrait"][data-menu-density="tight"] #ui #pg-main.mw-lobby .vnav .nv,
+body.compact-menu[data-menu-layout="portrait"][data-menu-density="tight"] #ui #pg-main.mw-lobby #loadcard {
+  height: 98px;
+}
+
+/* Mobile Online & Training Pages Synchronized Controls */
+body.compact-menu #ui #pg-online .mw-seg-field {
+  grid-column: 1 / -1;
+  margin: 4px 0 6px;
+  gap: 5px;
+}
+body.compact-menu #ui #pg-online .mw-seg-btn {
+  min-height: 40px;
+  font-size: 12px;
+  padding: 4px 10px;
+}
+body.compact-menu #ui #pg-online #online-quick {
+  grid-column: 1 / -1;
+}
+body.compact-menu #ui #pg-online .page-col {
+  background: linear-gradient(168deg, rgba(20, 17, 15, .86), rgba(11, 9, 8, .84));
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-top: 2px solid rgba(255, 255, 255, .2);
+  padding: 10px 12px;
+}
+body.compact-menu #ui #pg-online .page-col-main {
+  border-top-color: var(--mw-accent);
+}
+body.compact-menu #ui #pg-online .mw-empty-rooms {
+  padding: 12px 14px;
+}
+body.compact-menu #ui #pg-online #online-hall .online-fill {
+  display: none;
+}
+body.compact-menu #ui #pg-training .training-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+body.compact-menu #ui #pg-training .map-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-training .map-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+body.compact-menu #ui #pg-training .map-card {
+  height: clamp(92px, 19vh, 168px);
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-training .map-card {
+  height: clamp(78px, 34vh, 136px);
+}
+body.compact-menu #ui #pg-training .training-actions {
+  grid-row: auto;
+  grid-column: auto;
+  margin-top: auto;
+  padding: 10px 12px;
+  gap: 10px;
+  background: linear-gradient(168deg, rgba(20, 17, 15, .9), rgba(11, 9, 8, .88));
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-left: 3px solid var(--mw-accent);
+}
+body.compact-menu #ui #pg-training .mw-training-diff {
+  flex: 1 1 220px;
+  gap: 6px 10px;
+}
+body.compact-menu #ui #pg-training .mw-training-diff .mw-seg-btn {
+  min-width: 56px;
+  min-height: 40px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+body.compact-menu #ui #pg-training #training-status {
+  display: none;
+}
+body.compact-menu #ui #pg-training #training-start {
+  width: 100%;
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-training #training-start {
+  width: auto;
+  min-width: 180px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-training .training-actions {
+  flex-wrap: nowrap;
+  padding: 8px 10px;
+}
+body.compact-menu[data-menu-density="short"] #ui #pg-training .mw-training-diff .mw-seg-btn {
+  min-height: 36px;
+  min-width: 48px;
+}
+
+/* ---------------- Shared MWII Segmented Tactical Pills (Online & Training) ---------------- */
+.mw-seg-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  margin: 1.2rem 0 1.4rem;
+}
+.mw-seg-field > select {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.mw-seg-label {
+  font-size: var(--f0);
+  letter-spacing: .24em;
+  color: rgba(220, 228, 236, .62);
+}
+.mw-seg-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+}
+.mw-seg-btn {
+  flex: 1 1 auto;
+  min-height: 3.6rem;
+  padding: .55rem 1.2rem;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .16);
+  color: rgba(235, 241, 246, .82);
+  font-size: var(--f1);
+  font-weight: 600;
+  letter-spacing: .12em;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s, transform .1s;
+}
+.mw-seg-btn:hover:not(:disabled),
+.mw-seg-btn:focus-visible:not(:disabled) {
+  background: rgba(255, 255, 255, .11);
+  border-color: rgba(255, 255, 255, .52);
+  color: #fff;
+}
+.mw-seg-btn.is-active {
+  background: var(--mw-accent);
+  border-color: var(--mw-accent-hi);
+  color: var(--mw-ink);
+  font-weight: 700;
+  box-shadow: 0 0 1.4rem rgba(var(--mw-accent-rgb), .28);
+}
+.mw-seg-btn:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.mw-seg-btn.is-active:disabled {
+  opacity: .68;
+}
+.mw-training-diff {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem 1.4rem;
+}
+.mw-training-diff .mw-seg-btn {
+  flex: 0 0 auto;
+  min-width: 7.4rem;
+}
+.mw-empty-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  padding: 2rem 2.2rem;
+  background:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, .016) 0 1px, transparent 1px 10px),
+    rgba(255, 255, 255, .025);
+  border: 1px dashed rgba(255, 255, 255, .18);
+  border-left: .28rem solid var(--mw-accent-border);
+}
+.mw-empty-rooms strong {
+  font-size: var(--f3);
+  letter-spacing: .1em;
+  color: #f3f7fa;
+}
+.mw-empty-rooms span {
+  font-size: var(--f1);
+  color: rgba(215, 224, 232, .66);
+  line-height: 1.5;
+  text-transform: none;
+}
+
+/* ---------------- Golden Hour Tactical Accents Across Lobby Pages ---------------- */
+:is(#pg-online, #pg-training, #pg-toy-ranks, #pg-toy-unlock) .btn:not(.ghost) {
+  background: var(--mw-accent);
+  color: var(--mw-ink);
+  clip-path: none;
+}
+:is(#pg-online, #pg-training, #pg-toy-ranks, #pg-toy-unlock) .btn:not(.ghost):hover,
+:is(#pg-online, #pg-training, #pg-toy-ranks, #pg-toy-unlock) .btn:not(.ghost):focus-visible {
+  background: var(--mw-accent-hi);
+}
+:is(#pg-online, #pg-training, #pg-toy-ranks, #pg-toy-unlock) .btn[disabled] {
+  background: rgba(var(--mw-accent-rgb), .12);
+  color: var(--mw-accent-hi);
+  box-shadow: inset 0 0 0 1px rgba(var(--mw-accent-rgb), .45);
+}
+:is(#pg-online, #pg-training) .nv {
+  border-left: .28rem solid rgba(255, 255, 255, .24);
+}
+:is(#pg-online, #pg-training) .nv b {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+:is(#pg-online, #pg-training) .nv:not(:disabled):is(:hover, :focus, .focus) {
+  border-left-color: var(--mw-accent);
+  background: linear-gradient(90deg, rgba(var(--mw-accent-rgb), .22), rgba(var(--mw-accent-rgb), .04) 88%);
+}
+#pg-online #online-quick,
+#pg-training #training-start {
+  border-left: .35rem solid var(--mw-accent);
+  background: linear-gradient(90deg, rgba(var(--mw-accent-rgb), .24), rgba(var(--mw-accent-rgb), .05) 88%);
+}
+#pg-online #online-quick b,
+#pg-training #training-start b {
+  color: var(--mw-accent-hi);
+}
+#pg-online #online-quick:not(:disabled):is(:hover, :focus, .focus),
+#pg-training #training-start:not(:disabled):is(:hover, :focus, .focus) {
+  background: var(--mw-accent);
+  border-left-color: var(--mw-accent-hi);
+}
+#pg-online #online-quick:not(:disabled):is(:hover, :focus, .focus) :is(b, em),
+#pg-training #training-start:not(:disabled):is(:hover, :focus, .focus) :is(b, em) {
+  color: var(--mw-ink);
+  opacity: 1;
+}
+body:not(.compact-menu) :is(#pg-online, #pg-training) .nv {
+  height: 5rem;
+  padding: 0 1.6rem;
+  gap: 1rem;
+}
+body:not(.compact-menu) :is(#pg-online, #pg-training) .nv b {
+  font-size: 2.15rem;
+  letter-spacing: .1em;
+}
+body:not(.compact-menu) :is(#pg-online, #pg-training) .nv em {
+  font-size: var(--f0);
+  letter-spacing: .08em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  justify-content: flex-end;
+}
+body:not(.compact-menu) :is(#pg-online, #pg-training) .nv:not(:disabled):is(:hover, :focus, .focus) {
+  transform: translateX(.4rem);
+}
+body:not(.compact-menu) #pg-online #online-quick,
+body:not(.compact-menu) #pg-training #training-start {
+  height: 5.8rem;
+}
+body:not(.compact-menu) #pg-online #online-quick b,
+body:not(.compact-menu) #pg-training #training-start b {
+  font-size: 2.55rem;
+  letter-spacing: .12em;
+}
+.map-card[aria-checked="true"] {
+  border-color: var(--mw-accent);
+  box-shadow: inset 0 0 0 1px var(--mw-accent), 0 0 1.8rem rgba(var(--mw-accent-rgb), .24);
+}
+.map-card[aria-checked="true"]::after {
+  background: var(--mw-accent);
+  color: var(--mw-ink);
+}
+.map-card-new {
+  background: var(--mw-accent);
+  color: var(--mw-ink);
+}
+#pg-online .kicker,
+#pg-online .online-member span:last-child,
+#pg-online #online-result,
+#pg-toy-ranks .toy-kill-stats strong {
+  color: var(--mw-accent-hi);
+}
+
+@media screen {
+  /* ==========================================================================
+     Desktop Main Lobby (#pg-main.mw-lobby) — Top Nav + Open 3D Stage + 3 Big Cards
+     ========================================================================== */
+  body:not(.compact-menu) #ui:has(#pg-main.mw-lobby.on) #ui-scrim {
+    background:
+      linear-gradient(180deg, rgba(8, 7, 6, .82) 0%, rgba(8, 7, 6, .18) 20%, rgba(8, 7, 6, .06) 52%, rgba(8, 7, 6, .92) 90%, rgba(6, 5, 4, .98) 100%),
+      radial-gradient(ellipse 86% 68% at 50% 42%, transparent 56%, rgba(6, 5, 4, .52) 100%);
+  }
+
+  body:not(.compact-menu) #pg-main.mw-lobby .main-rail {
+    position: absolute;
+    left: 4.8rem;
+    right: 4.8rem;
+    top: 2.4rem;
+    bottom: 6.8rem;
+    width: auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2rem;
+    pointer-events: none;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby.on .main-rail > * {
+    pointer-events: auto;
+  }
+
+  /* ---------------- Top Command Bar (Brand + Global Utility Nav) ---------------- */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 3.2rem;
+    padding-right: 44rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lockup {
+    position: static;
+    inset: auto;
+    flex: 0 0 auto;
+    padding-left: 1.3rem;
+    border-left: .3rem solid var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: .75rem;
+    font-size: max(10px, 1rem);
+    letter-spacing: .32em;
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .kicker::before {
+    content: "";
+    width: .55rem;
+    height: .55rem;
+    background: var(--mw-accent);
+    box-shadow: 0 0 .9rem var(--mw-accent);
+    flex: none;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby h1 {
+    margin: .35rem 0 0;
+    font-size: 5rem;
+    line-height: .95;
+    letter-spacing: .05em;
+    text-shadow: 0 .4rem 2.4rem rgba(0, 0, 0, .65);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby h1 span {
+    display: inline;
+    margin-left: .14em;
+    color: var(--mw-accent);
+    text-shadow: 0 0 3.6rem rgba(var(--mw-accent-rgb), .42);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mode {
+    margin-top: .55rem;
+    font-size: max(10px, 1rem);
+    letter-spacing: .2em;
+    color: rgba(226, 234, 240, .74);
+    opacity: 1;
+  }
+
+  /* MWII Global Top Utility Tabs (Mastery / Ranks / Settings) */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-nav {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding-top: .35rem;
+    flex-wrap: wrap;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-btn {
+    height: 3.6rem;
+    padding: 0 1.45rem;
+    display: inline-flex;
+    align-items: center;
+    gap: .6rem;
+    background: rgba(14, 12, 11, .76);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-bottom: .2rem solid transparent;
+    color: rgba(242, 238, 234, .86);
+    font-size: var(--f1);
+    font-weight: 600;
+    letter-spacing: .16em;
+    cursor: pointer;
+    transition: background .14s, border-color .14s, color .14s;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-btn:hover,
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-btn:focus-visible {
+    background: rgba(28, 23, 20, .92);
+    border-color: rgba(255, 255, 255, .42);
+    border-bottom-color: var(--mw-accent);
+    color: #fff;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-top-btn.is-active {
+    background: rgba(var(--mw-accent-rgb), .18);
+    border-color: var(--mw-accent-border);
+    border-bottom-color: var(--mw-accent);
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-nav-pill-arrow {
+    color: var(--mw-accent);
+    font-size: var(--f1);
+    line-height: 1;
+  }
+
+  /* ---------------- Top-Right Compact Operator Calling Card + Mastery Drawer ---------------- */
+  body:not(.compact-menu) #pg-main.mw-lobby .toy-career {
+    top: 2.4rem;
+    right: 4.8rem;
+    width: max(39rem, 312px);
+    gap: .6rem;
+    z-index: 8;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #pcard {
+    background: linear-gradient(155deg, rgba(20, 17, 15, .88), rgba(11, 9, 8, .84));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-top: .22rem solid var(--mw-accent);
+    clip-path: none;
+    padding: 1.05rem 1.45rem 1rem;
+    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, .48);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #pcard .pc-top {
+    gap: 1.15rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #pcard .rank-svg {
+    width: 4.8rem;
+    height: 4.8rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .pc-lvl {
+    margin: .08rem 0 .4rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .pc-lvl b {
+    font-size: 2.55rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .pc-lvl span {
+    font-size: var(--f2);
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .xpbar i {
+    background: linear-gradient(90deg, var(--mw-accent), var(--mw-accent-hi));
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .pc-stats {
+    margin-top: .8rem;
+    padding-top: .7rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .pc-stats b {
+    font-size: 1.9rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .toy-profile {
+    margin-top: .65rem;
+    padding-top: .55rem;
+    border-top: 1px solid rgba(255, 255, 255, .1);
+    align-items: center;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .toy-profile > .btn {
+    height: 2.8rem;
+    padding: 0 1.1rem;
+    font-size: var(--f0);
+    letter-spacing: .14em;
+    clip-path: none;
+    background: var(--mw-accent);
+    color: var(--mw-ink);
+  }
+
+  /* Collapsible Mastery Glass Drawer anchored cleanly under #pcard */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-mastery-shell {
+    position: relative;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-mastery-shell #mastery {
+    display: none;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-mastery-shell.is-open #mastery {
+    display: block;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    max-height: 44rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(14, 11, 10, .95);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-top: .22rem solid var(--mw-accent);
+    clip-path: none;
+    box-shadow: 0 2.2rem 5rem rgba(0, 0, 0, .75);
+    z-index: 20;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #mastery .ms.eq {
+    box-shadow: inset .3rem 0 0 var(--mw-accent);
+    background: linear-gradient(90deg, rgba(var(--mw-accent-rgb), .18), transparent 72%);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #mastery .ms .mbar i {
+    background: var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #mastery .ms > div {
+    min-width: 0;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #mastery .ms .mn > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.compact-menu) :is(#pg-main.mw-lobby #mastery, .page-col, .page-stack) {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--mw-accent-rgb), .48) rgba(12, 10, 9, .6);
+  }
+  body:not(.compact-menu) :is(#pg-main.mw-lobby #mastery, .page-col, .page-stack)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  body:not(.compact-menu) :is(#pg-main.mw-lobby #mastery, .page-col, .page-stack)::-webkit-scrollbar-track {
+    background: rgba(12, 10, 9, .55);
+  }
+  body:not(.compact-menu) :is(#pg-main.mw-lobby #mastery, .page-col, .page-stack)::-webkit-scrollbar-thumb {
+    background: rgba(var(--mw-accent-rgb), .45);
+  }
+  body:not(.compact-menu) :is(#pg-main.mw-lobby #mastery, .page-col, .page-stack)::-webkit-scrollbar-thumb:hover {
+    background: var(--mw-accent);
+  }
+
+  /* ==========================================================================
+     Bottom 3-Card Hardcore Play Dock (Online Hero + Solo Training + Armory)
+     ========================================================================== */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-dock {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 2.7fr) minmax(0, 1.35fr);
+    gap: 1.4rem;
+    align-items: stretch;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-dock > :is(.vnav, #loadcard) {
+    position: static;
+    inset: auto;
+    margin: 0;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 1.4rem;
+    width: 100%;
+    align-items: stretch;
+  }
+  /* Hide system/redundant cards from desktop bottom dock (moved to Top Nav / Training / Armory) */
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:not([data-act="online"]):not([data-act="training"]) {
+    display: none;
+  }
+
+  /* Play Mode Cards (.nv) */
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv,
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:not(.primary),
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary {
+    width: auto;
+    min-width: 0;
+    height: 19.2rem;
+    padding: 1.4rem 1.7rem 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: .35rem;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    background: linear-gradient(168deg, rgba(24, 20, 18, .92) 0%, rgba(11, 9, 8, .96) 100%);
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-top: .24rem solid rgba(255, 255, 255, .28);
+    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, .52);
+    transition: transform .18s var(--ease), border-color .16s, box-shadow .18s;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary {
+    grid-column: span 2;
+    border-color: var(--mw-accent-border);
+    border-top: .28rem solid var(--mw-accent);
+    box-shadow: 0 1.6rem 3.8rem rgba(0, 0, 0, .62), 0 0 2.4rem rgba(var(--mw-accent-rgb), .12);
+  }
+
+  /* Subtle MWII corner reticle ticks (pure CSS, zero extra DOM) */
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv::before,
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard::before {
+    content: "";
+    position: absolute;
+    inset: .65rem;
+    pointer-events: none;
+    z-index: 2;
+    background:
+      linear-gradient(var(--mw-accent), var(--mw-accent)) right top / .7rem 1px no-repeat,
+      linear-gradient(var(--mw-accent), var(--mw-accent)) right top / 1px .7rem no-repeat;
+    opacity: .42;
+    transition: opacity .16s;
+  }
+
+  /* Background Photography: subtly desaturated at rest, vibrant cinema color on hover/focus */
+  body:not(.compact-menu) #pg-main.mw-lobby .nv .mw-card-art {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    background-size: cover;
+    background-position: center;
+    filter: saturate(.62) contrast(1.08) brightness(.78);
+    transition: transform .42s var(--ease), filter .24s;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .nv.primary .mw-card-art {
+    filter: saturate(.82) contrast(1.08) brightness(.84);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .nv.has-art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      linear-gradient(180deg, rgba(12, 10, 9, .16) 0%, rgba(12, 10, 9, .42) 45%, rgba(9, 8, 7, .94) 86%, rgba(9, 8, 7, .98) 100%);
+  }
+
+  /* Minimal Top-Left Tactical Eyebrow (no 01/02 web-template numbering) */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-card-eyebrow {
+    margin-bottom: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: .6rem;
+    padding: .22rem .65rem;
+    background: rgba(12, 10, 9, .76);
+    border-left: .2rem solid rgba(255, 255, 255, .42);
+    font-size: max(9.5px, .95rem);
+    font-weight: 700;
+    letter-spacing: .2em;
+    color: rgba(232, 240, 246, .84);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-card-eyebrow.is-live {
+    border-left-color: var(--mw-accent);
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-card-eyebrow.is-live::before {
+    content: "";
+    width: .5rem;
+    height: .5rem;
+    background: var(--mw-accent);
+    box-shadow: 0 0 .7rem var(--mw-accent);
+  }
+
+  /* Card Headings & Subtitles */
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv b {
+    font-size: 2.85rem;
+    line-height: 1.05;
+    letter-spacing: .1em;
+    color: #f6f9fb;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    text-shadow: 0 .2rem 1.4rem rgba(0, 0, 0, .75);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary b {
+    font-size: 3.6rem;
+    letter-spacing: .12em;
+    color: #fff;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv em {
+    font-size: max(11px, 1.12rem);
+    letter-spacing: .1em;
+    color: rgba(224, 232, 238, .82);
+    opacity: 1;
+    margin-bottom: .95rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  /* Full-Bleed Bottom Tactical CTA Strip */
+  body:not(.compact-menu) #pg-main.mw-lobby .mw-card-cta {
+    margin: 0 -1.7rem;
+    width: calc(100% + 3.4rem);
+    height: 3.2rem;
+    padding: 0 1.7rem;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    background: rgba(255, 255, 255, .06);
+    border-top: 1px solid rgba(255, 255, 255, .1);
+    color: rgba(232, 240, 246, .84);
+    font-size: var(--f0);
+    font-weight: 700;
+    letter-spacing: .24em;
+    transition: background .16s, color .16s, border-color .16s;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .nv.primary .mw-card-cta {
+    background: var(--mw-accent);
+    border-top-color: var(--mw-accent-hi);
+    color: var(--mw-ink);
+  }
+
+  /* Card Hover / Focus States */
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:hover,
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:focus,
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.focus {
+    transform: translateY(-.55rem);
+    border-color: var(--mw-accent-hi);
+    border-top-color: var(--mw-accent);
+    background: linear-gradient(168deg, rgba(32, 25, 21, .94) 0%, rgba(13, 10, 9, .97) 100%);
+    box-shadow: 0 2rem 4.2rem rgba(0, 0, 0, .72), 0 0 0 1px var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary:focus b,
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary:focus em {
+    color: #fff;
+    opacity: 1;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:is(:hover, :focus, .focus) .mw-card-art {
+    transform: scale(1.06);
+    filter: saturate(1.12) contrast(1.1) brightness(.96);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:is(:hover, :focus, .focus)::before,
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard:is(:hover, :focus, :focus-visible)::before {
+    opacity: 1;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:is(:hover, :focus, .focus) .mw-card-cta,
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard:is(:hover, :focus, :focus-visible) .mw-card-cta {
+    background: var(--mw-accent-hi);
+    border-top-color: var(--mw-accent-hi);
+    color: var(--mw-ink) !important;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv:active {
+    transform: translateY(-.2rem) scale(.99);
+  }
+
+  /* ---------------- Merged Enlarged Armory Showcase Card (#loadcard) ---------------- */
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard {
+    width: 100%;
+    height: 19.2rem;
+    padding: 1.25rem 1.7rem 0;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background:
+      radial-gradient(ellipse 75% 65% at 32% 48%, rgba(var(--mw-accent-rgb), .1), transparent 68%),
+      repeating-linear-gradient(90deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 28px),
+      linear-gradient(168deg, rgba(24, 20, 18, .94), rgba(11, 9, 8, .97));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-top: .24rem solid rgba(255, 255, 255, .36);
+    border-left: 1px solid rgba(255, 255, 255, .18);
+    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, .54);
+    outline: none;
+    transition: transform .18s var(--ease), border-color .16s, box-shadow .18s;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard:hover,
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard:focus,
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard:focus-visible {
+    transform: translateY(-.55rem);
+    border-color: var(--mw-accent-hi);
+    border-top-color: var(--mw-accent);
+    box-shadow: 0 2rem 4.2rem rgba(0, 0, 0, .72), 0 0 0 1px var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard .sech {
+    margin-bottom: .35rem;
+    letter-spacing: .24em;
+    opacity: .76;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #loadcard .sech span:last-child {
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-main {
+    gap: 1.4rem;
+    flex: 1 1 auto;
+    align-items: center;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby #lc-img {
+    width: 18.5rem;
+    height: 7.4rem;
+    filter: drop-shadow(0 .6rem 1.2rem rgba(0, 0, 0, .82));
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-t b {
+    font-size: 2.25rem;
+    line-height: 1.08;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-t span {
+    letter-spacing: .22em;
+    color: var(--mw-accent-hi);
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-t i {
+    margin-top: .35rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-sub {
+    margin-top: .2rem;
+    margin-bottom: .55rem;
+    padding-top: .5rem;
+    gap: 1.6rem;
+    opacity: .85;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-sub img {
+    height: 2rem;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .lc-fu {
+    display: none;
+  }
+
+  /* Clean Conflict-Free Legend & Version Footer */
+  body:not(.compact-menu) #pg-main.mw-lobby .legend {
+    left: 4.8rem;
+    bottom: 2.3rem;
+    opacity: .78;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .legend .mw-legend-adjust {
+    display: none;
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby .ver {
+    right: 4.8rem;
+    bottom: 2.3rem;
+    letter-spacing: .26em;
+  }
+
+  @keyframes mw-card-rise {
+    from { opacity: 0; transform: translateY(1.4rem); }
+  }
+  body:not(.compact-menu) #pg-main.mw-lobby.on .nv,
+  body:not(.compact-menu) #pg-main.mw-lobby.on #loadcard {
+    animation: mw-card-rise .36s var(--ease) backwards;
+  }
+
+  /* ==========================================================================
+     Unified MWII Tactical Glass for Online / Training / Ranks / Unlock Pages
+     ========================================================================== */
+  body:not(.compact-menu) .page-split {
+    left: 4.8rem;
+    right: 4.8rem;
+    top: 12.2rem;
+    bottom: 8.4rem;
+    grid-template-columns: 44rem minmax(0, 1fr);
+    gap: 2.2rem;
+    align-items: start;
+  }
+  body:not(.compact-menu) .page-stack {
+    inset: 12.2rem 4.8rem 8.4rem;
+  }
+  body:not(.compact-menu) .page-col {
+    max-height: 100%;
+    background: linear-gradient(168deg, rgba(20, 17, 15, .88), rgba(11, 9, 8, .86));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .13);
+    border-top: .22rem solid rgba(255, 255, 255, .24);
+    padding: 1.8rem 2.2rem;
+    box-shadow: 0 1.4rem 3.6rem rgba(0, 0, 0, .44);
+  }
+  body:not(.compact-menu) .page-col-main {
+    border-top-color: var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-online #online-hall .online-fill {
+    display: none;
+  }
+  body:not(.compact-menu) #pg-online .online-connect-hint {
+    margin: .9rem 0 .4rem;
+    font-size: var(--f1);
+    color: rgba(215, 224, 232, .56);
+    line-height: 1.5;
+  }
+  body:not(.compact-menu) .gh-field {
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .11);
+    border-left: .25rem solid var(--mw-accent-border);
+    margin: 1rem 0;
+  }
+  body:not(.compact-menu) .map-card {
+    border-color: rgba(255, 255, 255, .18);
+    transition: transform .18s var(--ease), border-color .16s, box-shadow .18s;
+  }
+  body:not(.compact-menu) .map-card img {
+    transition: transform .36s var(--ease);
+  }
+  body:not(.compact-menu) .map-card:hover:not(:disabled) {
+    transform: translateY(-.25rem);
+    border-color: rgba(255, 255, 255, .68);
+  }
+  body:not(.compact-menu) .map-card:hover:not(:disabled) img {
+    transform: scale(1.05);
+  }
+  body:not(.compact-menu) .online-room-entry {
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .13);
+    border-left: .28rem solid var(--mw-accent);
+    transition: border-color .14s, background .14s;
+  }
+  body:not(.compact-menu) .online-room-entry:hover {
+    border-color: var(--mw-accent-hi);
+    background: rgba(var(--mw-accent-rgb), .09);
+  }
+  body:not(.compact-menu) #pg-training .training-actions {
+    margin-top: 2rem;
+    padding: 1.4rem 1.8rem;
+    background: linear-gradient(168deg, rgba(20, 17, 15, .88), rgba(11, 9, 8, .86));
+    border: 1px solid rgba(255, 255, 255, .13);
+    border-left: .28rem solid var(--mw-accent);
+  }
+  body:not(.compact-menu) #pg-training #training-start {
+    width: auto;
+    min-width: 28rem;
+  }
+  body:not(.compact-menu) :is(#pg-online, #pg-training, #pg-toy-ranks, #pg-toy-unlock) .legend {
+    left: 4.8rem;
+    bottom: 2.3rem;
+  }
+}

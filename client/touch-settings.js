@@ -1,7 +1,7 @@
 import { CONTROL_DEFS, defaultLayout, normalizeLayout, controlRect, overlappingControls } from "./touch-layout.js";
 
 // Reuse the native settings panel and page controller, including Back/Escape.
-export function installTouchSettings({ menus, controls }) {
+export function installTouchSettings({ menus, controls, router }) {
   if (!controls) return;
   const settings = document.createElement("section");
   settings.className = "touch-settings";
@@ -237,21 +237,34 @@ export function installTouchSettings({ menus, controls }) {
     const control = event.target.closest("[data-control]");
     if (control) { selected = control.dataset.control; render(); }
   });
-  const back = menus.back;
-  menus.back = function (...args) {
-    if (this.page === "touch-layout") {
-      endDrag(); draft = null;
-      this.go("settings"); this._tab("controls"); syncSettings();
-      return;
-    }
-    return back.apply(this, args);
-  };
-  const go = menus.go;
-  menus.go = function (name, ...args) {
-    if (this.page === "touch-layout" && name !== "touch-layout") { endDrag(); draft = null; }
-    document.body.classList.toggle("touch-editing", name === "touch-layout");
-    return go.call(this, name, ...args);
-  };
+  const activeRouter = router ?? menus._router;
+  if (activeRouter) {
+    activeRouter.registerPage("touch-layout", {
+      element: page,
+      onEnter() { document.body.classList.add("touch-editing"); },
+      onLeave() { endDrag(); draft = null; document.body.classList.remove("touch-editing"); },
+      onBack() {
+        endDrag(); draft = null;
+        menus.go("settings"); menus._tab("controls"); syncSettings();
+      },
+    });
+  } else {
+    const back = menus.back;
+    menus.back = function (...args) {
+      if (this.page === "touch-layout") {
+        endDrag(); draft = null;
+        this.go("settings"); this._tab("controls"); syncSettings();
+        return;
+      }
+      return back.apply(this, args);
+    };
+    const go = menus.go;
+    menus.go = function (name, ...args) {
+      if (this.page === "touch-layout" && name !== "touch-layout") { endDrag(); draft = null; }
+      document.body.classList.toggle("touch-editing", name === "touch-layout");
+      return go.call(this, name, ...args);
+    };
+  }
   addEventListener("blur", () => endDrag());
   addEventListener("resize", () => { endDrag(); render(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) endDrag(); });

@@ -107,10 +107,12 @@ export function installMenuPages(menus, doc = document) {
     page.insertBefore(tabs, page.querySelector('.e-cols'));
     return result;
   };
-  const go = menus.go;
-  menus.go = function(name, ...args) {
-    const previous = this.page, result = go.call(this, name, ...args);
-    if (previous !== name) this.pages[name]?.scrollTo(0, 0);
-    return result;
-  };
+  if (!menus._router) {
+    const go = menus.go;
+    menus.go = function(name, ...args) {
+      const previous = this.page, result = go.call(this, name, ...args);
+      if (previous !== name) this.pages[name]?.scrollTo(0, 0);
+      return result;
+    };
+  }
 }

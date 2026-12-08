@@ -49,7 +49,9 @@ body.compact-menu #ui #pg-main :is(.lockup, .vnav, #loadcard, #pcard, #mastery, 
   max-height: none;
   margin: 0;
 }
-body.compact-menu #ui #pg-main .toy-career { display: contents; }
+body.compact-menu #ui #pg-main .toy-career,
+body.compact-menu #ui #pg-main .main-rail,
+body.compact-menu #ui #pg-pause .pause-rail { display: contents; }
 body.compact-menu #ui #pg-main .lockup { grid-area: brand; padding-right: var(--home-utility); }
 body.compact-menu #ui #pg-main h1 {
   font-size: clamp(28px, 7vw, 42px);
@@ -257,7 +259,7 @@ body.compact-menu #ui :where(.page:not(#pg-main)) {
   overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch;
 }
 body.compact-menu #ui .page > :is(.topbar, .lockup, .legend) { flex: none; }
-body.compact-menu #ui :is(.topbar, .lockup, .vnav, #p-board, .st-body, .gs-left, .gs-right, .gs-stage, .online-layout, .training-layout) {
+body.compact-menu #ui :is(.topbar, .lockup, .vnav, #p-board, .st-body, .gs-left, .gs-right, .gs-stage, .page-split, .page-stack, .online-layout, .training-layout) {
   position: static; inset: auto; width: auto; min-width: 0; min-height: 0; max-width: 100%; margin: 0;
 }
 body.compact-menu #ui .legend { display: none; }
@@ -283,7 +285,7 @@ body.compact-menu #ui .topbar h2 { font-size: clamp(20px, 3vw, 28px); letter-spa
 body.compact-menu #ui .backb { height: 44px; padding: 0 10px; flex: none; }
 body.compact-menu #ui .tabs { margin: 0; display: flex; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; touch-action: pan-x; }
 body.compact-menu #ui .tab { height: auto; flex: none; padding: 8px 12px; letter-spacing: .04em; }
-body.compact-menu #ui .online-mode { margin: 0; min-width: 0; font-size: 11px; line-height: 1.4; letter-spacing: .02em; }
+body.compact-menu #ui :is(.page-meta, .online-mode) { margin: 0; min-width: 0; font-size: 11px; line-height: 1.4; letter-spacing: .02em; }
 
 /* Settings: the header stays put; the active panel owns scrolling. */
 body.compact-menu #ui .st-body { flex: 1; overflow: hidden; }
@@ -312,13 +314,13 @@ body.compact-menu #ui #pg-online .online-layout { flex: 1; display: grid; grid-t
 body.compact-menu #ui #pg-online .online-layout:has(#online-maps:not([hidden])) { grid-template-rows: auto minmax(0,1fr); }
 body.compact-menu #ui .map-briefing { grid-column: 1 / -1; }
 body.compact-menu #ui .map-card { height: clamp(66px, 12vh, 130px); min-height: 60px; }
-body.compact-menu #ui .online-commands { overflow-y: auto; min-height: 0; padding-right: 3px; }
-body.compact-menu #ui .online-commands > .nv { margin-top: 6px; }
-body.compact-menu #ui :is(.online-commands, .online-squad) p { font-size: 11px; letter-spacing: .02em; line-height: 1.5; margin: 6px 0; }
-body.compact-menu #ui .online-field { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 6px; min-height: 44px; padding: 4px 6px; margin: 6px 0; }
-body.compact-menu #ui .online-field :is(select, input) { font-size: 16px; letter-spacing: 0; min-height: 44px; min-width: 0; }
-body.compact-menu #ui .online-field :is(span,strong) { font-size: 12px; overflow-wrap: anywhere; }
-body.compact-menu #ui .online-squad { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+body.compact-menu #ui :is(.page-col-main, .online-commands) { overflow-y: auto; min-height: 0; padding-right: 3px; }
+body.compact-menu #ui :is(.page-col-main, .online-commands) > .nv { margin-top: 6px; }
+body.compact-menu #ui :is(.page-col, .online-commands, .online-squad) p { font-size: 11px; letter-spacing: .02em; line-height: 1.5; margin: 6px 0; }
+body.compact-menu #ui :is(.gh-field, .online-field) { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 6px; min-height: 44px; padding: 4px 6px; margin: 6px 0; }
+body.compact-menu #ui :is(.gh-field, .online-field) :is(select, input) { font-size: 16px; letter-spacing: 0; min-height: 44px; min-width: 0; }
+body.compact-menu #ui :is(.gh-field, .online-field) :is(span,strong) { font-size: 12px; overflow-wrap: anywhere; }
+body.compact-menu #ui :is(.page-col-side, .online-squad) { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 body.compact-menu #ui #online-hall { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 body.compact-menu #ui .online-hall-heading { flex: none; margin: 4px 0; }
 body.compact-menu #ui .online-room-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 3px 4px 0; }
@@ -458,8 +460,9 @@ body.compact-menu #ui #pg-touch-layout { display: block; padding: 0; }
   body.compact-menu #ui #pg-end .e-col:not([data-report-active]) { display: none; }
   body.compact-menu #ui #pg-end .e-col .tbl { grid-template-columns: minmax(0,1fr); gap: 14px; }
   body.compact-menu #ui :is(.toy-rank-layout,.toy-unlock-layout) { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
-  body.compact-menu #ui .toy-rank-layout > .online-commands { max-height: 34vh; }
+  body.compact-menu #ui .toy-rank-layout > :is(.page-col-main, .online-commands) { max-height: 34vh; }
   body.compact-menu #ui .toy-unlock-layout { display: block; overflow-y: auto; }
+  body.compact-menu #ui .toy-unlock-layout > .page-col-main { margin-bottom: 18px; }
 }
 @media (min-width: 1100px) and (min-height: 620px) {
   body.compact-menu #ui #pg-gunsmith { grid-template-columns: minmax(200px,.8fr) minmax(0,1.6fr) minmax(200px,.8fr); grid-template-rows: auto minmax(0,1fr) auto; grid-template-areas: 'header header header' 'options preview stats' 'upgrade actions actions'; }

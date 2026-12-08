@@ -2,9 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyProfile } from "./progress-ledger.js";
 import {
-  installWeaponChallenges,
+  DEFAULT_PRIMARY_WEAPON, FREE_BASE_WEAPONS, SOCIAL_LOCKED_WEAPONS,
+  SOCIAL_ONLY_WEAPONS, TWO_STEP_WEAPONS, WEAPON_CATALOG, WEAPON_IDS,
+} from "./weapon-catalog.js";
+import {
+  installWeaponChallenges, isWeaponGrowthUnlocked, rankForXP, resolveWeaponGate,
   rpkCamoStatus, rpkChallengeCatalog, rpkAttachmentStatus,
-  sanitizeWeaponBuild, weaponAttachmentStatus, weaponChallengeCatalog, weaponMasteryTrack,
+  sanitizeWeaponBuild, weaponAttachmentStatus, weaponChallengeCatalog,
+  weaponMasteryTrack, weaponUnlockStatus, WEAPON_UNLOCKS, xpForRank,
 } from "./rpk-challenges.js";
 
 test("every non-factory attachment on every weapon has its own challenge", () => {
@@ -224,4 +229,347 @@ test("gunsmith UI renders Chinese lock status, progress bar, and pushes in-match
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test("Arsenal v2 new weapons require progressive rank/kill/headshot growth unlocks (never gifted via legacy flag)", () => {
+  assert.equal(rankForXP(0), 1);
+  assert.equal(rankForXP(xpForRank(4) - 1), 3);
+  assert.equal(rankForXP(xpForRank(4)), 4);
+  assert.equal(rankForXP(xpForRank(12)), 12);
+
+  const fresh = emptyProfile();
+  fresh.allAttachmentsUnlocked = true; // Veteran attachment flag must NOT gift new weapons
+  for (const base of ["ar", "smg", "shotgun", "pistol", "m200", "rpk"]) {
+    assert.equal(isWeaponGrowthUnlocked(fresh, base), true, `${base} is not growth-gated`);
+  }
+  for (const w of ["acr", "vector", "scar", "mk14"]) {
+    const st = weaponUnlockStatus(fresh, w);
+    assert.equal(st.done, false, `${w} must start locked`);
+    assert.ok(st.rankNeeded >= 4, `${w} needs rank >= 4`);
+  }
+
+  // Strictly staggered rank & kill milestones: ACR (Lv4/50) < Vector (Lv6/120) < SCAR (Lv9/220/35HS) < Mk14 (Lv12/360/65HS)
+  assert.ok(WEAPON_UNLOCKS.acr.rank < WEAPON_UNLOCKS.vector.rank);
+  assert.ok(WEAPON_UNLOCKS.vector.rank < WEAPON_UNLOCKS.scar.rank);
+  assert.ok(WEAPON_UNLOCKS.scar.rank < WEAPON_UNLOCKS.mk14.rank);
+
+  // Short by 1 kill -> still locked
+  const nearAcr = emptyProfile();
+  nearAcr.xp = xpForRank(4);
+  nearAcr.kills = 49;
+  assert.equal(isWeaponGrowthUnlocked(nearAcr, "acr"), false);
+  nearAcr.kills = 50;
+  assert.equal(isWeaponGrowthUnlocked(nearAcr, "acr"), true);
+  assert.equal(isWeaponGrowthUnlocked(nearAcr, "vector"), false);
+
+  // SCAR requires rank + kills + total headshots across weapons
+  const scarTest = emptyProfile();
+  scarTest.xp = xpForRank(9);
+  scarTest.kills = 220;
+  scarTest.weapons.ar.kills = 120;
+  scarTest.weapons.ar.headshots = 20;
+  scarTest.weapons.acr.kills = 100;
+  scarTest.weapons.acr.headshots = 14; // 34 total headshots -> still locked
+  assert.equal(isWeaponGrowthUnlocked(scarTest, "scar"), false);
+  scarTest.weapons.acr.headshots = 15; // 35 total headshots -> unlocked!
+  assert.equal(isWeaponGrowthUnlocked(scarTest, "scar"), true);
+  assert.equal(isWeaponGrowthUnlocked(scarTest, "mk14"), false);
+
+  // Mk 14 unlocks at Lv.12 + 360 kills + 65 headshots
+  const mkTest = emptyProfile();
+  mkTest.xp = xpForRank(12);
+  mkTest.kills = 360;
+  mkTest.weapons.scar.kills = 360;
+  mkTest.weapons.scar.headshots = 65;
+  assert.equal(isWeaponGrowthUnlocked(mkTest, "mk14"), true);
+});
+
+test("Gunsmith blocks equipping locked new weapons, sanitizes loadouts/arsenal, and toasts on unlock", () => {
+  const profile = emptyProfile();
+  let savedLoadout = { primary: "scar", builds: { acr: { optic: "irons" } } };
+  const equipped = [];
+  const resetCalls = [];
+  const sounds = [];
+  const confirms = [];
+  const equipClasses = new Set();
+  const equipBtn = {
+    disabled: false,
+    textContent: "装备为主武器",
+    classList: { toggle(c, v) { if (v) equipClasses.add(c); else equipClasses.delete(c); } },
+  };
+  const noteEl = { textContent: "", querySelector() { return null; } };
+  const tabClasses = new Set();
+  const acrTab = {
+    dataset: { w: "acr" },
+    classList: { toggle(c, v) { if (v) tabClasses.add(c); else tabClasses.delete(c); } },
+  };
+  const hud = {
+    toasts: [],
+    _toast() {},
+    menus: {
+      page: "gunsmith",
+      gs: { w: "acr", mode: "camo" },
+      cb: { sound(s) { sounds.push(s); } },
+      pages: {
+        gunsmith: {
+          querySelector(sel) {
+            if (sel === "#gs-equip") return equipBtn;
+            if (sel === "#gs-note") return noteEl;
+            return null;
+          },
+          querySelectorAll(sel) { return sel === "#gs-tabs .tab[data-w]" ? [acrTab] : []; },
+        },
+      },
+      _gsRender() {},
+      _gsPick() {},
+      _gsEquip() { equipped.push(this.gs.w); },
+      _gsConfirm(msg) { confirms.push(msg); },
+    },
+  };
+  const ctx = {
+    hud,
+    settings: { primary: "scar" },
+    arsenal: { reset(w) { resetCalls.push(w); } },
+  };
+  const gh = { G: { state: "over" }, debug: { ctx } };
+  const progression = { onChallengesChanged: null, refresh() {} };
+  const bridge = {
+    readProfile: () => profile,
+    readLoadout: () => savedLoadout,
+    writeLoadout: next => { savedLoadout = next; },
+  };
+
+  installWeaponChallenges({ gh, progression, bridge });
+
+  // 1. Startup sanitized locked primary "scar" -> "ar"
+  assert.equal(savedLoadout.primary, "ar");
+
+  // 2. arsenal.reset blocks locked weapon and falls back to "ar"
+  ctx.arsenal.reset("mk14");
+  assert.deepEqual(resetCalls, ["ar"]);
+  assert.equal(ctx.settings.primary, "ar");
+
+  // 3. Gunsmith renders locked state even in camo mode & blocks _gsEquip
+  assert.equal(tabClasses.has("gh-wlocked"), true);
+  assert.equal(acrTab.dataset.badge, "Lv.4");
+  assert.equal(acrTab.dataset.badgeTone, "lock");
+  assert.equal(equipClasses.has("gh-equip-locked"), true);
+  assert.ok(equipBtn.textContent.includes("Lv.4"));
+  hud.menus._gsEquip();
+  assert.deepEqual(equipped, []);
+  assert.deepEqual(sounds, ["error"]);
+  assert.equal(confirms.length, 1);
+
+  // 4. Crossing ACR milestone at match end triggers weaponUnlock toast & allows equip
+  profile.xp = xpForRank(4);
+  profile.kills = 50;
+  progression.onChallengesChanged();
+  assert.equal(hud.toasts.length, 1);
+  assert.equal(hud.toasts[0].w, "acr");
+  assert.equal(hud.toasts[0].weaponUnlock, true);
+  assert.equal(tabClasses.has("gh-wlocked"), false);
+  assert.equal(acrTab.dataset.badge, "新");
+  assert.equal(acrTab.dataset.badgeTone, "new");
+  assert.equal(equipClasses.has("gh-equip-locked"), false);
+  hud.menus._gsEquip();
+  assert.deepEqual(equipped, ["acr"]);
+  ctx.arsenal.reset("acr");
+  assert.deepEqual(resetCalls, ["ar", "acr"]);
+});
+
+test("WEAPON_CATALOG invariants and resolveWeaponGate view-model cover all unlock states", () => {
+  const catalog = weaponChallengeCatalog();
+  assert.equal(WEAPON_CATALOG.length, WEAPON_IDS.length);
+  assert.equal(new Set(WEAPON_IDS).size, WEAPON_IDS.length, "weapon ids must be unique");
+  assert.equal(DEFAULT_PRIMARY_WEAPON, "ar");
+  for (const w of WEAPON_CATALOG) {
+    assert.ok(w.short && w.name && w.label, `${w.id} has complete UI names`);
+    assert.ok(catalog.choices[w.id], `${w.id} exists in Gunsmith attachment choices`);
+  }
+  assert.equal(
+    FREE_BASE_WEAPONS.length + SOCIAL_ONLY_WEAPONS.length + TWO_STEP_WEAPONS.length,
+    WEAPON_CATALOG.length,
+    "every weapon falls cleanly into a catalog unlock bucket",
+  );
+  assert.equal(SOCIAL_LOCKED_WEAPONS.length, SOCIAL_ONLY_WEAPONS.length + TWO_STEP_WEAPONS.length);
+
+  const fresh = emptyProfile();
+  // Base free weapon: always allowed, no badge
+  const arGate = resolveWeaponGate("ar", { profile: fresh, socialUnlocked: false });
+  assert.equal(arGate.allowed, true);
+  assert.equal(arGate.tabBadge, null);
+  assert.deepEqual(arGate.steps, []);
+
+  // Social-only weapon: blocked when !socialUnlocked, open once socialUnlocked
+  const smgLocked = resolveWeaponGate("smg", { profile: fresh, socialUnlocked: false });
+  assert.equal(smgLocked.allowed, false);
+  assert.equal(smgLocked.reason, "social");
+  assert.equal(smgLocked.tabBadge, "三连");
+  assert.equal(smgLocked.tabBadgeTone, "lock");
+  assert.equal(smgLocked.buttonLocked, false);
+  assert.equal(smgLocked.buttonText, "关注 ＋ 三连解锁");
+  assert.deepEqual(smgLocked.steps, []);
+
+  const smgOpen = resolveWeaponGate("smg", { profile: fresh, socialUnlocked: true });
+  assert.equal(smgOpen.allowed, true);
+  assert.equal(smgOpen.tabBadge, null);
+
+  // Two-step weapon: Step 1 (social) -> Step 2 (growth) -> Unlocked ("新")
+  const acrStep1 = resolveWeaponGate("acr", { profile: fresh, socialUnlocked: false });
+  assert.equal(acrStep1.allowed, false);
+  assert.equal(acrStep1.reason, "social");
+  assert.equal(acrStep1.tabBadge, "三连");
+  assert.equal(acrStep1.tabBadgeTone, "lock");
+  assert.equal(acrStep1.buttonText, "① 关注 ＋ 三连解锁");
+  assert.equal(acrStep1.steps.length, 2);
+  assert.equal(acrStep1.steps[0].done, false);
+  assert.equal(acrStep1.steps[1].done, false);
+
+  const acrStep2 = resolveWeaponGate("acr", { profile: fresh, socialUnlocked: true });
+  assert.equal(acrStep2.allowed, false);
+  assert.equal(acrStep2.reason, "growth");
+  assert.equal(acrStep2.tabBadge, "Lv.4");
+  assert.equal(acrStep2.tabBadgeTone, "lock");
+  assert.equal(acrStep2.buttonLocked, true);
+  assert.equal(acrStep2.steps.length, 2);
+  assert.equal(acrStep2.steps[0].done, true);
+  assert.equal(acrStep2.steps[1].done, false);
+
+  const ready = emptyProfile();
+  ready.xp = xpForRank(4);
+  ready.kills = 50;
+  // Growth done before social -> still requires Step 1, step 2 marked done
+  const acrWaitSocial = resolveWeaponGate("acr", { profile: ready, socialUnlocked: false });
+  assert.equal(acrWaitSocial.allowed, false);
+  assert.equal(acrWaitSocial.reason, "social");
+  assert.equal(acrWaitSocial.steps[0].done, false);
+  assert.equal(acrWaitSocial.steps[1].done, true);
+
+  const acrUnlocked = resolveWeaponGate("acr", { profile: ready, socialUnlocked: true });
+  assert.equal(acrUnlocked.allowed, true);
+  assert.equal(acrUnlocked.reason, "ok");
+  assert.equal(acrUnlocked.tabBadge, "新");
+  assert.equal(acrUnlocked.tabBadgeTone, "new");
+  assert.deepEqual(acrUnlocked.steps, []);
+});
+
+test("unified Gunsmith presenter coordinates setSocialGate without stacked wrappers", () => {
+  const profile = emptyProfile();
+  let savedLoadout = { primary: "ar", builds: {} };
+  let socialUnlocked = false;
+  let openCalls = 0;
+  const equipped = [];
+  const confirms = [];
+  const equipClasses = new Set();
+  const equipBtn = {
+    disabled: false, textContent: "装备为主武器",
+    classList: { toggle(c, v) { v ? equipClasses.add(c) : equipClasses.delete(c); } },
+  };
+  const noteEl = { textContent: "", querySelector() { return null; } };
+  const makeTab = w => {
+    const cls = new Set();
+    return { dataset: { w }, classList: { toggle(c, v) { v ? cls.add(c) : cls.delete(c); }, has: c => cls.has(c) } };
+  };
+  const tabs = [makeTab("ar"), makeTab("smg"), makeTab("acr")];
+  const tabsEl = { style: { props: {}, setProperty(k, v) { this.props[k] = v; } } };
+  const hud = {
+    toasts: [], _toast() {},
+    menus: {
+      page: "gunsmith", gs: { w: "acr", mode: "att" }, cb: { sound() {} },
+      pages: {
+        gunsmith: {
+          querySelector(sel) {
+            if (sel === "#gs-equip") return equipBtn;
+            if (sel === "#gs-note") return noteEl;
+            if (sel === "#gs-tabs") return tabsEl;
+            if (sel === "#gs-opts") return { querySelectorAll: () => [] };
+            return null;
+          },
+          querySelectorAll(sel) { return sel === "#gs-tabs .tab[data-w]" ? tabs : []; },
+        },
+      },
+      _gsRender() { equipBtn.textContent = "装备为主武器"; equipBtn.disabled = false; },
+      _gsPick() {},
+      _gsEquip() { equipped.push(this.gs.w); },
+      _gsConfirm(msg) { confirms.push(msg); },
+    },
+  };
+  const gh = { G: { state: "menu" }, debug: { ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } } };
+  const progression = { onChallengesChanged: null, refresh() {} };
+  const bridge = { readProfile: () => profile, readLoadout: () => savedLoadout, writeLoadout: n => { savedLoadout = n; } };
+
+  const api = installWeaponChallenges({ gh, progression, bridge });
+  api.setSocialGate({ isUnlocked: w => w === "ar" || socialUnlocked, onOpen: () => { openCalls++; } });
+
+  // State 1: social locked -> tab shows "三连", clicking equip invokes onOpen
+  assert.equal(tabs[0].dataset.badge, undefined);
+  assert.equal(tabs[1].dataset.badge, "三连");
+  assert.equal(tabs[2].dataset.badge, "三连");
+  assert.equal(equipBtn.textContent, "① 关注 ＋ 三连解锁");
+  assert.equal(equipClasses.has("gh-equip-locked"), false);
+  hud.menus._gsEquip();
+  assert.equal(openCalls, 1);
+  assert.deepEqual(equipped, []);
+
+  // State 2: social unlocked, growth locked -> smg clears badge, acr shows "Lv.4", clicking equip shows growth error
+  socialUnlocked = true;
+  hud.menus._gsRender(false);
+  assert.equal(tabs[1].dataset.badge, undefined);
+  assert.equal(tabs[2].dataset.badge, "Lv.4");
+  assert.equal(tabs[2].dataset.badgeTone, "lock");
+  assert.equal(equipClasses.has("gh-equip-locked"), true);
+  hud.menus._gsEquip();
+  assert.equal(openCalls, 1);
+  assert.equal(confirms.length, 1);
+
+  // State 3: both unlocked -> acr shows "新", clicking equip succeeds
+  profile.xp = xpForRank(4);
+  profile.kills = 50;
+  hud.menus._gsRender(false);
+  assert.equal(tabs[2].dataset.badge, "新");
+  assert.equal(tabs[2].dataset.badgeTone, "new");
+  assert.equal(api.canEquipWeapon("acr"), true);
+  hud.menus._gsEquip();
+  assert.deepEqual(equipped, ["acr"]);
+});
+
+test("explicit cloud-persisted unlockedWeapons and unlockedAttachments never revoke even if stats are below thresholds", () => {
+  const p = emptyProfile();
+  // Even with 0 kills/0 XP, explicitly persisted unlocks stay permanently unlocked!
+  p.unlockedWeapons = ["acr"];
+  p.unlockedAttachments = { ar: ["prism", "brake"], acr: ["acrreflex"] };
+  assert.equal(weaponUnlockStatus(p, "acr").done, true);
+  assert.equal(weaponUnlockStatus(p, "vector").done, false, "un-unlocked new weapon stays locked");
+  assert.equal(weaponAttachmentStatus(p, "ar", "prism").done, true);
+  assert.equal(weaponAttachmentStatus(p, "ar", "brake").done, true);
+  assert.equal(weaponAttachmentStatus(p, "ar", "holo").done, false);
+  assert.equal(weaponAttachmentStatus(p, "acr", "acrreflex").done, true);
+  assert.equal(weaponAttachmentStatus(p, "acr", "acrholo").done, false);
+  assert.deepEqual(
+    sanitizeWeaponBuild(p, "ar", { optic: "prism", muzzle: "brake", underbarrel: "vgrip" }),
+    { optic: "prism", muzzle: "brake", underbarrel: "none" },
+  );
+});
+
+test("Toy startup defers loadout sanitization until cloud authorization completes, preventing premature stripping", () => {
+  const profile = emptyProfile();
+  let savedLoadout = { primary: "ar", builds: { ar: { optic: "prism", muzzle: "suppressor" } } };
+  let writes = 0;
+  const account = { isToy: true, state: { status: "authorizing" } };
+  const hud = { toasts: [], menus: { page: "main", pages: {}, gs: { w: "ar", mode: "att" }, _gsRender() {}, _gsPick() {}, _gsEquip() {} } };
+  const gh = { G: { state: "menu" }, debug: { ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } } };
+  const progression = { onChallengesChanged: null, onProfileApplied: null, refresh() {} };
+  const bridge = { readProfile: () => profile, readLoadout: () => savedLoadout, writeLoadout: n => { writes++; savedLoadout = n; } };
+
+  installWeaponChallenges({ gh, progression, bridge, account });
+  assert.equal(writes, 0, "must NOT strip cached attachments while Toy cloud auth is still in flight");
+  assert.equal(savedLoadout.builds.ar.optic, "prism");
+
+  // Cloud restores unlocks and marks ready -> builds remain intact!
+  profile.unlockedAttachments = { ar: ["prism", "suppressor"] };
+  account.state.status = "ready";
+  progression.onProfileApplied();
+  assert.equal(writes, 0);
+  assert.equal(savedLoadout.builds.ar.optic, "prism");
+  assert.equal(savedLoadout.builds.ar.muzzle, "suppressor");
 });

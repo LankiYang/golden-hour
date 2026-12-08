@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ProgressLedger, emptyProfile, profileDelta, GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX } from "./progress-ledger.js";
+import { ProgressLedger, emptyProfile, profileDelta, GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX, UNLOCKS_PREFIX } from "./progress-ledger.js";
+import { LEGACY_ENTITLED_WEAPONS, WEAPON_UNLOCKABLE_ATTACHMENTS } from "./weapon-catalog.js";
 
 const progress = (xp, kills = 0) => {
   const p = emptyProfile(); p.xp = xp; p.kills = p.weapons.ar.kills = kills;
@@ -160,13 +161,106 @@ test("all 10 maxed weapons serialize safely under the 1024-byte Toy cloud value 
   };
   const a = open(store(), "max-device");
   a.record(full);
+  a.recordUnlocks({
+    unlockedWeapons: ["acr", "vector", "scar", "mk14"],
+    unlockedAttachments: Object.fromEntries(Object.entries(WEAPON_UNLOCKABLE_ATTACHMENTS).map(([w, ids]) => [w, [...ids]])),
+  });
   a.saveLoadout(fullLoadout, 5000);
   const writes = a.writes();
-  assert.equal(Object.keys(writes).length, 2);
+  assert.equal(Object.keys(writes).length, 3, "writes growth, loadout, and compact bitmask unlocks");
   for (const value of Object.values(writes)) {
     assert.ok(Buffer.byteLength(value) <= 1024, `serialized cloud entry exceeded 1024 bytes: ${Buffer.byteLength(value)}`);
   }
   const b = open(store(), "other-device", writes);
-  assert.deepEqual(b.total(), full);
+  const expected = {
+    ...full,
+    unlockedWeapons: ["acr", "vector", "scar", "mk14"],
+    unlockedAttachments: Object.fromEntries(Object.entries(WEAPON_UNLOCKABLE_ATTACHMENTS).map(([w, ids]) => [w, [...ids]])),
+  };
+  assert.deepEqual(b.total(), expected);
   assert.deepEqual(b.preferences.value, fullLoadout);
+  assert.deepEqual(b.writes(), {}, "reading an already-migrated cloud with gh_unlocks_v1_* allocates zero duplicate keys");
+});
+
+test("Era 1 players (Nov 24 – Dec 6, allAttachmentsUnlocked=false) recover every attachment earned under old 8/16/24 rules and equipped cloud builds", () => {
+  const era1 = emptyProfile();
+  era1.allAttachmentsUnlocked = false;
+  era1.xp = 4200; era1.matches = 4; era1.wins = 2; era1.kills = 26;
+  // Under old Era 1 rules: 26 AR kills + 12 ADS + 8 hipfire + 6 headshots + 6 longshots + 2 multikills
+  // unlocked irons/holo/prism, suppressor/comp, vgrip/angled, ext/fast, light/heavy —
+  // whereas Arsenal v2 raised tier 2/3 to 62–208 kills!
+  era1.weapons.ar = { kills: 26, headshots: 6, adsKills: 12, hipfireKills: 8, longshots: 6, multikills: 2 };
+  const cloud = {
+    [GROWTH_PREFIX + "era1-pc"]: JSON.stringify({ v: 1, p: era1 }),
+    [LOADOUT_PREFIX + "era1-pc"]: JSON.stringify({
+      v: 1, at: 1000, device: "era1-pc",
+      value: { primary: "ar", builds: { ar: { optic: "prism", muzzle: "brake" }, m200: { optic: "m200long" } } },
+    }),
+  };
+  const ledger = open(store(), "current-pc", cloud);
+  const restored = ledger.total();
+  assert.equal(restored.allAttachmentsUnlocked, false, "Era 1 player does NOT get unearned veteran blanket unlock");
+  assert.ok(restored.unlockedAttachments.ar.includes("holo"), "Era 1 tier-2 optic recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("prism"), "Era 1 tier-3 optic recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("suppressor"), "Era 1 muzzle recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("vgrip"), "Era 1 underbarrel recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("ext"), "Era 1 magazine recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("light"), "Era 1 stock recovered");
+  assert.ok(restored.unlockedAttachments.ar.includes("brake"), "cloud-loadout equipped attachment recovered");
+  assert.ok(restored.unlockedAttachments.m200.includes("m200long"), "other weapon cloud-loadout attachment recovered");
+  assert.equal(restored.unlockedAttachments.acr, undefined, "new Arsenal v2 weapons stay locked for fresh progression");
+  // Pure read does not allocate writes until explicit archival
+  assert.deepEqual(ledger.writes(), {});
+  assert.equal(ledger.archiveRecoveredUnlocks(), true);
+  const archived = ledger.writes();
+  assert.ok(archived[UNLOCKS_PREFIX + "current-pc"], "recovered unlocks serialize into gh_unlocks_v1_*");
+  assert.ok(Buffer.byteLength(archived[UNLOCKS_PREFIX + "current-pc"]) <= 1024);
+
+  // Another device opening the archived cloud retains EVERY recovered unlock with zero extra writes
+  const secondDevice = open(store(), "phone", { ...cloud, ...archived });
+  assert.deepEqual(secondDevice.total().unlockedAttachments, restored.unlockedAttachments);
+  assert.deepEqual(secondDevice.writes(), {});
+});
+
+test("pre-growth Era 0 veterans with gh_kills_v1_* (even after a later device wrote allAttachmentsUnlocked=false) recover all 6 legacy weapons", () => {
+  const laterGrowth = emptyProfile();
+  laterGrowth.allAttachmentsUnlocked = false;
+  laterGrowth.xp = 600; laterGrowth.matches = 1; laterGrowth.kills = 4; laterGrowth.weapons.ar.kills = 4;
+  const cloud = {
+    "gh_kills_v1_old-era0": JSON.stringify({ online: 120, training: 45 }),
+    [GROWTH_PREFIX + "later-device"]: JSON.stringify({ v: 1, p: laterGrowth }),
+  };
+  const ledger = open(store(), "current", cloud);
+  const restored = ledger.total();
+  assert.equal(restored.allAttachmentsUnlocked, true, "orphan pre-growth gh_kills_v1_* proves Era 0 veteran status");
+  for (const w of LEGACY_ENTITLED_WEAPONS) {
+    assert.deepEqual(restored.unlockedAttachments[w], [...WEAPON_UNLOCKABLE_ATTACHMENTS[w]], `legacy weapon ${w} keeps all attachments`);
+  }
+  assert.equal(restored.unlockedAttachments.acr, undefined, "new guns still require unlocking");
+  assert.equal(ledger.archiveRecoveredUnlocks(), true);
+  const writes = ledger.writes();
+  assert.ok(writes[UNLOCKS_PREFIX + "current"]);
+  assert.ok(writes[LEGACY_PREFIX + "current"]);
+});
+
+test("explicit unlocks merge monotonically across concurrent devices and never shrink", () => {
+  const a = open(store(), "pc"), b = open(store(), "phone");
+  assert.equal(a.recordUnlocks({ unlockedWeapons: ["acr"], unlockedAttachments: { ar: ["holo"], acr: ["acrreflex"] } }), true);
+  assert.equal(b.recordUnlocks({ unlockedWeapons: ["vector"], unlockedAttachments: { ar: ["suppressor"], vector: ["veclaser"] } }), true);
+  const cloud = { ...a.writes(), ...b.writes() };
+  const merged = open(store(), "tablet", cloud);
+  assert.deepEqual(merged.total().unlockedWeapons, ["acr", "vector"]);
+  assert.deepEqual(merged.total().unlockedAttachments.ar, ["holo", "suppressor"]);
+  assert.deepEqual(merged.total().unlockedAttachments.acr, ["acrreflex"]);
+  assert.deepEqual(merged.total().unlockedAttachments.vector, ["veclaser"]);
+  assert.deepEqual(merged.writes(), {});
+});
+
+test("brand-new accounts start with zero recovered unlocks and empty writes", () => {
+  const fresh = open(store(), "new-user", {});
+  assert.equal(fresh.total().allAttachmentsUnlocked, false);
+  assert.deepEqual(fresh.total().unlockedWeapons, []);
+  assert.deepEqual(fresh.total().unlockedAttachments, {});
+  assert.equal(fresh.archiveRecoveredUnlocks(), false);
+  assert.deepEqual(fresh.writes(), {});
 });

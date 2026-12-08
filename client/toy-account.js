@@ -329,6 +329,11 @@ export class ToyAccount extends EventTarget {
     });
   }
   recordProgress(delta) { return this._progressOperation(store => store.record(delta)); }
+  recordUnlocks(unlocks) { return this._progressOperation(store => store.recordUnlocks(unlocks)); }
+  archiveRecoveredUnlocks() {
+    if (this.state.status !== "ready" || !this.progress.ready || !this._writable) return Promise.resolve(false);
+    return this._progressOperation(store => store.archiveRecoveredUnlocks());
+  }
   saveLoadout(value) { return this._progressOperation(store => store.saveLoadout(value)); }
   importLegacy(value) { return this._progressOperation(store => store.importLegacy(value)); }
   _rankScore(mine) {
