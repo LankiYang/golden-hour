@@ -23,6 +23,7 @@ test("default bindings are unique, preserve legacy alternatives and distinguish 
   assert.equal(b.byCode.get("Digit2").code, "Digit2");
   assert.equal(b.byCode.get("WheelUp").code, "KeyE");
   assert.equal(b.byCode.get("Mouse2").code, "Mouse1");
+  assert.equal(b.byCode.get("KeyH").id, "interact");
 });
 
 test("conflicts never mutate bindings until explicitly replaced, then persist and reload without duplicates", () => {
@@ -42,7 +43,7 @@ test("malformed storage and forbidden keys fall back safely without modifying ot
   for (const raw of ["{", "null", "[]", '{"version":3}', '{"version":1,"bindings":null}'])
     assert.deepEqual(new KeyBindings({ storage: memory(raw) }).bindings, normalizeBindings());
   const b = new KeyBindings({ storage: { getItem() { throw Error(); }, setItem() { throw Error(); } } });
-  assert.deepEqual(b.assign("reload", 0, "KeyH"), { saved: false });
+  assert.deepEqual(b.assign("reload", 0, "KeyH", { replace: true }), { saved: false });
   assert.equal(b.byCode.get("KeyH").id, "reload");
   for (const code of ["Escape", "F5", "F6", "F10", "F11", "F12", "AltLeft", "MetaLeft", "Delete", "Backspace", "bad", null]) {
     assert.equal(validBinding(code), false);
@@ -57,6 +58,7 @@ test("normalization keeps explicit unbinding, caps alternatives, drops duplicate
   assert.deepEqual(b.forward, ["ArrowUp"]);
   assert.deepEqual(b.reload, ["KeyW", "KeyH", "KeyJ", "KeyK"]);
   assert.deepEqual(b.melee, []);
+  assert.deepEqual(b.interact, [], "new defaults must preserve a saved custom H binding");
   assert.deepEqual(b.jump, []);
   assert.deepEqual(new KeyBindings().assign("unknown", 0, "KeyH"), { error: "invalid" });
   assert.deepEqual(new KeyBindings().assign("reload", 4, "KeyH"), { error: "invalid" });
@@ -75,7 +77,7 @@ test("two physical alternatives hold one action until both release, repeats add 
 
 test("rebinding removes the old physical key while preserving canonical native, touch and gamepad inputs", () => {
   const b = new KeyBindings(), i = input(), bound = new BoundInput(i, b);
-  b.assign("reload", 0, "KeyH");
+  b.assign("reload", 0, "KeyH", { replace: true });
   bound.press("KeyR"); assert.equal(i.keys.size, 0);
   bound.press("KeyH"); assert.ok(i.keys.has("KeyR")); assert.ok(i.down.has("KeyR"));
   i.touchKeys.add("KeyR"); bound.release("KeyH");
@@ -95,13 +97,13 @@ test("wheel pulses survive one simulation frame and release, mouse release canno
 
 test("remapped physical movement, sprint, slide, jump and ADS reach authoritative PvP inputs", () => {
   const b = new KeyBindings(), i = input(), bound = new BoundInput(i, b);
-  for (const [id, code] of [["forward", "KeyI"], ["sprint", "KeyU"], ["crouch", "KeyO"], ["jump", "KeyP"], ["ads", "KeyH"]]) b.assign(id, 0, code);
+  for (const [id, code] of [["forward", "KeyI"], ["sprint", "KeyU"], ["crouch", "KeyO"], ["jump", "KeyP"], ["ads", "KeyJ"]]) b.assign(id, 0, code);
   const engine = new Engine({ writer: {} });
   Object.assign(engine, { input: i, phase: "live", player: { alive: true, yaw: 0, pitch: 0 }, predicted: { ground: true } });
   bound.press("KeyI"); bound.press("KeyU"); bound.press("KeyO");
   const slide = engine.readInput();
   assert.equal(slide.forward, 1); assert.ok(slide.buttons & SPRINT); assert.ok(slide.buttons & SLIDE);
-  bound.release("KeyU"); bound.press("KeyP"); bound.press("KeyH");
+  bound.release("KeyU"); bound.press("KeyP"); bound.press("KeyJ");
   const jump = engine.readInput(); assert.ok(jump.buttons & JUMP); assert.ok(jump.buttons & ADS);
 });
 

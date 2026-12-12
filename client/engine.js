@@ -199,6 +199,7 @@ export class Engine extends EventTarget {
         this.modeFrame?.(dt);
       }
       this.original.hudUpdate.call(ctx.hud, dt, state);
+      this.modeHud?.();
       if (ctx.hud.magRoll) {
         // Online ammo is already confirmed. Finish the native number roll
         // before paint so the magazine and reserve change together.
@@ -257,7 +258,7 @@ export class Engine extends EventTarget {
       }
       this.dispatchEvent(new CustomEvent("lock", { detail: locked }));
     };
-    input.lock = () => this.lock({ automatic: true });
+    input.lock = () => this.lock();
     this.dragMode = false;
     this.dragActive = false;
     this.dragPointer = null;
@@ -333,7 +334,7 @@ export class Engine extends EventTarget {
         return { ...box, surf: this.nativeSurfaces?.get(key), nativeCol: this.nativeCols?.get(key) };
       }) : mapData.colliders;
       const panes = (mapData.glass || []).map(glassCollider);
-      this.world = new World([...colliders, ...panes], mapData.bounds);
+      this.world = new World([...colliders, ...panes], mapData.bounds, mapData.requireSupport === true);
       this.glass?.attach(room, mapData.glass || [], panes);
       this.effectWorld = effectWorld(this.world);
       if (mapChanged) {
@@ -667,6 +668,7 @@ export class Engine extends EventTarget {
       this.input.enabled = false;
       p._deadCam(dt);
       this.renderRemotes(dt);
+      this.modeSpectate?.();
       return;
     }
     if (!this.ending && (this.input.locked || this.input.touchActive || this.dragActive)) {
@@ -780,7 +782,8 @@ export class Engine extends EventTarget {
       this.deploy();
     }
     const count = s.phase === "countdown" ? Math.ceil(s.remaining / 1000) : 0;
-    if (this.roundStarted && count !== this.count && s.phase !== "over") {
+    if (this.roundStarted && count !== this.count && s.phase !== "over" &&
+        !(s.phase === "countdown" && (this.room?.deploying || this.room?.phase === "lobby"))) {
       if (count >= 1 && count <= 3 && (this.count < 0 || count < this.count)) this.ctx.audio.ui?.('countdown');
       else if (count === 0 && this.count > 0) this.ctx.audio.ui?.('go');
       this.count = count;
@@ -916,7 +919,10 @@ export class Engine extends EventTarget {
   }
   beginEnding() {
     if (this.ending) return;
-    const animate = this.roundStarted && this.gh.G.state === "playing";
+    // The native final-kill sequence infers a winner from PvP team scores.
+    // CORDON resolves the objective on the server and has no opposing team.
+    const cordon = this.room?.modeId === "cordon" || this.room?.modeId === "cordon-relay";
+    const animate = !cordon && this.roundStarted && this.gh.G.state === "playing";
     const ending = this.ending = { ready: false, shown: false, result: null };
     this.phase = "over";
     this.stopInput();
@@ -942,8 +948,9 @@ export class Engine extends EventTarget {
       ending.timer = this.setTimer(complete, 2600);
     } else complete();
   }
-  finishRound(outcome, award) {
+  finishRound(outcome, award, modeState) {
     this.beginEnding();
+    this.ending.modeState = modeState;
     this.ending.result = { outcome, award };
     this.showRoundResult();
   }

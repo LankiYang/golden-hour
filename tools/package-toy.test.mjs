@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { packageToy } from "./package-toy.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -53,7 +53,7 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://114.66.0.56:8008");
   assert.ok(!html.includes("data-share-url"));
   assert.ok(!html.includes("__GH_BUNDLE_VERSION__"));
-  for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./assets/operators.bin", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
+  for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./client/packed-assets.js", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
     assert.equal((await fetch(new URL(resource, pageURL))).status, 200, resource);
   const resources = Array.from(html.matchAll(/(?:src|href)="(\.\/[^"#]*)"/g), match => match[1]);
   assert.ok(resources.length >= 4);
@@ -77,27 +77,39 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:armoury\.json|operators\.bin|grips\.json|startup-pack\.bin|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.glb)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.glb|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
-  assert.ok(names.includes('assets/models/hotel-carbine.glb'));
-  assert.ok(names.includes('assets/models/m200.glb'));
-  assert.ok(names.includes('assets/models/rpk.glb'));
-  for (const extra of ['acr', 'vector', 'scar', 'mk14']) {
-    assert.ok(names.includes(`assets/models/${extra}.glb`));
+  assert.ok(names.includes('assets/first-light.mp3'));
+  assert.ok(!names.includes('assets/operators.bin'));
+  const { fetchAsset, packedBuild } = await import(pathToFileURL(path.join(out, 'client/packed-assets.js')));
+  assert.equal(packedBuild, true);
+  const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  const decode = async name => {
+    const result = await fetchAsset(new URL(name, base), {}, url => {
+      assert.match(url.href, /\.[0-9a-f]{16}\.bin$/);
+      return fetch(new URL(url.href.slice(base.href.length), pageURL));
+    });
+    return Buffer.from(await result.arrayBuffer());
+  };
+  for (const id of ['hotel-carbine', 'm200', 'rpk', 'acr', 'vector', 'scar', 'mk14']) {
+    const name = 'assets/models/' + id + '.glb';
+    assert.deepEqual(await decode(name), await fs.readFile(path.join(root, name)));
   }
-  assert.ok(!names.includes('assets/models/hotel-operator.glb'), 'native characters must not download the retired overlay');
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
-  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment', 'terminal']);
-  assert.ok(!names.some(name => /^(?:assets\/maps\/(?:port|dust2|sublevel-07-defusal)\/|client\/modes\/defusal\.js$)/.test(name)), 'unshipped maps and defusal assets must not ship');
+  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment', 'terminal', 'nuketown']);
+  assert.ok(!names.some(name => /^assets\/maps\/(?:port|dust2)\//.test(name)), 'unlisted maps must stay outside the package');
+  assert.ok(names.includes('client/modes/defusal.js'));
   const displayNames = await Promise.all(registry.maps.map(async map =>
     (await (await fetch(new URL('./assets/maps/' + map.id + '/' + map.version + '/manifest.json', pageURL))).json()).name));
-  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场', '国际航站楼']);
+  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场', '国际航站楼', '核弹小镇']);
   const prefix = `./assets/maps/sublevel-07/${registry.maps.find(ref => ref.id === 'sublevel-07').version}`;
-  const manifest = await (await fetch(new URL(prefix + '/manifest.json', pageURL))).json();
-  const model = Buffer.from(await (await fetch(new URL('./' + manifest.sceneAsset, pageURL))).arrayBuffer());
-  assert.equal(model.length, manifest.sceneBytes);
-  assert.equal(createHash('sha256').update(model).digest('hex'), manifest.sceneSHA256);
+  for (const { id, version } of registry.maps) {
+    const manifest = await (await fetch(new URL('./assets/maps/' + id + '/' + version + '/manifest.json', pageURL))).json();
+    const model = await decode(manifest.sceneAsset);
+    assert.equal(model.length, manifest.sceneBytes);
+    assert.equal(createHash('sha256').update(model).digest('hex'), manifest.sceneSHA256);
+  }
   assert.equal((await fetch(new URL('./tools/map-source/sublevel-07.js', pageURL))).status, 404);
   assert.equal((await fetch(new URL(prefix + '/props.glb', pageURL))).status, 404);
   for (const secret of [".local/dev-key.pem", ".git/config", "ops/golden-hour.service", "client/net.test.js", "cmd/server/main.go", "package.json"]) {
@@ -162,4 +174,32 @@ test("output aliases cannot redirect a rebuild into source directories", async t
   await fs.symlink(path.join(source, "client"), alias, process.platform === "win32" ? "junction" : "dir");
   await assert.rejects(packageToy({ root: source, out: path.join(alias, "toy") }), /must not replace source/);
   assert.equal(await fs.readFile(marker, "utf8"), "do not delete");
+});
+
+test('field candidate serves hashed actor URLs without exposing the second map', {timeout: 60000}, async t => {
+  try { await fs.access(path.join(root, '.local/cordon/assets/maps/cordon-field/1/manifest.json')); }
+  catch (e) { if (e.code === 'ENOENT') return t.skip('requires baked field'); throw e; }
+  const out = path.join(await temporary(t), 'public');
+  await packageToy({ root, out, field: true });
+  const names = await files(out);
+  assert.ok(!names.some(name => /cordon-halsey|dust2|grayharbor|\.local/.test(name)));
+  assert.ok(names.includes('client/maps/previews/cordon-field.webp'));
+  const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  const { fetchAsset } = await import(new URL('client/packed-assets.js', base));
+  const prefix = 'assets/maps/cordon-field/1/';
+  const actors = JSON.parse(await fs.readFile(path.join(out, prefix, 'actors.json')));
+  const manifest = JSON.parse(await fs.readFile(path.join(root, '.local/cordon', prefix, 'manifest.json')));
+  const entries = Object.values(actors).flatMap(group => Object.values(group));
+  entries.push({file:'scene.glb', bytes:manifest.sceneBytes, sha256:manifest.sceneSHA256});
+  assert.equal(entries.length, 13);
+  for (const entry of entries) {
+    const url = new URL(prefix + entry.file + '?v=' + entry.sha256, base);
+    const response = await fetchAsset(url, {}, async file => {
+      assert.ok(file.href.endsWith('.' + entry.sha256.slice(0,16) + '.bin'));
+      return new Response(await fs.readFile(file));
+    });
+    const data = Buffer.from(await response.arrayBuffer());
+    assert.equal(data.length, entry.bytes);
+    assert.equal(createHash('sha256').update(data).digest('hex'), entry.sha256);
+  }
 });

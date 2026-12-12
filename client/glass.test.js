@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { OnlineGlass, glassCollider, mountMapGlass, validGlass } from './glass.js';
+import { OnlineGlass, attachRotatedTrainingGlass, glassCollider, mountMapGlass, validGlass } from './glass.js';
 import { World } from './simulation.js';
 
 const def = { id: 0, axis: 2, pos: -2, a0: -2, a1: 2, y0: 0, y1: 3, nx: 20, ny: 15, support: 'frame' };
@@ -114,4 +114,94 @@ test('non-hotel maps with mounted authored glass sync destruction and cleanly re
   assert.equal(native.intact, hotelIntact);
   assert.equal(hotelIntact.visible, true);
   assert.equal(native.material.envMap, hotelEnv);
+});
+
+// A pane authored in a rotated local frame (the school bus is parked at an angle).
+// Axis 0 with yaw = 90 deg lands in the world plane z = oz, spanning x in [ox-1, ox+1].
+const rotated = { id: 0, axis: 0, pos: 0, a0: -1, a1: 1, y0: 0, y1: 2, nx: 4, ny: 4, support: 'frame', yaw: Math.PI / 2, ox: 3, oz: 5 };
+
+test('rotated panes validate, collide in their own frame and never reach the native renderer', () => {
+  assert.ok(validGlass([rotated]));
+  assert.equal(validGlass([{ ...rotated, yaw: NaN }]), false);
+  assert.equal(validGlass([{ ...rotated, oz: Infinity }]), false);
+  const box = glassCollider(rotated);
+  assert.ok(Math.abs(box.yaw - Math.PI / 2) < 1e-12);
+  assert.ok(Math.abs((box.min[0] + box.max[0]) / 2 - 3) < 1e-9 && Math.abs((box.min[2] + box.max[2]) / 2 - 5) < 1e-9);
+  const world = new World([box]);
+  assert.ok(world.blockedAt(3, 0, 5, 1.8), 'the rotated pane blocks movement');
+  assert.equal(world.blockedAt(5.5, 0, 5, 1.8), false, 'past the end of the rotated pane');
+  assert.equal(world.raycast({ x: 3, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }), null, 'bullets penetrate transparent panes');
+  // Axis-aligned panes keep their exact previous collider shape.
+  assert.deepEqual(glassCollider(def), { min: [-2, 0, -2.035], max: [2, 3, -1.965], noMove: false, noRay: true, surf: 'glass', paneId: 0 });
+  const native = { panes: [], intact: { visible: true }, shards: { visible: true }, reset() {},
+    addPane(p) { this.panes.push({ ...p }); return this.panes[this.panes.length - 1]; }, build() {} };
+  const mounted = mountMapGlass(native, { add() {}, remove() {} }, [rotated], { THREE });
+  assert.equal(native.panes.length, 0, 'rotated panes must not be mounted as axis-aligned native panes');
+  mounted.dispose();
+});
+
+test('rotated panes render from the server mask, break, reset and dispose', () => {
+  const calls = [], meshes = [];
+  const scene = { add(m) { m.parent = this; meshes.push(m); }, remove(m) { const i = meshes.indexOf(m); if (i >= 0) meshes.splice(i, 1); m.parent = null; } };
+  const native = { panes: [], intact: { visible: true }, shards: { visible: true }, scene, time: 1, _lastCrack: 0,
+    hooks: { audio: { glassCrack: () => calls.push('crack') }, fx: { chips: () => calls.push('chips'), glassBurst: () => calls.push('burst') } },
+    reset() {}, hit() {}, shatter() {}, bodyHit() {}, blast() {} };
+  const sync = new OnlineGlass(native, THREE);
+  const boxes = [glassCollider(rotated)];
+  const room = { type: 'room', room: 'bus', mapId: 'nuketown', mapVersion: '1', round: 1, glass: { revision: 0, panes: [] } };
+  sync.attach(room, [rotated], boxes);
+  assert.equal(meshes.length, 1);
+  assert.equal(native.intact.visible, false, 'no axis-aligned panes, so the native mesh stays hidden');
+  const mesh = meshes[0];
+  assert.ok(Math.abs(mesh.rotation.y - Math.PI / 2) < 1e-12 && mesh.position.x === 3 && mesh.position.z === 5);
+  const arr = mesh.geometry.attributes.position.array;
+  assert.equal(arr.length, 16 * 18);
+  const mask = Buffer.alloc(Math.ceil(16 / 8)); mask[0] = 1;
+  sync.receive({ type: 'glass', round: 1, revision: 1, pane: { id: 0, broken: false, mask: mask.toString('base64') }, a: -0.75, y: 0.25, dir: [0, 0, 1], radius: 0.2 }, true);
+  assert.ok(arr.slice(0, 18).every(v => v === 0), 'the shot cell is gone');
+  assert.ok(arr.slice(18, 36).some(v => v !== 0), 'neighbouring cells stay');
+  assert.equal(boxes[0].noMove, false, 'bullet holes alone do not remove body collision');
+  assert.deepEqual(calls, ['crack', 'chips', 'burst']);
+  sync.receive({ type: 'glass', round: 1, revision: 2, pane: { id: 0, broken: true } }, true);
+  assert.ok(arr.every(v => v === 0), 'a broken pane leaves no geometry');
+  assert.equal(boxes[0].noMove, true);
+  sync.receive({ type: 'round-start', round: 2 });
+  assert.ok(arr.some(v => v !== 0), 'the next round restores the pane');
+  assert.equal(boxes[0].noMove, false);
+  sync.dispose();
+  assert.equal(meshes.length, 0, 'rotated meshes are removed with the session');
+});
+
+
+test('rotated training panes take shots, block walking and release collision on shatter', () => {
+  const scene = new THREE.Scene();
+  const originalRay = () => false;
+  const native = {
+    panes: [], intact: { visible: true }, shards: { visible: true },
+    raycast: originalRay, reset() {}, bodyHit() { return false; }, hit() {}, blast() {},
+    addPane() {}, build() {},
+  };
+  const mounted = mountMapGlass(native, scene, [rotated], { THREE });
+  const collider = { off: false };
+  const dispose = attachRotatedTrainingGlass(native, [rotated], () => collider);
+  try {
+    const hit = {};
+    assert.equal(native.raycast(2.7, .7, 2, 0, 0, 1, 10, hit), true);
+    assert.equal(hit.t, 3);
+    assert.equal(native.raycast(2.7, .7, 2, 0, 0, 1, 2, {}), false, 'a nearer wall wins');
+    native.hit(hit.pane, hit.a, hit.y, new THREE.Vector3(0, 0, 1));
+    assert.equal(native.raycast(2.7, .7, 2, 0, 0, 1, 10, {}), false, 'shot opened a hole');
+    assert.equal(collider.off, false, 'the rest of the pane still blocks the body');
+    assert.equal(native.bodyHit(hit.pane, 3, 1, 5, 0, 0, 2, false), false);
+    assert.equal(native.bodyHit(hit.pane, 3, 1, 5, 0, 0, 6, false), true);
+    assert.equal(collider.off, true);
+    native.reset();
+    assert.equal(collider.off, false);
+    assert.equal(native.raycast(2.7, .7, 2, 0, 0, 1, 10, {}), true);
+  } finally {
+    dispose();
+    mounted.dispose();
+  }
+  assert.equal(native.raycast, originalRay);
+  assert.equal(scene.children.length, 0);
 });

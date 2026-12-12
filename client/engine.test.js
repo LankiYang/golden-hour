@@ -140,6 +140,10 @@ test('online countdown plays native 3/2/1 and go once, with no false go on a liv
   engine.count = -1;
   const frame = (phase, remaining) => engine.snapshot({ phase, remaining, scores: [0, 0], time: 100,
     players: [{ ...engine.predicted, id: 1, alive: true, hp: 100, team: 0, ack: engine.seq, weapon: 'ar', reload: 0 }] });
+  engine.room = { ...engine.room, phase: 'countdown', players: [], deploying: true };
+  frame('countdown', 3000);
+  assert.deepEqual(calls, [], 'no countdown behind the loading screen');
+  engine.room.deploying = false;
   frame('countdown', 3000); frame('countdown', 2950); frame('countdown', 2000);
   frame('countdown', 1000); frame('live', 240000); frame('live', 239900);
   assert.deepEqual(calls, ['countdown', 'countdown', 'countdown', 'go']);
@@ -856,5 +860,20 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
     assert.deepEqual(resets, ['fx', 'glass', 'physics', 'resetWorld', 'loungeKill', 'glass'], 'entering online mode clears prior single-player destruction');
   } finally {
     globalThis.document = oldDocument;
+  }
+});
+
+test("CORDON waits for the objective result without the PvP final-kill banner", () => {
+  for (const modeId of ["cordon", "cordon-relay"]) {
+    const { engine, timers, calls } = endingFixture();
+    engine.room = { modeId };
+    engine.event({ type: "round-end" });
+    assert.equal(engine.ctx.match.state, "over");
+    assert.equal(timers.size, 0);
+    assert.equal(calls.some(c => c[0] === "report"), false);
+    const summary = { result: "小队失去战斗能力" };
+    engine.finishRound(1, undefined, summary);
+    assert.equal(engine.ending.modeState, summary);
+    assert.equal(calls.filter(c => c[0] === "report").length, 1);
   }
 });

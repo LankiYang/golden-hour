@@ -1,5 +1,6 @@
 // Optional weapon art loads after boot. Characters keep the native geometry,
 // materials, animation, ragdoll and hit-volume ownership from the game bundle.
+import { packedBuild, fetchAsset } from './packed-assets.js';
 import { installM200Handling, prepareM200Gun } from './m200-handling.js';
 const models = new URL('../assets/models/', import.meta.url);
 const nativeShell = new Set(['metal', 'poly', 'furn', 'hardware', 'marks']);
@@ -628,7 +629,13 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
 export function installCombatModels(GH, injected = {}) {
   const loader = injected.load ? null : Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
     .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
-  const load = injected.load ?? (name => loader.then(value => value.loadAsync(new URL(name, models).href)));
+  const load = injected.load ?? (name => loader.then(async value => {
+    const url = new URL(name, models);
+    if (!packedBuild) return value.loadAsync(url.href);
+    const response = await fetchAsset(url);
+    if (!response.ok) throw Error('Model HTTP ' + response.status);
+    return value.parseAsync(await response.arrayBuffer(), models.href);
+  }));
   const report = (name, promise) => promise.then(() => true, error => {
     console.warn(name + '模型未载入，使用原有外观。', error);
     return false;

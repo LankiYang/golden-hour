@@ -361,10 +361,8 @@ body.compact-menu #ui #pg-touch-layout {
   padding: 6px 8px;
   border: 1px solid rgba(255, 196, 130, .35);
   border-radius: 8px;
-  background: rgba(14, 11, 9, .86);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, .55);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(14, 11, 9, .95);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .55);
 }
 .touch-layout-panel[data-dock="bottom"] {
   top: auto;

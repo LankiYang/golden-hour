@@ -29,6 +29,9 @@ export function requestPointerLock(canvas, { signal, timeoutMs = 2000 } = {}) {
     timer = setTimeout(failed, timeoutMs);
     try {
       // Invoke synchronously, inside the caller's click/keyboard gesture.
+      // A menu button or embedding frame can still own keyboard focus.
+      if (canvas.tabIndex < 0) canvas.tabIndex = -1;
+      canvas.focus?.({ preventScroll: true });
       const result = canvas.requestPointerLock();
       Promise.resolve(result).then(changed, finish);
     } catch (error) {

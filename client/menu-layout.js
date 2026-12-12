@@ -52,7 +52,7 @@ export function installMenuLayout(win = window, doc = document) {
 }
 
 // Keep the native pages, data and actions. Only their presentation changes.
-export function installMenuPages(menus, doc = document) {
+export function installMenuPages(menus, doc = document, trainingMap = () => null) {
   const gunsmith = menus.pages.gunsmith;
   const actions = gunsmith?.querySelector('.gs-actions');
   if (actions) gunsmith.insertBefore(actions, gunsmith.querySelector('.legend'));
@@ -64,6 +64,9 @@ export function installMenuPages(menus, doc = document) {
   menus.buildEnd = function(...args) {
     const result = buildEnd.apply(this, args);
     const page = this.pages.end, columns = [...page.querySelectorAll('.e-cols > .e-col')];
+    const name = trainingMap();
+    const heading = name && page.querySelector('.e-k');
+    if (heading) heading.textContent = '单人训练 · ' + name;
     const tabs = doc.createElement('nav');
     tabs.className = 'report-tabs';
     tabs.setAttribute('role', 'tablist');

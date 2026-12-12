@@ -1,9 +1,52 @@
 // The native HUD remains shared; only map data and labels change per room.
+// Flatten a static bounds tree in preorder. Each missed branch skips its
+// entire subtree without allocating a traversal stack per HUD query.
+const subtreeEnd = Symbol("subtreeEnd");
+function visibilityIndex(colliders) {
+  const items = colliders.filter(box => !box.noRay);
+  const nodes = [];
+  function append(start, end) {
+    if (end - start <= 8) {
+      for (let i = start; i < end; i++) nodes.push(items[i]);
+      return;
+    }
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let j = start; j < end; j++) {
+      const box = items[j];
+      for (let i = 0; i < 3; i++) {
+        min[i] = Math.min(min[i], box.min[i]);
+        max[i] = Math.max(max[i], box.max[i]);
+      }
+    }
+    const node = { min, max, [subtreeEnd]: 0 };
+    nodes.push(node);
+    const axis = max[0] - min[0] > max[2] - min[2] ? 0 : 2;
+    const pivot = min[axis] + max[axis];
+    let mid = start;
+    for (let j = start; j < end; j++) {
+      const box = items[j];
+      if (box.min[axis] + box.max[axis] < pivot) {
+        items[j] = items[mid];
+        items[mid++] = box;
+      }
+    }
+    // Large spanning floors can make the spatial split very uneven.
+    const margin = Math.ceil((end - start) / 8);
+    if (mid < start + margin || mid > end - margin) mid = (start + end) >> 1;
+    append(start, mid);
+    append(mid, end);
+    node[subtreeEnd] = nodes.length;
+  }
+  append(0, items.length);
+  return nodes;
+}
+
 export function mapRaycast(colliders) {
+  const nodes = visibilityIndex(colliders);
   return (x, y, z, dx, dy, dz, distance) => {
     let nearest = distance, hit = false;
-    for (const box of colliders) {
-      if (box.noRay) continue;
+    for (let i = 0; i < nodes.length;) {
+      const box = nodes[i++];
       let near = 0, far = nearest;
       for (let axis = 0; axis < 3; axis++) {
         const origin = axis === 0 ? x : axis === 1 ? y : z;
@@ -16,7 +59,12 @@ export function mapRaycast(colliders) {
           if (near > far) break;
         }
       }
-      if (near <= far && far >= 0) { nearest = near; hit = true; }
+      if (near > far || far < 0) {
+        if (box[subtreeEnd]) i = box[subtreeEnd];
+      } else if (!box[subtreeEnd]) {
+        nearest = near; hit = true;
+        if (nearest === 0) break;
+      }
     }
     return hit ? { dist: nearest } : false;
   };
@@ -41,24 +89,6 @@ export function prepareMapHud({ engine, mapData, room }) {
     canvas.style.height = `calc(var(--mpm) * ${map.hm})`;
     canvas.style.opacity = level ? 0 : 1;
     map._plan(canvas, { cols }, {}, 0, null);
-    if (mapData.sites) {
-      const paint = canvas.getContext('2d');
-      paint.save();
-      paint.textAlign = 'center';
-      paint.textBaseline = 'middle';
-      paint.font = 'bold ' + Math.max(14, pixelsPerMeter * 2.6) + 'px sans-serif';
-      for (const [name, color] of [['A', '#ebbb56'], ['B', '#83d2b9']]) {
-        const point = mapData.anchors?.[name]?.[0];
-        if (!point) continue;
-        const x = (point.X - map.minx) * pixelsPerMeter, y = (point.Z - map.minz) * pixelsPerMeter;
-        paint.strokeStyle = '#142020';
-        paint.lineWidth = 3;
-        paint.strokeText(name, x, y);
-        paint.fillStyle = color;
-        paint.fillText(name, x, y);
-      }
-      paint.restore();
-    }
     return canvas;
   });
   saved.cv.forEach((old, i) => old.replaceWith(canvases[i]));

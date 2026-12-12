@@ -15,15 +15,15 @@ export const MAIN_CARD_META = Object.freeze({
     cta: "部署行动 ▸",
     art: "./client/maps/previews/terminal.webp",
     tone: "hero",
-    subtitle: "团队死斗 · 热点争夺 · 僵尸合作",
+    subtitle: "快速加入 · 创建房间",
     live: true,
   }),
   training: Object.freeze({
-    tag: "OFFLINE · 4 MAPS",
+    tag: "OFFLINE · TRAINING",
     cta: "选择战区 ▸",
     art: "./client/maps/previews/hotel.webp",
     tone: "mode",
-    subtitle: "4 张实景地图 · 人机战术演练",
+    subtitle: "自由选图 · 人机战术演练",
   }),
   gunsmith: Object.freeze({
     tag: "ARMORY",
@@ -94,11 +94,11 @@ export function installMWLobby({ menus, account, doc = globalThis.document } = {
   main.dataset.mwLobby = "1";
   main.classList?.add?.("mw-lobby");
 
-  // 1. Refresh stale single-map header copy to match current 4-map / 3-mode arsenal
+  // 1. Online and training catalogs can differ across deployments.
   const kicker = main.querySelector?.(".lockup .kicker");
   if (kicker) kicker.textContent = "TACTICAL OPS · 60HZ LIVE";
   const modeLine = main.querySelector?.(".lockup .mode");
-  if (modeLine) modeLine.textContent = "4 张战区地图 · 团队死斗 / 热点争夺 / 僵尸合作";
+  if (modeLine) modeLine.textContent = "团队死斗 · 热点争夺 · 单人训练";
 
   // 2. Build desktop Top Utility Nav (Mastery drawer, optional Toy Ranks, Settings)
   const lockup = main.querySelector?.(".lockup");

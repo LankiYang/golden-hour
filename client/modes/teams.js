@@ -1,6 +1,6 @@
 // Team-mode presentation owns victory rules and labels. Map adapters only
 // supply scenery/minimap data; future round/objective modes register their own UI.
-export function prepareTeamHud({ engine, room }) {
+export function prepareTeamHud({ engine, room }, { lobby = teamLobby, ruleLabel } = {}) {
   const hud = engine.ctx.hud;
   const start = hud.matchStart, board = hud.board;
   const modeName = room.modeName || room.modeId;
@@ -11,14 +11,15 @@ export function prepareTeamHud({ engine, room }) {
   const pauseRule = menus?.pages.pause?.querySelector('#p-board .sech span:last-child');
   const savedLabels = [pauseHeading, pauseRule].map(node => node?.textContent);
   const title = `${modeName} · ${mapName}`;
+  const rule = ruleLabel ?? (room.scoreLimit > 0 ? `先到 ${room.scoreLimit} 分` : '限时团队作战');
   if (pauseHeading) pauseHeading.textContent = title;
-  if (pauseRule) pauseRule.textContent = room.scoreLimit > 0 ? `先到 ${room.scoreLimit} 分` : '限时团队作战';
+  if (pauseRule) pauseRule.textContent = rule;
   if (buildEnd) menus.buildEnd = function(...args) {
     const result = buildEnd.apply(this, args);
     const heading = this.pages.end.querySelector('.e-k');
     if (heading) heading.textContent = title;
     const performanceTeam = this.pages.end.querySelector('.e-cols > .e-col:nth-child(2) > .sech span:last-child');
-    const team = teamLobby(room).find(entry => entry.id === args[1]?.player?.team);
+    const team = lobby(room).find(entry => entry.id === args[1]?.player?.team);
     if (performanceTeam && team) performanceTeam.textContent = team.name;
     return result;
   };
@@ -27,7 +28,7 @@ export function prepareTeamHud({ engine, room }) {
     const intro = this.e.intro;
     intro.querySelector('.i-map').textContent = mapName;
     intro.querySelector('.i-mode').textContent = modeName;
-    intro.querySelector('.i-sub').textContent = room.scoreLimit > 0 ? `先到 ${room.scoreLimit} 分` : '限时团队作战';
+    intro.querySelector('.i-sub').textContent = rule;
     return result;
   };
   hud.board = function(...args) {

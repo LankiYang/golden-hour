@@ -22,7 +22,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	hub := game.NewHub(game.Hotel())
+	hub, err := game.NewLocalHub(root)
+	if err != nil {
+		log.Fatal(err)
+	}
 	hub.RequireUID = true
 	server := transport.New(hub, transport.Config{Addr: "127.0.0.1:18468", HTTPAddr: "127.0.0.1:18095", PublicURL: "https://127.0.0.1:18468", Root: root, CertHash: hash, Dev: true, RequireUID: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{"https://www.bilibilitoy.com:18468", "http://127.0.0.1:18095"}, RTCAddr: "127.0.0.1:18469"})
 	mux := http.NewServeMux()
@@ -46,9 +49,21 @@ func main() {
 			http.Error(w, "no room", 409)
 			return
 		}
+		if a.Action == "spectate" && room.Mode.Info().ID == "defusal" && room.Phase == "live" {
+			for _, p := range room.Players {
+				p.ProtectedUntil = hub.Now + 30
+				if !p.Bot {
+					p.Alive = false
+					p.HP = 0
+					p.RespawnAt = 0
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			return
+		}
 		if a.Action == "end" {
 			if room.Mode.Info().ID == "defusal" {
-				room.Scores = [2]int{12, 0}
+				room.Scores = [2]int{room.ScoreLimit - 1, 0}
 				for _, p := range room.Players {
 					p.Alive = p.Team == 0
 					p.RespawnAt = 0

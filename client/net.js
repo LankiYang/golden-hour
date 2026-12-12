@@ -73,7 +73,7 @@ export function decodeSnapshot(bytes) {
   const playerEnd = 24 + 64 * count;
   const zombieEnd = playerEnd + 14 * zombieCount;
   const hasShotAcks = kind === 4;
-  if (count > 10 || zombieCount > 16 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
+  if (count > 10 || zombieCount > 22 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
       bytes.byteLength !== zombieEnd + (hasShotAcks ? 4 * count : 0) || v.getUint8(12) > 3)
     return null;
   const out = {

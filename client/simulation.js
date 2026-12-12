@@ -29,9 +29,34 @@ export const motion = (s) => {
   };
 };
 
+// Yaw-rotated colliders keep min/max in their own frame and turn about their
+// XZ centre (three.js rotation.y). Mirrors Collider.local/overlaps in
+// internal/game/world.go so client prediction matches the server exactly.
+export function localXZ(c, x, z) {
+  if (!c.yaw) return [x, z];
+  const cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
+  const cx = (c.min[0] + c.max[0]) / 2, cz = (c.min[2] + c.max[2]) / 2;
+  const dx = x - cx, dz = z - cz;
+  return [cx + dx * cs - dz * sn, cz + dx * sn + dz * cs];
+}
+export function colliderOverlaps(c, x, z, r) {
+  const [lx, lz] = localXZ(c, x, z);
+  return lx + r > c.min[0] + 0.001 && lx - r < c.max[0] - 0.001 &&
+    lz + r > c.min[2] + 0.001 && lz - r < c.max[2] - 0.001;
+}
+export function colliderBoundsXZ(c) {
+  if (!c.yaw) return [c.min[0], c.max[0], c.min[2], c.max[2]];
+  const cs = Math.abs(Math.cos(c.yaw)), sn = Math.abs(Math.sin(c.yaw));
+  const hx = (c.max[0] - c.min[0]) / 2, hz = (c.max[2] - c.min[2]) / 2;
+  const cx = (c.min[0] + c.max[0]) / 2, cz = (c.min[2] + c.max[2]) / 2;
+  const ex = cs * hx + sn * hz, ez = sn * hx + cs * hz;
+  return [cx - ex, cx + ex, cz - ez, cz + ez];
+}
+
 // Fixed-step prediction, kept numerically equivalent to internal/game/world.go.
 export class World {
-  constructor(colliders, bounds = {}) {
+  constructor(colliders, bounds = {}, requireSupport = false) {
+    this.requireSupport = requireSupport;
     this.colliders = colliders;
     this.bounds = {
       minX: bounds.minX ?? -31,
@@ -45,14 +70,15 @@ export class World {
     this.nearbyBuffer = [];
     for (let index = 0; index < colliders.length; index++) {
       const c = colliders[index];
+      const [bx0, bx1, bz0, bz1] = colliderBoundsXZ(c);
       for (
-        let x = Math.floor(c.min[0] / 4);
-        x <= Math.floor(c.max[0] / 4);
+        let x = Math.floor(bx0 / 4);
+        x <= Math.floor(bx1 / 4);
         x++
       ) {
         for (
-          let z = Math.floor(c.min[2] / 4);
-          z <= Math.floor(c.max[2] / 4);
+          let z = Math.floor(bz0 / 4);
+          z <= Math.floor(bz1 / 4);
           z++
         ) {
           if (!this.grid.has(x)) this.grid.set(x, new Map());
@@ -89,14 +115,17 @@ export class World {
         }
     return out;
   }
+  // Match World.hasLanding, including layers below a walkable ledge.
+  hasLanding(x, y, z) {
+    for (const c of this.nearby(x, z))
+      if (!c.noMove && c.max[1] <= y + .002 && colliderOverlaps(c, x, z, .32)) return true;
+    return false;
+  }
   blockedAt(x, y, z, h) {
     for (const c of this.nearby(x, z))
       if (
         !c.noMove &&
-        x + 0.32 > c.min[0] + 0.001 &&
-        x - 0.32 < c.max[0] - 0.001 &&
-        z + 0.32 > c.min[2] + 0.001 &&
-        z - 0.32 < c.max[2] - 0.001 &&
+        colliderOverlaps(c, x, z, 0.32) &&
         y + h > c.min[1] + 0.002 &&
         y < c.max[1] - 0.002
       )
@@ -108,14 +137,18 @@ export class World {
   }
   groundAt(x, z, y, tolerance = .05) {
     let height = -Infinity;
-    for (const box of this.nearby(x, z))
-      if (!box.noMove && x >= box.min[0] && x <= box.max[0] && z >= box.min[2] && z <= box.max[2] && box.max[1] <= y + tolerance)
+    for (const box of this.nearby(x, z)) {
+      if (box.noMove || box.max[1] > y + tolerance) continue;
+      const [lx, lz] = localXZ(box, x, z);
+      if (lx >= box.min[0] && lx <= box.max[0] && lz >= box.min[2] && lz <= box.max[2])
         height = Math.max(height, box.max[1]);
+    }
     return height;
   }
   // Cosmetic bullet traces use the same 4 m broadphase as movement/server rays,
   // never a triangle raycast over the imported map's million vertices.
-  raycast(origin, dir, limit = 140) {
+  raycast(origin, dir, limit = 140, { skipWater = false, ignoreInside = false } = {}) {
+    if (!Number.isFinite(limit) || limit <= 0) return null;
     let hit = null;
     this.queryId = (this.queryId + 1) >>> 0;
     if (!this.queryId) { this.seen.fill(0); this.queryId = 1; }
@@ -129,9 +162,19 @@ export class World {
         if (this.seen[index] === this.queryId) continue;
         this.seen[index] = this.queryId;
         const box = this.colliders[index];
-        if (box.noRay || box.nativeCol?.off) continue;
-        const contact = rayBoxContact(origin, dir, box.min, box.max, limit);
-        if (contact && contact.distance < limit) {
+        if (box.noRay || box.nativeCol?.off || (skipWater && box.water)) continue;
+        let contact;
+        if (box.yaw) {
+          const cs = Math.cos(box.yaw), sn = Math.sin(box.yaw);
+          const [lx, lz] = localXZ(box, origin.x, origin.z);
+          contact = rayBoxContact({ x: lx, y: origin.y, z: lz },
+            { x: dir.x * cs - dir.z * sn, y: dir.y, z: dir.x * sn + dir.z * cs }, box.min, box.max, limit);
+          if (contact) {
+            const { x: nx, z: nz } = contact.normal;
+            contact.normal = { x: nx * cs + nz * sn, y: contact.normal.y, z: -nx * sn + nz * cs };
+          }
+        } else contact = rayBoxContact(origin, dir, box.min, box.max, limit);
+        if (contact && contact.distance < limit && (!ignoreInside || contact.distance > 0)) {
           limit = contact.distance;
           hit = { ...contact, surface: box.surf || 'concrete', collider: box };
         }
@@ -212,6 +255,7 @@ export class World {
       const x = m.x + (axis === 0 ? m.vx * STEP : 0);
       const z = m.z + (axis === 1 ? m.vz * STEP : 0);
       if (!this.blockedAt(x, m.y, z, height)) {
+        if (this.requireSupport && !this.hasLanding(x, m.y, z)) continue;
         m.x = x;
         m.z = z;
       } else if (m.ground) {
@@ -219,8 +263,7 @@ export class World {
         // air and falling back onto every stair. Keep the same step limit.
         let top = m.y;
         for (const c of this.nearby(x, z))
-          if (!c.noMove && x + .32 > c.min[0] + .001 && x - .32 < c.max[0] - .001 &&
-              z + .32 > c.min[2] + .001 && z - .32 < c.max[2] - .001 &&
+          if (!c.noMove && colliderOverlaps(c, x, z, .32) &&
               c.max[1] > top && c.max[1] <= m.y + .42)
             top = c.max[1];
         if (top > m.y && !this.blockedAt(x, top, z, height)) {
@@ -235,14 +278,7 @@ export class World {
     const oldY = m.y;
     m.ground = false;
     for (const c of this.nearby(m.x, m.z)) {
-      if (
-        c.noMove ||
-        m.x + 0.32 <= c.min[0] + 0.001 ||
-        m.x - 0.32 >= c.max[0] - 0.001 ||
-        m.z + 0.32 <= c.min[2] + 0.001 ||
-        m.z - 0.32 >= c.max[2] - 0.001
-      )
-        continue;
+      if (c.noMove || !colliderOverlaps(c, m.x, m.z, 0.32)) continue;
       if (dy <= 0 && oldY >= c.max[1] - 0.02 && oldY + dy <= c.max[1]) {
         dy = Math.max(dy, c.max[1] - oldY);
         m.ground = true;

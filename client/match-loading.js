@@ -64,6 +64,19 @@ export class MatchLoading {
     const mb = bytes => (bytes / 1024 / 1024).toFixed(1);
     this.update(15 + Math.min(1, loaded / total) * 55, '正在下载地图', `${mb(loaded)} / ${mb(total)} MB`);
   }
+  // A mounted scene is not yet playable. Give the renderer two animation
+  // frames to submit the actual spawn view before acknowledging this round.
+  present(ready) {
+    const sequence = ++this.sequence;
+    this.finishing = false;
+    this.cancelButton.disabled = false;
+    this.update(97, '正在渲染第一人称画面');
+    this.frame(() => this.frame(() => {
+      if (sequence !== this.sequence) return;
+      this.update(99, '正在同步开局时间');
+      ready();
+    }));
+  }
   finish() {
     if (!this.active || this.finishing) return;
     this.update(99, '准备完成，即将进入');

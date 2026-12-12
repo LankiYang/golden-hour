@@ -525,3 +525,27 @@ body.compact-menu #ui #pg-gunsmith .gs-actions .gs-note { flex-basis: 100%; }
   body.compact-menu #ui #pg-online .online-commands .nv { flex-direction: column; align-items: flex-start; justify-content: center; }
   body.compact-menu #ui #pg-online .online-commands .nv em { font-size: 10px; justify-content: flex-start; text-align: left; }
 }
+
+/* Long progress reports scroll inside their own column, above the controls. */
+body:not(.compact-menu) #pg-end .e-cols {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+body:not(.compact-menu):not(.coop-session) #pg-end .e-cols {
+  grid-template-columns: minmax(0, 46fr) minmax(0, 52fr) minmax(0, 60fr);
+}
+body:not(.compact-menu) #pg-end .e-col {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+body:not(.compact-menu) #pg-end .e-col > *,
+body:not(.compact-menu) #pg-end .e-btns { flex-shrink: 0; }
+#pg-end .e-camo { grid-template-columns: 4rem minmax(0, 1fr); }
+#pg-end .e-camo .cn { flex-wrap: wrap; row-gap: .3rem; }
+#pg-end .e-camo .cr { white-space: normal; overflow-wrap: anywhere; }
+body:not(.compact-menu) #pg-end .legend { left: 3rem; bottom: 2rem; }
+#pg-end .e-camo .cn b { white-space: normal; overflow-wrap: anywhere; letter-spacing: .04em; }
+body:not(.compact-menu) #pg-end { padding-bottom: 2rem; box-sizing: border-box; }

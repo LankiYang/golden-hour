@@ -43,3 +43,16 @@ test('map preparation before the first native intro restores lazily created head
   assert.equal(map.zone.textContent,'原区域');
   assert.deepEqual(heading.style,{});
 });
+
+test('HUD spatial index matches individual box hits without reordering the map', () => {
+  const boxes = Array.from({ length: 128 }, (_, i) => ({
+    min: [i % 16 - 8, 0, (i >> 4) - 4], max: [i % 16 - 7.6, 2, (i >> 4) - 3.6], noRay: i % 9 === 0,
+  }));
+  boxes.push({ min: [-80, -1, -80], max: [80, 0, 80] });
+  const cast = mapRaycast(Object.freeze(boxes)), singles = boxes.map(box => mapRaycast([box]));
+  for (let i = 0; i < 200; i++) {
+    const args = [i % 20 - 10, i % 4, i % 12 - 6, i % 3 - 1, i % 5 ? 0 : -1, Math.cos(i), 20];
+    const nearest = Math.min(...singles.map(ray => ray(...args)?.dist ?? Infinity));
+    assert.deepEqual(cast(...args), Number.isFinite(nearest) ? { dist: nearest } : false);
+  }
+});

@@ -1,3 +1,4 @@
+import { requestPointerLock } from "./pointer-lock.js";
 import { KeyBindings, BoundInput } from "./key-bindings.js";
 
 function editable(event) {
@@ -56,12 +57,14 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
   };
   bindings.addEventListener("change", () => { clearInputState(input); refreshHints(); });
   refreshHints();
-  let suspending = false;
+  let suspending = false, pending = null;
   function suspend() {
     if (suspending) return;
     suspending = true;
     try {
       const wasPlaying = playing();
+      pending?.abort();
+      pending = null;
       globalThis.GHTouch?.deactivate();
       input.allowLock = false;
       input.lockAttempt = (input.lockAttempt || 0) + 1;
@@ -85,6 +88,30 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
       suspending = false;
     }
   }
+  // Native offline play otherwise swallows both lock failures. Use the
+  // same event-aware request as multiplayer, including Safari's void API.
+  const nativeLock = input.lock;
+  const resumeHint = () => gh.debug.ctx.hud.menus?.pages?.pause?.querySelector('[data-act="resume"] em');
+  const retryText = "点击重试锁定鼠标 ›";
+  input.lock = function(...args) {
+    if (globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad")
+      return nativeLock?.apply(this, args);
+    if (doc.pointerLockElement === canvas || pending) return;
+    input.allowLock = true;
+    const attempt = input.lockAttempt = (input.lockAttempt || 0) + 1;
+    const controller = pending = new AbortController();
+    return requestPointerLock(canvas, { signal: controller.signal }).then(() => {
+      const hint = resumeHint();
+      if (hint?.textContent === retryText) hint.textContent = "›";
+    }, () => {
+      if (attempt !== input.lockAttempt || !input.allowLock) return;
+      if (playing()) suspend();
+      if (gh.G.state === "paused") {
+        const hint = resumeHint();
+        if (hint) hint.textContent = retryText;
+      }
+    }).finally(() => { if (pending === controller) pending = null; });
+  };
   win.addEventListener("keydown", (event) => {
     if (!playing() || editable(event)) return;
     if (event.code === "Escape") {

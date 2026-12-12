@@ -65,3 +65,11 @@ test("viewport observer handles browser bars, coalesces updates and leaves zoom/
   win.dispatchEvent(new Event("resize"));
   assert.equal(frames.size, 0);
 });
+
+test("menu overlays and mobile panels do not blur the live game behind them", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const path of ["../index.html", "ui/mw-lobby.css", "pvp.css", "touch-controls.css", "menu-layout.css"]) {
+    const css = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(css, /(?:backdrop-)?filter\s*:[^;{}]*\bblur\s*\(/i, path);
+  }
+});

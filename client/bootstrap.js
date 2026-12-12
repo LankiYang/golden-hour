@@ -1,4 +1,5 @@
 import "./touch-controls.js";
+import { preloadBakedHotel, loadBakedHotel } from "./maps/hotel-baked.js";
 import { installCombatModels } from "./combat-models.js";
 import { installMenuLayout } from "./menu-layout.js";
 import { installDesktopInput } from "./desktop-input.js";
@@ -121,7 +122,10 @@ const boot = (globalThis.GHBoot = {
     // Wait for the compact startup pack (started in parallel at t=0 with high
     // priority) before 38% weapons/operators build so we never fall back to
     // multi-second CPU synthesis on normal networks.
-    return Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, 4000))]);
+    return Promise.all([
+      iconJob,
+      Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, 4000))]),
+    ]);
   },
   restoreOperator(team, createGeometry, createAttribute) {
     const packRec = this.startup?.operators?.[team];
@@ -427,27 +431,21 @@ const boot = (globalThis.GHBoot = {
 // Browser HTTP cache can fetch/parse the stable, versioned bundle while local
 // material data and pre-baked icons load in parallel.
 const game = new URL("dist/game.js", base);
-const preload = document.createElement("link");
-preload.rel = "preload";
-preload.as = "script";
-preload.href = game.href;
-preload.fetchPriority = "high";
-document.head.append(preload);
 // Fetch while the renderer builds the hotel; only join at the operator stage.
 // On constrained connections, use the procedural fallback and reserve
 // bandwidth for the script needed to reach the home screen.
 const usePrebakedAssets = !baking && !lowData;
 const useBakedHotel = !proceduralHotel;
-let hotelPreloadJob = null;
 if (useBakedHotel) {
-  hotelPreloadJob = import("./maps/hotel-baked.js")
-    .then(mod => mod.preloadBakedHotel(base))
-    .catch(() => null);
-  boot.loadBakedHotel = async env => {
-    const mod = await import("./maps/hotel-baked.js");
-    return mod.loadBakedHotel(env, hotelPreloadJob);
+  const hotelPreloadJob = preloadBakedHotel(base).catch(() => null);
+  boot.loadBakedHotel = env => {
+    // The active scene owns its textures. Release the download promise and
+    // its original GLB as soon as the one-shot loader takes ownership.
+    delete boot.loadBakedHotel;
+    return loadBakedHotel(env, hotelPreloadJob);
   };
 }
+import { packedBuild } from './packed-assets.js';
 const startupPackJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("assets/startup-pack.bin", base), {
   signal: AbortSignal.timeout(15000),
   priority: "high",
@@ -459,6 +457,9 @@ const startupPackJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("a
   stats.startupPack = "prebaked";
 }).catch(async () => {
   stats.startupPack = "fallback";
+  // Toy already ships both operators in the startup pack. On failure use
+  // native generation instead of downloading a second copy of both actors.
+  if (packedBuild) return;
   try {
     const response = await fetch(new URL("assets/operators.bin", base), {
       signal: AbortSignal.timeout(15000),
@@ -481,8 +482,8 @@ if (clearCacheMode && globalThis.indexedDB?.deleteDatabase) {
     } catch { resolve(); }
   });
 }
-if (!baking) {
-  await Promise.allSettled([
+// Baked scenes do not need the icon atlas or grips until prepareOperators.
+const iconJob = baking ? Promise.resolve() : Promise.allSettled([
     (!useBakedHotel && policy.cacheMaterials ? readCache(key, policy.materialCacheBytes, { signal: AbortSignal.timeout(1200) })
       : Promise.resolve(null)).then((value) => {
       boot.materials = value || null;
@@ -513,9 +514,14 @@ if (!baking) {
         const pack = await response.json();
         if (pack.schema === 1 && pack.source === version && Array.isArray(pack.grips)) boot.grips = pack.grips;
       }),
-  ]);
+]).then(() => { stats.cacheReadMs = Math.round(performance.now() - start); });
+if (!useBakedHotel) await iconJob;
+else if (usePrebakedAssets) {
+  // The renderer needs noise3D during construction. Starting a little too
+  // early forces synchronous procedural synthesis on the main thread.
+  // Bound the wait on slow networks while the hotel downloads in parallel.
+  await Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, policy.mobile ? 700 : 350))]);
 }
-stats.cacheReadMs = Math.round(performance.now() - start);
 const script = document.createElement("script");
 script.src = game.href;
 script.onerror = () => {
@@ -526,6 +532,9 @@ await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
 while (!globalThis.GH?.ready)
   await new Promise((resolve) => setTimeout(resolve, 100));
 const ghReadyMs = performance.now();
+// All native menu actions are wired now. Do not let the fading cover
+// consume the first tap, or expose the unbound native deploy button.
+document.getElementById("loading")?.classList.add("menu-ready");
 installNativeRaycast(globalThis.GH.debug.world);
 if (!baking) installCombatModels(globalThis.GH);
 const { installHotelWood } = await import("./maps/hotel-wood.js");

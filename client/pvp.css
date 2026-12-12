@@ -299,7 +299,7 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   height: 4.8rem;
 }
 
-body.online-session #fu,
+body.online-session:not(.cordon-session) #fu,
 body.online-session #wfrag,
 body.online-session #k9-own,
 body.online-session #k9-foe,
@@ -679,7 +679,7 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
   body.compact-menu #ui #online-connect.coop-connect .online-connect-hint { grid-row: auto; }
 }
 .gh-modal-overlay,
-.bilibili-login-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: max(20px, 3rem); pointer-events: auto; background: rgba(5, 4, 3, .82); backdrop-filter: blur(8px); }
+.bilibili-login-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: max(20px, 3rem); pointer-events: auto; background: rgba(5, 4, 3, .91); }
 .gh-modal-dialog,
 .bilibili-login-dialog { width: min(46rem, 100%); padding: 3.2rem; background: #15110e; border: 1px solid rgba(255, 255, 255, .24); border-left: .4rem solid var(--or); box-shadow: 0 2rem 7rem rgba(0, 0, 0, .65); text-align: left; }
 .gh-modal-dialog h2,
@@ -694,48 +694,44 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
 .bilibili-login-actions .btn { min-height: 4.4rem; padding: 0 1.6rem; }
 @media (max-width: 600px), (max-height: 520px) { .gh-modal-dialog, .bilibili-login-dialog { padding: 2.4rem; } .gh-modal-actions, .bilibili-login-actions { align-items: stretch; flex-direction: column; } .gh-modal-actions :is(.nv, .btn), .bilibili-login-actions :is(.nv, .btn) { width: 100%; } }
 
-/* Compact objective status sits below the native round score. */
-#gh-defusal {
-  position: fixed;
-  z-index: 40;
-  top: max(70px, calc(env(safe-area-inset-top) + 54px));
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  max-width: 90vw;
-  padding: 6px 9px;
-  border: 1px solid #d1b88064;
-  border-radius: 4px;
-  background: #111719df;
-  color: #eee9dd;
-  font: 600 12px/1.4 system-ui, sans-serif;
-  white-space: nowrap;
-  pointer-events: none;
+/* Defusal uses the existing score, radar, cue, death and banner slots. */
+body[data-mode-id="defusal"] #dresp,
+#safe .ghd-action[hidden], #death .ghd-watch[hidden],
+#hud.is-board .ghd-action, #cue:has(+ .ghd-action:not([hidden])) { display:none; }
+#safe .ghd-action:not([hidden]) {
+  opacity:1; color:white; pointer-events:auto; touch-action:manipulation;
+  border-width:0 0 0 .3rem; cursor:pointer; z-index:2;
 }
-#gh-defusal[hidden], .ghd-action[hidden] { display: none; }
-.ghd-round { color: #e5c88d; }
-.ghd-action {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid #bf9b5f;
-  border-radius: 3px;
-  background: #765529;
-  color: white;
-  font: inherit;
-  pointer-events: auto;
+.ghd-progress { position:absolute; bottom:0; left:0; right:0; height:2px; background:var(--fr); transform-origin:left; }
+body.touch-device #safe .ghd-action { min-height:44px; min-width:88px; justify-content:center; font-size:12px; letter-spacing:.06em; }
+body.touch-device .ghd-action kbd { display:none; }
+/* The HUD layer ignores pointers except for the two explicit controls. */
+body.touch-device.ghd-watching #hud,
+body.touch-device[data-mode-id="defusal"] #hud:has(.ghd-action:not([hidden])) { z-index:21; }
+body.touch-device[data-mode-id="defusal"] #hint { display:none; }
+body.touch-device[data-mode-id="defusal"] #mm .ghd-mark { font-size:15px; }
+body[data-mode-id="defusal"] #score .tm .nm { display:block; white-space:nowrap; }
+body[data-mode-id="defusal"] #slim { letter-spacing:.07em; white-space:nowrap; }
+#mm .ghd-mark {
+  position:absolute; top:50%; left:50%; pointer-events:none;
+  color:#ffdb86; background:#16130ecd; border-radius:2px;
+  font:800 clamp(12px,1.9rem,16px)/1.2 system-ui,sans-serif; width:1.2em; text-align:center;
 }
-.ghd-action kbd { color: #ffe2a3; font: inherit; }
-@media (max-width: 700px) {
-  #gh-defusal { font-size: 11px; gap: 6px; max-width: calc(100vw - 20px); white-space: normal; }
-  .ghd-status { min-width: 0; }
-  .ghd-round, .ghd-action { flex-shrink: 0; }
+#mm .ghd-mark:last-child { color:var(--fr); background:none; text-shadow:0 0 3px #000; }
+#death .ghd-next-round, #death .ghd-watch { font-size:var(--f2); text-shadow:var(--ts); }
+body.ghd-watching #hud #death { display:flex!important; top:82%; }
+body.ghd-watching #death > :not(.ghd-watch),
+body.ghd-watching :is(#vitals,#weapon,#dmg,#touch-stick,#touch-controls .touch-actions,#hint) { display:none!important; }
+#death .ghd-watch { display:flex; align-items:center; gap:1rem; white-space:nowrap; }
+#death .ghd-watch span { overflow:hidden; text-overflow:ellipsis; max-width:49vw; }
+#death .ghd-watch button { pointer-events:auto; touch-action:manipulation; width:44px; height:44px; font-size:24px; color:inherit; background:transparent; text-shadow:var(--ts); border:0; }
+#death .ghd-watch button:disabled { opacity:.4; }
+@media(max-height:520px),(max-width:700px) {
+  body[data-mode-id="defusal"] #score .tm { gap:3px; min-width:54px; }
+  body[data-mode-id="defusal"] #score .emblem { display:none; }
+  body[data-mode-id="defusal"] #banner span { white-space:normal; max-width:70vw; letter-spacing:.06em; }
+  #death .ghd-watch { font-size:12px; }
 }
-body.input-touch .ghd-action { min-height: 44px; min-width: 70px; touch-action: manipulation; }
-body.input-touch .ghd-action kbd { display: none; }
 
 /* Hardpoint (热点争夺) top objective status bar & 3D screen-space waypoint pins */
 #gh-hardpoint {
@@ -968,4 +964,16 @@ body.input-touch .ghd-action kbd { display: none; }
     flex: 0 0 auto;
     height: 3.8rem;
   }
+}
+
+body.cordon-session #score { visibility: visible; }
+body.cordon-session #score .nm { display: block; white-space: nowrap; letter-spacing: .1em; }
+body.cordon-session #slim { white-space: nowrap; letter-spacing: .07em; opacity: .97; }
+body.cordon-session #fu { pointer-events: auto; touch-action: none; }
+body.cordon-session #fu-ico { font-size: 3.5rem; }
+body.cordon-session .coop-marker { border: 0; background: none; font-weight: 700; text-shadow: var(--ts); color: var(--fr); }
+@media(max-width: 780px), (max-height: 520px) {
+  body.cordon-session #score .tm { min-width: 56px; gap: 3px; }
+  body.cordon-session #score :is(#embA,#embB) { display:none; }
+  body.cordon-session #score .n { font-size: 2.8rem; min-width: 3rem; }
 }

@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -9,13 +10,13 @@ import { mapPublicFiles } from './map-bundles.mjs';
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "https://111.170.156.109:8008";
 const publicFiles = [
-  "index.html", "i18n-zh.js", "dist/game.js", "assets/armoury.json", "assets/operators.bin", "assets/grips.json", "assets/startup-pack.bin",
+  "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
   "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js",
   "assets/models/hotel-carbine.glb", "assets/models/m200.glb", "assets/models/rpk.glb", "assets/models/acr.glb", "assets/models/vector.glb", "assets/models/scar.glb", "assets/models/mk14.glb", "client/combat-models.js", "client/m200-handling.js",
   "client/api-config.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
-  "client/maps/previews/hotel.webp", "client/maps/previews/sublevel-07.webp", "client/maps/previews/shipment.webp", "client/maps/previews/terminal.webp",
-  "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/hardpoint.js", "client/modes/zombies.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
+  "client/maps/previews/hotel.webp", "client/maps/previews/sublevel-07.webp", "client/maps/previews/shipment.webp", "client/maps/previews/terminal.webp", "client/maps/previews/nuketown.webp",
+  "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/hardpoint.js", "client/modes/defusal.js", "client/modes/defusal-view.js", "client/modes/zombies.js", "client/modes/cordon-radar.js", "client/modes/cordon-motion.js", "client/modes/cordon-surface.js", "client/modes/cordon-hud.js", "client/maps/cordon-water.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/engine.js", "client/lobby.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
@@ -53,8 +54,40 @@ async function canonicalDestination(destination) {
   }
 }
 
+// The cooperative map is advertised by the room server, never by the
+// training catalog. Only these client assets may leave the local bake.
+async function fieldAssets(root) {
+  const prefix = 'assets/maps/cordon-field/1/';
+  const assets = new Map();
+  const read = async file => {
+    const name = prefix + file;
+    const source = path.join(root, '.local/cordon', name);
+    if ((await fs.realpath(source)) !== source || !(await fs.lstat(source)).isFile())
+      throw Error('Invalid field input ' + name);
+    return fs.readFile(source);
+  };
+  const scene = JSON.parse(await read('manifest.json'));
+  if (scene.id !== 'cordon-field' || scene.version !== '1' || scene.sceneAsset !== prefix + 'scene.glb')
+    throw Error('Wrong cooperative map');
+  const actors = await read('actors.json');
+  const meta = JSON.parse(actors);
+  assets.set(prefix + 'actors.json', actors);
+  async function add(file, entry) {
+    const data = await read(file);
+    if (entry?.file !== file || entry.bytes !== data.length ||
+        createHash('sha256').update(data).digest('hex') !== entry.sha256)
+      throw Error('Invalid field asset ' + file);
+    assets.set(prefix + file, data);
+  }
+  await add('scene.glb', { file: 'scene.glb', bytes: scene.sceneBytes, sha256: scene.sceneSHA256 });
+  for (const kind of ['walker', 'brute', 'runner'])
+    for (const lod of [1, 2, 3]) await add(kind + '-lod' + lod + '.glb', meta[kind][lod]);
+  for (const prop of ['ammo', 'med', 'drone']) await add(prop + '.glb', meta.props[prop]);
+  return assets;
+}
+
 export async function packageToy({
-  root = projectRoot, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, preferredTransport,
+  root = projectRoot, field = false, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, preferredTransport,
 } = {}) {
   root = await fs.realpath(root);
   const origin = configuredOrigin === "" ? "" : apiOrigin(configuredOrigin, "https://www.bilibilitoy.com/");
@@ -78,11 +111,14 @@ export async function packageToy({
 
   // Validate every input before touching an existing output.
   const files = [...publicFiles, ...await mapPublicFiles(root)];
+  if (field) files.push("client/maps/previews/cordon-field.webp");
   for (const name of files) {
     const source = path.join(root, name);
     if (!(await fs.lstat(source)).isFile() || path.relative(source, await fs.realpath(source)) !== "")
       throw Error(`Public input must be a regular, non-symlink file: ${name}`);
   }
+  const extras = field ? await fieldAssets(root) : new Map();
+  files.push(...extras.keys());
   const bundle = await fs.readFile(path.join(root, "dist/game.js"));
   const bundleHash = createHash("sha256").update(bundle).digest("hex");
   let html = await fs.readFile(path.join(root, "index.html"), "utf8");
@@ -96,13 +132,27 @@ export async function packageToy({
   await fs.mkdir(path.dirname(destination), { recursive: true });
   const staging = await fs.mkdtemp(path.join(path.dirname(destination), ".toy-package-"));
   try {
+    const packed = {};
     for (const name of files) {
+      if (name === 'client/packed-assets.js') continue;
       const target = path.join(staging, name);
       await fs.mkdir(path.dirname(target), { recursive: true });
       if (name === "index.html") await fs.writeFile(target, html);
       else if (name === "dist/game.js") await fs.writeFile(target, bundle);
+      else if (name.endsWith('.glb')) {
+        const raw = extras.get(name) ?? await fs.readFile(path.join(root, name));
+        const hash = createHash('sha256').update(raw).digest('hex').slice(0, 16);
+        packed[name] = name.slice(0, -4) + '.' + hash + '.bin';
+        await fs.writeFile(path.join(staging, packed[name]), gzipSync(raw, { level: 9 }));
+      }
+      else if (extras.has(name)) await fs.writeFile(target, extras.get(name));
       else await fs.copyFile(path.join(root, name), target);
     }
+    const module = 'client/packed-assets.js';
+    const source = await fs.readFile(path.join(root, module), 'utf8');
+    const marker = '/* toy-assets */ {}';
+    if (!source.includes(marker)) throw Error('Missing packed asset table');
+    await fs.writeFile(path.join(staging, module), source.replace(marker, () => JSON.stringify(packed)));
     await fs.rm(destination, { recursive: true, force: true });
     await fs.rename(staging, destination);
   } finally {
@@ -112,8 +162,9 @@ export async function packageToy({
 }
 
 const help = `Build the public-only Golden Hour Toy package (no upload or review submission).
-Usage: node tools/package-toy.mjs [--api-origin ORIGIN] [--preferred-transport webrtc] [--out DIRECTORY]
+Usage: node tools/package-toy.mjs [--cordon-field] [--api-origin ORIGIN] [--preferred-transport webrtc] [--out DIRECTORY]
 
+--cordon-field  Include the stadium for cooperative rooms, without local-only maps.
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
               Default: ${defaultApiOrigin}; pass an empty string to disable.
 --preferred-transport webrtc
@@ -132,11 +183,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     const { values } = parseArgs({ options: {
       "api-origin": { type: "string" }, "preferred-transport": { type: "string" }, out: { type: "string" },
-      help: { type: "boolean" },
+      "cordon-field": { type: "boolean" }, help: { type: "boolean" },
     }, allowPositionals: false });
     if (values.help) console.log(help);
     else console.log(JSON.stringify(await packageToy({
-      out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
+      field: values["cordon-field"], out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
     }), null, 2));
   } catch (error) {
     console.error(error.message);

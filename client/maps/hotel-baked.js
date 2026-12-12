@@ -6,6 +6,7 @@
 // animated Hotel systems (chandelier, shootable lamps/TVs/slats/bottles/
 // extinguishers/speaker/kitchen-ceiling/bell/piano, 4 UTC world clocks,
 // 2 pool floaties, fire pit & shower emitters, and live twilight skyline).
+import { fetchAsset } from '../packed-assets.js';
 import { limitSceneTextures } from './gltf-scene.js';
 
 const assetBase = new URL('../../', import.meta.url);
@@ -422,6 +423,45 @@ void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryP
   mat.needsUpdate = true;
 }
 
+// Large GLBs can exceed the browser's per-entry HTTP cache limit. Keep
+// one verified hotel, independent of unrelated JS or Toy version changes.
+export async function hotelBuffer(manifest, download, cacheStore) {
+  const hash = manifest.sceneSHA256;
+  const key = new URL('/.gh-cache/hotel', assetBase).href;
+  const verify = async buffer => {
+    if (buffer.byteLength !== manifest.sceneBytes) return false;
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === hash;
+  };
+  let cache, timer;
+  try {
+    const store = cacheStore ?? globalThis.caches;
+    if (store) {
+      const read = async () => {
+        cache = await store.open('golden-hour-hotel-v1');
+        const hit = await cache.match(key);
+        if (hit?.headers.get('X-Scene-SHA256') !== hash) return;
+        const buffer = await hit.arrayBuffer();
+        if (await verify(buffer)) return buffer;
+      };
+      const cached = await Promise.race([read(), new Promise(resolve => { timer = setTimeout(resolve, 900); })]);
+      if (cached) return cached;
+    }
+  } catch { /* Private browsing and sandboxed frames can deny storage. */ }
+  finally { clearTimeout(timer); }
+  const response = await download();
+  if (!response.ok) throw Error('Failed to download baked hotel');
+  const buffer = await response.arrayBuffer();
+  if (!await verify(buffer)) throw Error('Hotel GLB checksum mismatch');
+  // Storage pressure must never prevent entering the menu.
+  if (cache) {
+    try {
+      void cache.put(key, new Response(buffer, { headers: { 'X-Scene-SHA256': hash } })).catch(() => {});
+    } catch { /* cache unavailable */ }
+  }
+  return buffer;
+}
+
 export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch) {
   const opts = { credentials: 'omit', priority: 'high' };
   // Warm up Meshopt WASM decoder in parallel with GLB download so parseAsync
@@ -430,7 +470,7 @@ export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch) 
     .then(async mod => { await mod.MeshoptDecoder.ready; return mod; })
     .catch(() => null);
   return (async () => {
-    const catRes = await fetcher(new URL('assets/maps/catalog.json', base), opts);
+    const catRes = await fetcher(new URL('assets/maps/catalog.json', base), { priority: 'high' });
     if (!catRes.ok) throw Error('Failed to load map catalog for baked hotel');
     const catalog = await catRes.json();
     const ref = catalog.maps?.find(m => m.id === 'hotel');
@@ -440,19 +480,14 @@ export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch) 
     if (!manifestRes.ok) throw Error('Failed to load hotel manifest');
     const manifest = await manifestRes.json();
     if (!manifest.sceneAsset || !manifest.sceneSHA256 || !manifest.sceneBytes) return null;
-    const [worldRes, glbRes] = await Promise.all([
-      fetcher(new URL(prefix + manifest.worldAsset, base), opts),
-      fetcher(new URL(manifest.sceneAsset, base), opts),
-    ]);
-    if (!worldRes.ok || !glbRes.ok) throw Error('Failed to download baked hotel bundle');
-    const [worldJson, glbBuffer] = await Promise.all([worldRes.json(), glbRes.arrayBuffer()]);
-    if (glbBuffer.byteLength !== manifest.sceneBytes) throw Error('Hotel GLB byte length mismatch');
-    const [digest, decoderMod] = await Promise.all([
-      crypto.subtle.digest('SHA-256', glbBuffer),
+    const [worldJson, glbBuffer, decoderMod] = await Promise.all([
+      fetcher(new URL(prefix + manifest.worldAsset, base), opts).then(response => {
+        if (!response.ok) throw Error('Failed to download hotel world');
+        return response.json();
+      }),
+      hotelBuffer(manifest, () => fetchAsset(new URL(manifest.sceneAsset, base), opts, fetcher)),
       decoderJob,
     ]);
-    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-    if (hash !== manifest.sceneSHA256) throw Error('Hotel GLB checksum mismatch');
     return { manifest, worldJson, glbBuffer, baseUrl: new URL(prefix, base).href, decoderMod };
   })();
 }

@@ -1,4 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
+import { loadTrainingCatalog } from '../../client/maps/training-catalog.js';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -35,8 +36,14 @@ const control=async value=>{const r=await fetch('http://127.0.0.1:18096/control'
 async function create(p,map) {await hall(p);await p.locator('#online-map [data-map="'+map+'"]').click();await p.locator('#online-create').click();await p.waitForFunction(()=>!document.querySelector('#online-room').hidden&&!document.querySelector('#online-next').disabled,null,{timeout:30000});return room(p);}
 async function join(p,id) {await hall(p);await p.locator('#online-list [data-act="online-room:'+id+'"]').click({timeout:20000});await p.waitForFunction(id=>qa.events.findLast(e=>e.type==='room')?.room===id,id,{timeout:30000});}
 try {
+ const [online, training] = await Promise.all([
+  fetch(base+'/api/catalog').then(response => response.json()),
+  loadTrainingCatalog(url => fetch(new URL('/assets/maps/' + url.pathname.split('/assets/maps/').at(-1), base))),
+ ]);
+ const tdmMaps = online.maps.filter(map=>map.modes.includes('tdm')).map(map=>map.id);
+ assert.ok(tdmMaps.includes('hotel'));
  const host=await open('A'),guest=await open('B',true);
- for(const map of ['hotel','sublevel-07','shipment']){
+ for(const map of tdmMaps){
   const r=await create(host,map);assert.equal(r.phase,'lobby');assert.equal(r.players.length,10);
   assert.equal(await host.evaluate(()=>GH.G.state),'menu');
   await join(guest,r.room);
@@ -55,8 +62,10 @@ try {
   await leave(guest);await leave(host);
  }
  await host.evaluate(()=>GH.debug.ctx.hud.menus._act('training'));
- await host.waitForFunction(()=>document.querySelectorAll('#training-map [data-map]').length===3);
- report.checks.push('3 TDM maps; no training-only regression','host-only start and first-person deployment','one final match award, no intermediate award','real Go server mixed browser transport');
+ await host.waitForFunction(maps=>
+  maps.every(id=>document.querySelector('#training-map [data-map="'+id+'"]')),
+  training.maps.map(map=>map.id));
+ report.checks.push('TDM and training maps from the active catalogs','host-only start and first-person deployment','one final match award, no intermediate award','real Go server mixed browser transport');
  assert.deepEqual(report.errors,[]);report.ok=true;
 } catch(e){report.failure=String(e);for(const p of pages){report.diagnostics??=[];report.diagnostics.push(await p.evaluate(()=>({state:GH?.G.state,page:GH?.debug.ctx.hud.menus.page,events:qa.events.slice(-4).map(({resume,...event})=>event)})).catch(String));}throw e;}
 finally{await fs.writeFile('.local/integration/flows.json',JSON.stringify(report,null,2));await browser.close();}

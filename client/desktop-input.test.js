@@ -275,3 +275,32 @@ test("deployment captures a click synchronously before connection and cancellati
   assert.equal(engine.deploymentRequested, false);
   assert.equal(input.allowLock, false);
 });
+
+test("offline legacy pointer lock failure pauses and allows a fresh click", async () => {
+  const { doc, canvas, input, gh } = fixture();
+  canvas.requestPointerLock = () => {};
+  const failed = input.lock();
+  doc.dispatchEvent(new Event("pointerlockerror"));
+  await failed;
+  assert.equal(gh.G.state, "paused");
+  canvas.requestPointerLock = () => {
+    doc.pointerLockElement = canvas;
+    doc.dispatchEvent(new Event("pointerlockchange"));
+  };
+  await input.lock();
+  assert.equal(doc.pointerLockElement, canvas);
+});
+
+test("blur cancels an unanswered lock request without delaying the next click", async () => {
+  const { win, doc, canvas, input } = fixture();
+  let calls = 0;
+  canvas.requestPointerLock = () => { calls++; };
+  const first = input.lock();
+  win.dispatchEvent(new Event("blur"));
+  const second = input.lock();
+  assert.equal(calls, 2);
+  doc.pointerLockElement = canvas;
+  doc.dispatchEvent(new Event("pointerlockchange"));
+  await Promise.all([first, second]);
+  assert.equal(input.allowLock, true);
+});

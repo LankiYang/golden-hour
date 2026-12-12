@@ -1,3 +1,4 @@
+import { createWetGround } from "./cordon-water.js";
 import { SceneLayers } from '../scene-layers.js';
 import { downloadSceneBuffer } from './scene-download.js';
 import { mountMapGlass } from '../glass.js';
@@ -195,6 +196,23 @@ const triplanarDetailGLSL = `
 
 export function applyMapMaterialExtensions(material) {
   if (!material) return;
+  if (material.map && material.userData?.cordonScale) {
+    material.customProgramCacheKey = () => 'cordon-surface';
+    material.onBeforeCompile = shader => {
+      shader.uniforms.cordonScale = { value: material.userData.cordonScale };
+      const declarations = 'varying vec3 surfacePos; varying vec3 surfaceNormal;\n';
+      shader.vertexShader = declarations + shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nsurfacePos = position; surfaceNormal = normal;');
+      shader.fragmentShader = declarations + 'uniform float cordonScale;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+        vec3 weights = pow(abs(normalize(surfaceNormal)), vec3(5.0));
+        weights /= max(dot(weights, vec3(1.0)), 0.00001);
+        vec3 q = surfacePos * cordonScale;
+        diffuseColor.rgb *= texture2D(map, q.zy).rgb * weights.x
+                          + texture2D(map, q.xz).rgb * weights.y
+                          + texture2D(map, q.xy).rgb * weights.z;`);
+    };
+    return;
+  }
   if (material.userData?.ghWireFence) {
     material.customProgramCacheKey = () => 'gh-wire-fence-v1';
     material.onBeforeCompile = shader => {
@@ -246,11 +264,86 @@ export function applyMapMaterialExtensions(material) {
   }
 }
 
+// Static map batches often span multiple streets. Trim only invisible runs
+// at either end of the index buffer so a mesh still needs just one draw.
+// Keep bounds in mesh space (including normalized GLTF coordinates).
+export function trimStaticBatch(mesh, THREE) {
+  if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || !mesh.frustumCulled ||
+      mesh.morphTargetInfluences || Array.isArray(mesh.material) || mesh.material.transparent ||
+      mesh.material.isShaderMaterial || mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+      mesh.onAfterRender !== THREE.Object3D.prototype.onAfterRender) return;
+  const g = mesh.geometry, pos = g.attributes.position, index = g.index;
+  const block = 3 * 128;
+  if (!pos || !index || index.count < block * 4 || g.groups.length ||
+      g.drawRange.start !== 0 || g.drawRange.count < index.count) return;
+  const boxes = [], point = new THREE.Vector3();
+  for (let start = 0; start < index.count; start += block) {
+    const box = new THREE.Box3();
+    const end = Math.min(start + block, index.count);
+    for (let i = start; i < end; i++) {
+      box.expandByPoint(point.fromBufferAttribute(pos, index.getX(i)));
+    }
+    boxes.push(box.expandByScalar(1e-4));
+  }
+  const clip = new THREE.Matrix4(), planes = new THREE.Frustum();
+  const full = g.drawRange.count;
+  mesh.onBeforeRender = function(renderer, scene, camera) {
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.matrixWorld);
+    planes.setFromProjectionMatrix(clip, camera.coordinateSystem, camera.reversedDepth);
+    let first = 0, last = boxes.length - 1;
+    while (first <= last && !planes.intersectsBox(boxes[first])) first++;
+    while (last > first && !planes.intersectsBox(boxes[last])) last--;
+    const start = first * block;
+    g.setDrawRange(start, first > last ? 0 : Math.min(index.count, (last + 1) * block) - start);
+  };
+  // Shadows, world raycasts and subsequent cameras need the full geometry.
+  mesh.onAfterRender = () => g.setDrawRange(0, full);
+}
+
+// Meshopt's default async decoder runs WASM in microtasks. Yield between
+// buffer views so a large map cannot monopolize the entire loading screen.
+function sceneLoader(GLTFLoader, decoder, signal, onProgress) {
+  const loader = new GLTFLoader();
+  let total = 0, decoded = 0, last = -1, sliceStart = 0;
+  let queue = Promise.resolve();
+  loader.register(parser => {
+    for (const view of parser.json.bufferViews || []) {
+      const ext = view.extensions?.EXT_meshopt_compression;
+      if (ext) total += ext.count * ext.byteStride;
+    }
+    return { name: 'mapDecodeProgress' };
+  });
+  return loader.setMeshoptDecoder({
+    ...decoder,
+    decodeGltfBufferAsync(count, stride, ...args) {
+      queue = queue.then(async () => {
+        if (!sliceStart) sliceStart = performance.now();
+        if (performance.now() - sliceStart >= 8) {
+          if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+          else await new Promise(resolve => setTimeout(resolve, 0));
+          sliceStart = performance.now();
+        }
+        signal?.throwIfAborted();
+        const bytes = await decoder.decodeGltfBufferAsync(count, stride, ...args);
+        decoded += count * stride;
+        const step = total ? Math.min(7, Math.floor(decoded * 7 / total)) : 0;
+        if (step !== last) {
+          last = step;
+          onProgress?.({ stage: 'geometry', ratio: step / 7,
+            detail: '已解码 ' + (decoded / 1048576).toFixed(1) + ' MB' });
+        }
+        return bytes;
+      });
+      return queue;
+    },
+  });
+}
+
 export async function prepareGltfScene(context) {
   const { engine, mapData, signal, onProgress } = context;
   const expected = `assets/maps/${mapData?.mapId}/${mapData?.version}/scene.glb`;
   if (mapData?.sceneAsset !== expected) throw Error("地图场景资源路径与版本不匹配。");
-  const [THREE, { GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+  const modules = Promise.all([
     import('../vendor/three-core.js'),
     import('../vendor/gltf-loader.js'),
     import('../vendor/meshopt-decoder.js'),
@@ -266,21 +359,21 @@ export async function prepareGltfScene(context) {
       throw Error('地图模型与服务器版本不一致，请刷新页面更新资源。');
     return buf;
   };
-  let buffer;
-  try {
-    buffer = await fetchVerified('force-cache');
-  } catch (err) {
+  const verified = fetchVerified('force-cache').catch(err => {
     if (signal?.aborted || err?.name === 'AbortError' || !/不一致|下载不完整/.test(err?.message || '')) throw err;
-    buffer = await fetchVerified('reload');
-  }
+    return fetchVerified('reload');
+  });
+  const [buffer, [THREE, { GLTFLoader }, { MeshoptDecoder }]] = await Promise.all([verified, modules]);
   signal?.throwIfAborted();
   onProgress?.({ stage: 'parse' });
-  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer, new URL('.', url).href);
+  const loader = sceneLoader(GLTFLoader, MeshoptDecoder, signal, onProgress);
+  const gltf = await loader.parseAsync(buffer, new URL('.', url).href);
   const disposeScene = createSceneDisposer(gltf);
-  let mixer, lighting, mountedGlass = null, environmentDisposed = false;
+  let wetGround, mixer, lighting, mountedGlass = null, environmentDisposed = false;
   const disposeEnvironment = () => {
     if (environmentDisposed) return;
     environmentDisposed = true;
+    wetGround?.dispose();
     try { mountedGlass?.dispose?.(); } finally {
       try { lighting?.dispose(); }
       finally { mixer?.stopAllAction(); mixer?.uncacheRoot(gltf.scene); }
@@ -288,10 +381,37 @@ export async function prepareGltfScene(context) {
   };
   try {
     signal?.throwIfAborted();
+    if (mapData.mapId === 'dust2' && mapData.version === '17') {
+      // This bundle kept the source renderer's tile coordinates. Its collision,
+      // spawn points and added scenery already use the game's coordinate frame.
+      const sourceTiles = gltf.scene.children.filter(node => /^(?:fence_)?tile_/.test(node.name));
+      const sourceFrame = new THREE.Group();
+      sourceFrame.name = 'dust2-source-render-frame';
+      sourceFrame.rotation.y = Math.PI / 2;
+      sourceFrame.add(...sourceTiles);
+      gltf.scene.add(sourceFrame);
+    }
     onProgress?.({ stage: 'textures' });
     if (globalThis.GHBoot?.policy?.mobile)
       await limitSceneTextures(gltf.scene, globalThis.GHBoot.policy.textureLimit || 512, globalThis.createImageBitmap, signal);
-    const hemisphere = gltf.scene.userData.ghHemisphere;
+    let hemisphere = gltf.scene.userData.ghHemisphere;
+    if (mapData.mapId === 'cordon-halsey' || mapData.mapId === 'cordon-field') {
+      hemisphere ??= { sky: [.73, .83, 1], ground: [.47, .42, .39], intensity: 2.1 };
+    }
+    if (mapData.mapId === 'cordon-halsey') {
+      hemisphere.intensity = .85;
+      gltf.scene.traverse(node => {
+        if (node.isDirectionalLight) {
+          node.color.setHex(0x90b9ef);
+          node.intensity = .66;
+        }
+      });
+      for (const [x, z, color] of [[-5, 13, 0xffaa55], [6, 3, 0x91caff], [-5, -9, 0xffbd70], [5, -19, 0x91caff]]) {
+        const light = new THREE.PointLight(color, 48, 13);
+        light.position.set(x, 4.5, z);
+        gltf.scene.add(light);
+      }
+    }
     if (hemisphere) gltf.scene.add(new THREE.HemisphereLight(new THREE.Color(...hemisphere.sky),
       new THREE.Color(...hemisphere.ground), hemisphere.intensity));
     const shadowSize = engine.ctx.settings.quality === 'low' || globalThis.GHBoot?.policy?.mobile ? 512 : 1024;
@@ -356,16 +476,23 @@ export async function prepareGltfScene(context) {
     });
     mixer = gltf.animations.length ? new THREE.AnimationMixer(gltf.scene) : null;
     for (const clip of gltf.animations) mixer.clipAction(clip).play();
+    onProgress?.({ stage: 'lighting' });
     lighting = prepareMapLighting(gltf.scene, engine, THREE);
     if (!gltf.animations.length) {
+      const trimBatches = ['nuketown', 'dust2'].includes(mapData.mapId);
       const skyName = gltf.scene.userData.ghLighting?.sky;
       gltf.scene.updateMatrixWorld(true);
       gltf.scene.traverse(object => {
-        if (object !== gltf.scene && object.name !== skyName) object.matrixAutoUpdate = false;
+        if (object !== gltf.scene && object.name !== skyName) {
+          object.matrixAutoUpdate = false;
+          if (trimBatches) trimStaticBatch(object, THREE);
+        }
       });
     }
+    if (mapData.mapId.startsWith("cordon-")) wetGround = createWetGround(THREE, gltf.scene, engine.ctx.gfx);
     const envTex = lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh?.G?.envOut : null);
     let previousTime = performance.now();
+    onProgress?.({ stage: 'mount' });
     const cleanup = await prepareGltfSceneWith(context, async () => gltf, {
       get environment() { return lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh.G.envOut : null); },
       recover() {
@@ -373,7 +500,7 @@ export async function prepareGltfScene(context) {
         mountedGlass?.setEnvironment?.(lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh?.G?.envOut : null));
       },
       beforeRender: lighting?.beforeRender,
-      quality: lighting?.quality,
+      quality: wetGround?.quality || lighting?.quality, preRender: wetGround?.render,
       background: (hex) => hex ? new THREE.Color(`#${hex}`) : null,
       fog: (hex, density) => hex && density > 0 ? new THREE.FogExp2(`#${hex}`, density) : null,
       update() {
@@ -388,6 +515,7 @@ export async function prepareGltfScene(context) {
         envMap: envTex,
         envMapIntensity: 1.15,
         colliders: mapData?.colliders,
+        THREE,
       });
     } catch (failure) {
       cleanup();
@@ -495,7 +623,7 @@ export async function prepareGltfSceneWith({ engine, mapData, signal }, loadScen
     if (environmentFactory.fog) scene.fog = environmentFactory.fog(env.fogColor, env.fogDensity);
     scene.environment = environmentFactory.environment || null;
     // Hotel planar reflections and quality callbacks own hotel-only resources.
-    gfx.preRender = null;
+    gfx.preRender = environmentFactory.preRender || null;
     gfx.onQuality = function(...args) { onQuality?.apply(this, args); visibility.enforce(); environmentFactory.quality?.(); };
     environmentFactory.quality?.();
     if (environmentFactory.update) gfx.mapFrame = () => environmentFactory.update();

@@ -1,3 +1,6 @@
+import { attachRotatedTrainingGlass, glassCollider, paneRotated } from '../glass.js';
+import { World, colliderBoundsXZ, colliderOverlaps, localXZ } from '../simulation.js';
+
 // K9's hotel graph is small enough for a precomputed all-pairs table. The
 // asset maps have thousands of nodes, so compute routes only to active goals.
 export function trainingRoutes(nodes) {
@@ -59,6 +62,122 @@ export function trainingRoutes(nodes) {
   };
 }
 
+const skin = 0.001, epsilon = 0.0001;
+
+// Index the enclosing bounds in the native grid, then test the authored shape
+// in its own frame. Unrotated training maps keep the native movement path.
+function addMapCollider(world, shape, pane = null) {
+  const [x0, x1, z0, z1] = colliderBoundsXZ(shape);
+  const { min, max, noMove, noRay, water } = shape;
+  return world.addCollider(x0, min[1], z0, x1, max[1], z1, shape.surf || 'concrete',
+    { noMove, noRay, water, pane, shape });
+}
+
+function horizontalContact(shape, x, z, axis, delta, radius) {
+  const [lx, lz] = localXZ(shape, x, z);
+  const [endX, endZ] = localXZ(shape, x + (axis === 0 ? delta : 0), z + (axis === 2 ? delta : 0));
+  let entry = -Infinity, exit = Infinity;
+  for (const [start, end, i] of [[lx, endX, 0], [lz, endZ, 2]]) {
+    const low = shape.min[i] - radius + epsilon, high = shape.max[i] + radius - epsilon;
+    const change = end - start;
+    if (Math.abs(change) < 1e-10) {
+      if (start <= low || start >= high) return null;
+      continue;
+    }
+    const a = (low - start) / change, b = (high - start) / change;
+    entry = Math.max(entry, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+  }
+  // Let actors that start inside a box move out, as in the native world.
+  return entry >= 0 && entry <= 1 && entry < exit ? entry : null;
+}
+
+function moveAxis(actor, axis, delta, onPane) {
+  if (!delta) return null;
+  const { x, y, z, r, h } = actor;
+  const endX = x + (axis === 0 ? delta : 0), endZ = z + (axis === 2 ? delta : 0);
+  const candidates = this.query(Math.min(x, endX) - r, Math.min(z, endZ) - r,
+    Math.max(x, endX) + r, Math.max(z, endZ) + r);
+  const contacts = [];
+  for (const col of candidates) {
+    if (col.off || col.noMove) continue;
+    let t;
+    if (axis === 1) {
+      if (!colliderOverlaps(col.shape, x, z, r)) continue;
+      const edge = delta > 0 ? col.y0 - h : col.y1;
+      const depth = (edge - y) * Math.sign(delta);
+      if (depth > Math.abs(delta) || depth < -0.5 ||
+          (delta > 0 ? y >= col.y1 - epsilon : y + h <= col.y0 + epsilon)) continue;
+      t = Math.max(0, depth / Math.abs(delta));
+    } else {
+      if (y + h <= col.y0 + epsilon || y >= col.y1 - epsilon) continue;
+      t = horizontalContact(col.shape, x, z, axis, delta, r);
+      if (t === null) continue;
+    }
+    contacts.push({ col, t });
+  }
+  contacts.sort((a, b) => a.t - b.t);
+  const key = axis === 0 ? 'x' : axis === 1 ? 'y' : 'z';
+  for (const { col, t } of contacts) {
+    actor[key] += delta * t;
+    if (col.pane && (!onPane || onPane(col.pane, axis, delta))) {
+      actor[key] -= delta * t;
+      continue;
+    }
+    if (axis === 1) actor.y = delta > 0 ? col.y0 - h - skin : col.y1 + skin;
+    else actor[key] -= Math.sign(delta) * Math.min(Math.abs(delta) * t, skin);
+    return col;
+  }
+  actor[key] += delta;
+  return null;
+}
+
+// Native actors and K9 retain their stance, navigation, and step-up routines.
+// Only their queries against imported collision data change.
+function orientedQueries(colliders) {
+  const rayWorld = new World(colliders);
+  return {
+    _axis: moveAxis,
+    groundAt(x, z, y, tolerance = .05) {
+      let top = -Infinity;
+      this.groundCol = null;
+      for (const col of this.query(x, z, x, z)) {
+        if (col.off || col.noMove || col.pane || col.y1 > y + tolerance || col.y1 <= top) continue;
+        const [lx, lz] = localXZ(col.shape, x, z);
+        const { min, max } = col.shape;
+        if (lx < min[0] || lx > max[0] || lz < min[2] || lz > max[2]) continue;
+        top = col.y1;
+        this.groundCol = col;
+      }
+      return top;
+    },
+    overlap(x0, y0, z0, x1, y1, z1, includePanes = false) {
+      const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+      const hx = (x1 - x0) / 2, hz = (z1 - z0) / 2;
+      for (const col of this.query(x0, z0, x1, z1)) {
+        if (col.off || col.noMove || (col.pane && !includePanes) ||
+            y1 <= col.y0 + epsilon || y0 >= col.y1 - epsilon ||
+            x1 <= col.x0 + epsilon || x0 >= col.x1 - epsilon || z1 <= col.z0 + epsilon || z0 >= col.z1 - epsilon) continue;
+        const { min, max, yaw = 0 } = col.shape;
+        if (!yaw) return col;
+        const [lx, lz] = localXZ(col.shape, x, z);
+        const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+        const ex = hx * c + hz * s, ez = hx * s + hz * c;
+        if (lx + ex > min[0] + epsilon && lx - ex < max[0] - epsilon &&
+            lz + ez > min[2] + epsilon && lz - ez < max[2] - epsilon) return col;
+      }
+      return null;
+    },
+    raycast(x, y, z, dx, dy, dz, limit, hit, skipWater = false) {
+      const result = rayWorld.raycast({ x, y, z }, { x: dx, y: dy, z: dz }, limit, { skipWater, ignoreInside: true });
+      if (!result) return false;
+      if (hit) Object.assign(hit, { t: result.distance, col: result.collider.nativeCol,
+        nx: result.normal.x, ny: result.normal.y, nz: result.normal.z });
+      return true;
+    },
+  };
+}
+
 const noPool = { x0: Infinity, x1: Infinity, z0: Infinity, z1: Infinity, water: -Infinity };
 
 export function prepareTrainingWorld(engine, data) {
@@ -72,8 +191,8 @@ export function prepareTrainingWorld(engine, data) {
   // The prototype keeps closures over these objects (physics, audio, weapons,
   // bot rigs). Swap the map-owned data behind the shared native interfaces.
   const collision = new world.constructor();
-  for (const box of data.colliders)
-    collision.addCollider(...box.min, ...box.max, box.surf || 'concrete', { noMove: box.noMove, noRay: box.noRay });
+  const colliders = data.colliders.map(box => ({ ...box, nativeCol: addMapCollider(collision, box) }));
+  const panes = data.glass || [];
   const pathing = new nav.constructor(world);
   for (const { pos } of data.nodes) pathing.add(...pos);
   for (const node of pathing.nodes) {
@@ -106,25 +225,20 @@ export function prepareTrainingWorld(engine, data) {
     // Reset any remnants of the previous hotel round before hiding its props.
     clearProps();
     glass.reset();
-    const hasMountedGlass = Array.isArray(data.glass) && data.glass.length > 0 &&
-      glass.panes.length === data.glass.length;
-    if (hasMountedGlass) {
-      const m = 0.035;
-      for (const pane of glass.panes) {
-        const prevCol = pane.col;
-        const col = pane.axis === 0
-          ? collision.addCollider(pane.pos - m, pane.y0, pane.a0, pane.pos + m, pane.y1, pane.a1, 'glass', { pane })
-          : collision.addCollider(pane.a0, pane.y0, pane.pos - m, pane.a1, pane.y1, pane.pos + m, 'glass', { pane });
-        undo.push(() => { pane.col = prevCol; });
-        pane.col = col || collision.cols?.[collision.cols.length - 1] || prevCol;
-      }
-      swap(glass, { world });
-      swap(ctx, { spawns, resetWorld: () => glass.reset() });
-    } else {
-      swap(ctx, { spawns, resetWorld: () => {} });
-      swap(glass, { panes: [] });
-    }
+    if (!panes.length) swap(glass, { panes: [] });
+    const aligned = panes.filter(pane => !paneRotated(pane));
+    if (aligned.length !== glass.panes.length)
+      throw Error('训练地图的玻璃与场景配置不一致。');
+    aligned.forEach((def, i) => {
+      const pane = glass.panes[i];
+      swap(pane, { col: addMapCollider(collision, glassCollider(def), pane) });
+    });
+    undo.push(attachRotatedTrainingGlass(glass, panes, (def, pane) => addMapCollider(collision, glassCollider(def), pane)));
+    if (panes.length) swap(glass, { world });
+    swap(ctx, { spawns, resetWorld: () => glass.reset() });
     swap(world, { cols: collision.cols, grid: collision.grid, _q: collision._q, _stamp: 0, groundCol: null });
+    if (colliders.some(box => box.yaw) || panes.some(pane => pane.yaw))
+      swap(world, orientedQueries(colliders));
     swap(nav, { nodes: pathing.nodes, islands: [] });
     swap(k9, { nn: pathing.nodes.length, ghRoutes: routes });
     swap(physics, { bodies: [], props: [], _cands: [] });

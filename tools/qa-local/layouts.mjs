@@ -1,4 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
+import { loadTrainingCatalog } from '../../client/maps/training-catalog.js';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import assert from'node:assert/strict';import fs from'node:fs';
 const which=process.env.ENGINE||'chromium',root=process.cwd();
@@ -6,6 +7,11 @@ const browser=await(which==='webkit'?webkit.launch({headless:true}):chromium.lau
 const report={engine:which,cases:[],errors:[]};
 const allSizes=which==='webkit'?[[390,700],[390,844],[844,390],[768,1024]]:[[320,480],[390,700],[390,844],[844,390],[852,300],[768,1024],[1024,600],[1280,720],[1920,1080]];
 const sizes=process.env.SINGLE_SIZE?[process.env.SINGLE_SIZE.split('x').map(Number)]:allSizes;
+const base='http://127.0.0.1:18095';
+const [online, training] = await Promise.all([
+  fetch(base+'/api/catalog').then(response => response.json()),
+  loadTrainingCatalog(url => fetch(new URL('/assets/maps/' + url.pathname.split('/assets/maps/').at(-1), base))),
+]);
 async function fresh(size){const c=await browser.newContext({viewport:{width:size[0],height:size[1]},isMobile:true,hasTouch:true,reducedMotion:'reduce'});await c.route('**/client/*',async route=>{const pn=new URL(route.request().url()).pathname,p=pn.slice(pn.indexOf('/client/')+1);if(['client/menu-layout.css','client/menu-layout.js','client/pvp.js','client/pvp.css','client/touch-controls.css','client/touch-settings.js'].includes(p))await route.fulfill({path:root+'/'+p,contentType:p.endsWith('.css')?'text/css':'text/javascript'});else await route.continue();});await c.addInitScript(()=>{window.toy={isSupport:async()=>true,getUserProfile:async()=>({nickname:'本地布局验收',toyOpenId:'toid_v1_k01_'+'C'.repeat(44)}),getCloudStorage:async()=>({}),setCloudStorage:async()=>{},submitScore:async()=>{},getMyRank:async()=>({ranked:false}),getRankList:async()=>[]};});const p=await c.newPage();p.on('pageerror',e=>report.errors.push(e.message));await p.goto('http://127.0.0.1:18095/?transport=webrtc',{referer:'https://www.bilibili.com/toy/golden-hour/index.html'});await p.waitForFunction(()=>globalThis.GH?.ready&&document.querySelector('#online-map'),null,{timeout:120000});await p.evaluate(()=>{GH.debug.gfx.setQuality('low');globalThis.menus=GH.debug.ctx.hud.menus;});return{c,p};}
 async function settle(p){await p.waitForTimeout(240);await p.evaluate(()=>{for(const a of document.getAnimations())if(a.constructor.name!=='CSSTransition'&&Number.isFinite(a.effect?.getTiming().iterations))try{a.finish();}catch{}});}
 async function visible(p,selector,{min=44}={}){const r=await p.evaluate(selector=>{const n=document.querySelector(selector),r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{box:{x:r.x,y:r.y,w:r.width,h:r.height},viewport:[innerWidth,innerHeight],hit:hit?.outerHTML.slice(0,100),reachable:n.contains(hit)||hit?.contains(n)};},selector);assert.ok(r.box.y>=-1&&r.box.y+r.box.h<=r.viewport[1]+1,selector+' outside screen '+JSON.stringify(r));assert.ok(r.box.h>=min-.5,selector+' too small');assert.ok(r.reachable,selector+' covered '+JSON.stringify(r));return r;}
@@ -13,13 +19,25 @@ async function allActionsReachable(p){return p.evaluate(()=>{const page=menus.pa
  try{for(const size of sizes){const{c,p}=await fresh(size),checks=[];
  let bad;
  try{
+ if(size[0]<size[1] && await p.locator('#touch-rotate').isVisible()){
+  await visible(p,'#touch-rotate button');
+  assert.match(await p.locator('#touch-rotate').textContent(),/请横屏游玩/);
+  report.cases.push({size,checks:['portrait orientation prompt']});
+  console.log('verified',which,size.join('x'),'portrait prompt');
+  continue;
+ }
  bad=await allActionsReachable(p);assert.deepEqual(bad,[],'home '+size);
- await p.evaluate(()=>menus._act('online'));await p.waitForFunction(()=>document.querySelectorAll('#online-map .map-card').length===5);await settle(p);
+ await p.evaluate(()=>menus._act('online'));await p.waitForFunction(n=>document.querySelectorAll('#online-map .map-card').length===n,online.maps.length);await settle(p);
  for(const s of ['#pg-online .backb','#online-quick','#online-create'])await visible(p,s);
  bad=await allActionsReachable(p);assert.deepEqual(bad,[],'lobby '+size);
- await p.evaluate(()=>menus._act('training'));await p.waitForFunction(()=>document.querySelectorAll('#training-map .map-card').length===3);await settle(p);await visible(p,'#training-start');
+ await p.evaluate(()=>menus._act('training'));await p.waitForFunction(n=>document.querySelectorAll('#training-map .map-card').length===n,training.maps.length);await settle(p);await visible(p,'#training-start');
  bad=await allActionsReachable(p);assert.deepEqual(bad,[],'training '+size);
  checks.push('lobby, map selection and training launch');
+ if(process.env.MAPS_ONLY==='1'){
+  report.cases.push({size,checks});
+  console.log('verified',which,size.join('x'),'map menus');
+  continue;
+ }
  await p.evaluate(()=>menus.go('settings'));
  for(const tab of ['mouse','audio','graphics','interface']){await p.evaluate(tab=>menus._tab(tab),tab);await settle(p);bad=await allActionsReachable(p);assert.deepEqual(bad,[],'settings '+tab+' '+size);}
  await p.evaluate(()=>menus._tab('controls'));await settle(p);

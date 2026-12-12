@@ -177,7 +177,8 @@ test("installMWLobby builds V2 top utility nav, 3-card dock with Armory loadcard
 
   // Updated multi-map header copy
   assert.match(kicker.textContent, /TACTICAL OPS/);
-  assert.match(mode.textContent, /4 张战区地图/);
+  assert.match(mode.textContent, /团队死斗.*热点争夺/);
+  assert.doesNotMatch(mode.textContent + JSON.stringify(MAIN_CARD_META), /[0-9]+ (张|MAPS)|僵尸合作/);
 
   // Top nav has Mastery toggle, Ranks (since isToy), and Settings
   const topButtons = api.topNav.querySelectorAll(".mw-top-btn");
