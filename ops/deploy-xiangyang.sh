@@ -198,7 +198,10 @@ do_deploy() {
   cp "$REPO_ROOT/index.html" "$REPO_ROOT/i18n-zh.js" "$STAGING/source/"
   cp "$REPO_ROOT/dist/game.js" "$STAGING/source/dist/game.js"
   rsync -a --exclude 'embed.go' "$REPO_ROOT/assets/" "$STAGING/source/assets/"
-  rsync -a --exclude '*.test.js' --exclude '*.test.mjs' "$REPO_ROOT/client/" "$STAGING/source/client/"
+  if [ "${GH_CORDON_FIELD:-0}" = 1 ]; then
+    bash "$REPO_ROOT/ops/stage-field.sh" "$STAGING/source"
+  fi
+  rsync -a --exclude 'cordon-halsey.webp' --exclude '*.test.js' --exclude '*.test.mjs' "$REPO_ROOT/client/" "$STAGING/source/client/"
   cp "$REPO_ROOT/ops/moderate.py" "$REPO_ROOT/ops/sync-ip-cert.sh" "$STAGING/source/ops/"
   chmod 0755 "$STAGING/source/ops/sync-ip-cert.sh"
 
@@ -209,13 +212,17 @@ do_deploy() {
     "assets/maps/hotel/3/gameplay.json" \
     "assets/maps/shipment/3/gameplay.json" \
     "assets/maps/sublevel-07/4/gameplay.json" \
-    "assets/maps/terminal/4/gameplay.json"; do
+    "assets/maps/terminal/4/gameplay.json" \
+    "assets/maps/nuketown/3/gameplay.json"; do
     if [ ! -s "$STAGING/source/$required" ]; then
       echo "ERROR: staged release missing required runtime file: $required" >&2
       exit 1
     fi
   done
 
+  # Local umask may be 077 for private logs. Normalize only the runtime tree.
+  find "$STAGING/source" -type d -exec chmod 0755 {} +
+  find "$STAGING/source" -type f -exec chmod a+r {} +
   echo "=== 4. UPLOAD TO $HOST (/opt/golden-hour/releases/$rel) ==="
   open_ssh_master
   local prev_app
@@ -246,12 +253,27 @@ do_deploy() {
 
   echo "=== 5. BACKUP, ATOMIC SWITCH & RESTART ==="
   local bkp_dir
-  bkp_dir="$(rssh bash -s "$rel" <<'REMOTE'
+  bkp_dir="$(rssh bash -s "$rel" "${GH_CORDON_FIELD:-0}" <<'REMOTE'
 set -euo pipefail
 REL="$1"
 REL_DIR="/opt/golden-hour/releases/$REL"
 TS="$(date +%Y%m%d-%H%M%S)"
 BKP="/opt/golden-hour/backups/pre-${REL}-${TS}"
+
+FIELD_ARG=""
+if [ "$2" = 1 ]; then
+  test -s "$REL_DIR/source/.local/cordon/assets/maps/cordon-field/1/scene.glb"
+  FIELD_ARG="-cordon-field "
+fi
+
+# Check access as the service account before moving the active symlink.
+SERVICE_USER="$(systemctl show golden-hour --property=User --value)"
+test -n "$SERVICE_USER"
+runuser -u "$SERVICE_USER" -- test -x "$REL_DIR/server"
+runuser -u "$SERVICE_USER" -- test -r "$REL_DIR/source/index.html"
+DENIED="$(cd "$REL_DIR" && runuser -u "$SERVICE_USER" -- find "$REL_DIR/source" \
+  \( ! -readable -o \( -type d ! -executable \) \) -print -quit)"
+test -z "$DENIED" || { echo "Release inaccessible: $DENIED" >&2; exit 1; }
 
 HEALTH_BEFORE="$(curl -sS https://111.170.156.109:8008/api/health || true)"
 ROOMS_BEFORE="$(curl -sS https://111.170.156.109:8008/api/rooms || true)"
@@ -271,7 +293,7 @@ ln -sfn "$REL_DIR/source" /opt/golden-hour/.app.next
 mv -Tf /opt/golden-hour/.app.next /opt/golden-hour/app
 
 TMP_UNIT="$(mktemp /etc/systemd/system/.golden-hour.service.XXXXXX)"
-sed -E "s|^ExecStart=/opt/golden-hour/releases/[^/]+/server |ExecStart=${REL_DIR}/server |" /etc/systemd/system/golden-hour.service > "$TMP_UNIT"
+sed -E "s|^ExecStart=/opt/golden-hour/releases/[^/]+/server (-cordon-field )?|ExecStart=${REL_DIR}/server ${FIELD_ARG}|" /etc/systemd/system/golden-hour.service > "$TMP_UNIT"
 grep -q "^ExecStart=${REL_DIR}/server " "$TMP_UNIT"
 chmod 0644 "$TMP_UNIT"
 mv -f "$TMP_UNIT" /etc/systemd/system/golden-hour.service
