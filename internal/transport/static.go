@@ -31,9 +31,7 @@ type staticFiles struct {
 
 // Only public runtime files enter this map. Read/compress once at startup,
 // never on a simulation tick or an asset request. Tests and sources stay private.
-func loadStatic(root string, flags ...bool) (*staticFiles, error) {
-	grayharbor := len(flags) > 0 && flags[0]
-	localDev := len(flags) > 1 && flags[1]
+func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles, error) {
 	files := map[string][]byte{}
 	for _, name := range []string{"index.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
@@ -68,7 +66,7 @@ func loadStatic(root string, flags ...bool) (*staticFiles, error) {
 		return nil, err
 	}
 	for _, name := range []string{
-		"armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp",
+		"first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp",
 		"models/hotel-carbine.glb", "models/m200.glb", "models/rpk.glb", "models/acr.glb", "models/vector.glb", "models/scar.glb", "models/mk14.glb",
 	} {
 		if data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name))); err == nil {
@@ -128,8 +126,28 @@ func loadStatic(root string, flags ...bool) (*staticFiles, error) {
 			files[file] = data
 		}
 	}
-	if grayharbor {
-		if err := loadGrayharborStatic(root, files); err != nil {
+	if dust, ok := catalog.Map("dust2"); ok {
+		source := game.LocalDustRoot(root)
+		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(dust.SceneAsset)))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) != dust.SceneBytes || fmt.Sprintf("%x", sha256.Sum256(data)) != dust.SceneSHA256 {
+			return nil, fmt.Errorf("local Dust scene hash mismatch")
+		}
+		files[dust.SceneAsset] = data
+		const preview = "client/maps/previews/dust2.webp"
+		files[preview], err = os.ReadFile(filepath.Join(source, preview))
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range []string{"grayharbor", "cordon-field", "cordon-halsey"} {
+		definition, ok := catalog.Map(id)
+		if !ok {
+			continue
+		}
+		if err := loadCoopStatic(root, files, definition); err != nil {
 			return nil, err
 		}
 	}
@@ -148,7 +166,7 @@ func loadStatic(root string, flags ...bool) (*staticFiles, error) {
 	if localDev {
 		html = strings.Replace(html, `data-bundle="`+s.bundle+`"`, `data-bundle="`+s.bundle+`" data-local-dev="1"`, 1)
 	}
-	for _, prefix := range []string{"./client/", "./i18n-zh.js"} {
+	for _, prefix := range []string{"./client/", "./i18n-zh.js", "./dist/game.js", "./assets/maps/catalog.json"} {
 		html = strings.ReplaceAll(html, prefix, "/assets/"+s.version+"/"+strings.TrimPrefix(prefix, "./"))
 	}
 	files["index.html"] = []byte(html)
@@ -229,9 +247,13 @@ func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
 }
 
-func loadGrayharborStatic(root string, files map[string][]byte) error {
-	const prefix = "assets/maps/grayharbor/" + game.GrayharborPreviewVersion + "/"
-	source := filepath.Join(root, ".local", "grayharbor")
+func loadCoopStatic(root string, files map[string][]byte, definition game.MapDefinition) error {
+	prefix := path.Dir(definition.SceneAsset) + "/"
+	bundle := "grayharbor"
+	if strings.HasPrefix(definition.ID, "cordon-") {
+		bundle = "cordon"
+	}
+	source := filepath.Join(root, ".local", bundle)
 	read := func(name string) ([]byte, error) {
 		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(prefix+name)))
 		if err == nil {
@@ -239,7 +261,7 @@ func loadGrayharborStatic(root string, files map[string][]byte) error {
 		}
 		return data, err
 	}
-	for _, name := range []string{"manifest.json", "scene.glb", "actors.json"} {
+	for _, name := range []string{"scene.glb", "actors.json"} {
 		if _, err := read(name); err != nil {
 			return err
 		}
@@ -253,32 +275,44 @@ func loadGrayharborStatic(root string, files map[string][]byte) error {
 		data := files[prefix+m.File]
 		return len(data) == m.Bytes && len(data) > 20 && fmt.Sprintf("%x", sha256.Sum256(data)) == m.SHA256
 	}
-	var manifest struct {
-		SceneBytes  int
-		SceneSHA256 string
+	if !verify(metadata{"scene.glb", definition.SceneBytes, definition.SceneSHA256}) {
+		return fmt.Errorf("co-op scene hash mismatch")
 	}
-	if err := json.Unmarshal(files[prefix+"manifest.json"], &manifest); err != nil {
+	if _, err := read("manifest.json"); err != nil {
 		return err
-	}
-	if !verify(metadata{"scene.glb", manifest.SceneBytes, manifest.SceneSHA256}) {
-		return fmt.Errorf("Grayharbor scene hash mismatch")
 	}
 	var actors map[string]map[string]metadata
 	if err := json.Unmarshal(files[prefix+"actors.json"], &actors); err != nil {
 		return err
 	}
+	if bundle == "cordon" {
+		for _, kind := range []string{"drone", "ammo", "med"} {
+			name := kind + ".glb"
+			if _, err := read(name); err != nil {
+				return err
+			}
+			entry := actors["props"][kind]
+			if entry.File != name || !verify(entry) {
+				return fmt.Errorf("invalid CORDON prop %s", name)
+			}
+		}
+	}
 	for _, kind := range []string{"walker", "runner", "brute"} {
-		for _, lod := range []string{"2", "3"} {
+		lods := []string{"2", "3"}
+		if bundle == "cordon" && actors[kind]["1"].File != "" {
+			lods = append(lods, "1")
+		}
+		for _, lod := range lods {
 			name := kind + "-lod" + lod + ".glb"
 			expected := actors[kind][lod]
 			if expected.File != name {
-				return fmt.Errorf("invalid Grayharbor actor entry %s", name)
+				return fmt.Errorf("invalid co-op actor entry %s", name)
 			}
 			if _, err := read(name); err != nil {
 				return err
 			}
 			if !verify(expected) {
-				return fmt.Errorf("Grayharbor actor hash mismatch: %s", name)
+				return fmt.Errorf("co-op actor hash mismatch: %s", name)
 			}
 		}
 	}

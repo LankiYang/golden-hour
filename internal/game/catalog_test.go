@@ -100,13 +100,13 @@ func TestCatalogBindsRoomWorldAndModeRuntimeAndFiltersCompatibility(t *testing.T
 }
 
 func TestCatalogRejectsInvalidMapAndModeRegistrations(t *testing.T) {
-	for _, unshipped := range []string{"port", "dust2", "sublevel-07-defusal"} {
+	for _, unshipped := range []string{"port", "dust2"} {
 		if _, err := NewHub(Hotel()).Join(Hello{Create: true, MapID: unshipped, ModeID: "tdm"}, &testPeer{}); err == nil {
 			t.Fatalf("unshipped map %s accepted by the public catalog", unshipped)
 		}
 	}
 	if _, err := NewHub(Hotel()).Join(Hello{Create: true, MapID: "hotel", ModeID: "defusal"}, &testPeer{}); err == nil {
-		t.Fatal("unshipped defusal mode accepted by the public catalog")
+		t.Fatal("hotel accepted defusal without bombsites")
 	}
 	if _, err := NewCatalog(nil, nil, "hotel", "tdm"); err == nil {
 		t.Fatal("missing default registrations accepted")

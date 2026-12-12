@@ -99,6 +99,7 @@ func (b *coopBalance) validate() error {
 }
 
 type zombieActor struct {
+	speedScale, staggerUntil                        float64
 	ID                                              uint32
 	kind, node                                      int
 	pos                                             Vec
@@ -112,6 +113,10 @@ type zombieActor struct {
 }
 
 type coopSeat struct {
+	kicked                                                          map[uint32]bool
+	kicks, chain, bestChain                                         int
+	chainUntil, roofUntil                                           float64
+	drones, scanProgress                                            int
 	index, primary, selfRevives, kits, reviveCount                  int
 	credit                                                          bool
 	downUntil, nextAmmo, inZone, damageStart, damageTotal, joinedAt float64
@@ -127,11 +132,14 @@ type coopAction struct {
 }
 
 type coopFlow struct {
+	lastGoal    Vec
 	goal        int
 	next, queue []int
+	distance    []float64
 }
 
 type zombieCoop struct {
+	cordon                                                                     *cordonState
 	rules                                                                      *coopBalance
 	difficulty                                                                 coopDifficulty
 	stage, seatsAtStart, spawnCount, killed, excused                           int
@@ -154,13 +162,29 @@ type zombieCoop struct {
 	laneReady                                                                  [8]float64
 }
 
-func (zombieCoop) Info() ModeInfo {
+func (z zombieCoop) Info() ModeInfo {
+	if z.cordon != nil {
+		if z.cordon.relay {
+			return ModeInfo{ID: "cordon-relay", Name: "限时守点", ClientAdapter: "zombies"}
+		}
+		return ModeInfo{ID: "cordon", Name: "无尽尸潮", ClientAdapter: "zombies"}
+	}
 	return ModeInfo{ID: grayharborMode, Name: "合作僵尸", ClientAdapter: "zombies"}
 }
-func (zombieCoop) Rules() ModeRules {
+func (z zombieCoop) Rules() ModeRules {
+	if z.cordon != nil {
+		limit := 86400.0
+		if z.cordon.relay {
+			limit = 180
+		}
+		return ModeRules{Capacity: 4, TeamCount: 1, TeamSize: 4, TimeLimit: limit}
+	}
 	return ModeRules{Capacity: 4, TeamCount: 1, TeamSize: 4, TimeLimit: 1920}
 }
-func (zombieCoop) ValidateMap(m MapDefinition) error {
+func (z zombieCoop) ValidateMap(m MapDefinition) error {
+	if z.cordon != nil {
+		return validateCordon(m)
+	}
 	if m.ID != "grayharbor" || len(m.World.Nodes) == 0 || len(m.Spawns) < 4 {
 		return errors.New("合作僵尸需要灰港场景及导航")
 	}
@@ -185,7 +209,7 @@ func (z *zombieCoop) OnElimination(_ *Hub, _ *Room, victim, _ *Player, _ bool, _
 }
 func (z *zombieCoop) ShouldEnd(*Room) bool { return z.result != "" }
 func (z *zombieCoop) Outcome(_ *Room) ModeOutcome {
-	if z.result == "撤离成功" {
+	if z.result == "撤离成功" || z.result == "限时守点完成" {
 		return ModeOutcome{WinnerTeam: 0, Label: z.result}
 	}
 	label := z.result
@@ -238,21 +262,44 @@ func (z *zombieCoop) addSeat(h *Hub, r *Room, p *Player) {
 		p.Ammo[slot], p.Reserve[slot] = 0, 0
 	}
 	start := int(math.Round(float64(Weapons[primary].Mag+Weapons[primary].Reserve) * z.difficulty.StartingAmmoScale))
+	if z.cordon != nil {
+		start = Weapons[primary].Mag + cordonReserveStart
+	}
 	if z.claims["initial"]&(1<<index) != 0 {
 		start = z.rules.Recovery.PersonalRespawnRoundsFloor
 	}
 	z.claims["initial"] |= 1 << index
 	z.grantAmmo(p, primary, start)
-	z.grantAmmo(p, 3, z.rules.Economy.SidearmStartingRounds)
+	if z.cordon != nil {
+		z.grantAmmo(p, 3, 30)
+	} else {
+		z.grantAmmo(p, 3, z.rules.Economy.SidearmStartingRounds)
+	}
 	z.seats[p.ID] = &coopSeat{index: index, primary: primary, joinedAt: h.Now}
+	if z.cordon != nil && z.claims["drone"]&(1<<index) == 0 {
+		z.seats[p.ID].drones = 1
+		z.claims["drone"] |= 1 << index
+	}
 }
 func (z *zombieCoop) OnRoundStart(h *Hub, r *Room) {
 	rules := z.rules
 	difficulty := rules.Difficulties[z.normalizeDifficulty(r.Difficulty)]
-	*z = zombieCoop{rules: rules, difficulty: difficulty, stage: 0, status: "整备", deadline: h.Now + 3 + rules.Timing.SetupSeconds,
+	*z = zombieCoop{rules: rules, cordon: z.cordon, difficulty: difficulty, stage: 0, status: "整备", deadline: h.Now + 3 + rules.Timing.SetupSeconds,
 		started: h.Now + 3, missionStart: h.Now + 3, notBefore: h.Now + 3 + rules.Timing.EarlyReadyMinimumSeconds,
 		seats: make(map[uint32]*coopSeat), actors: make([]zombieActor, 0, 16), actions: make(map[uint32]coopAction), claims: make(map[string]uint8), flows: make(map[uint32]*coopFlow),
 		navGrid: make(map[[2]int][]int)}
+	if z.cordon != nil {
+		*z.cordon = cordonState{relay: z.cordon.relay, poses: z.cordon.poses}
+		if z.cordon.relay {
+			z.cordon.setZone(r.Map.ID, 0)
+		}
+		z.difficulty.IntermissionSeconds = 5
+		if z.cordon.relay {
+			z.difficulty.IntermissionSeconds = 3
+		}
+		z.difficulty.IntermissionHealHP = 0
+		z.difficulty.EnemyHPScaleCap = math.Inf(1)
+	}
 	for _, p := range r.Players {
 		if p.Peer != nil {
 			z.addSeat(h, r, p)
@@ -266,7 +313,9 @@ func (z *zombieCoop) OnRoundStart(h *Hub, r *Room) {
 		}
 	}
 	for i, key := range []string{"S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"} {
-		z.entryPoints[i] = r.Map.Anchors[key][0]
+		if z.cordon == nil {
+			z.entryPoints[i] = r.Map.Anchors[key][0]
+		}
 	}
 	for index, node := range r.Map.World.Nodes {
 		key := coopCell(node.Vec())
@@ -287,6 +336,9 @@ func (z *zombieCoop) primaryAidScale(slot int) float64 {
 }
 func (z *zombieCoop) grantAmmo(p *Player, slot, count int) int {
 	capacity := z.primaryCarryCap(slot)
+	if z.cordon != nil {
+		capacity = cordonReserveMax + p.Ammo[slot]
+	}
 	if slot == 3 {
 		capacity = z.rules.Economy.SidearmCarryCap
 	}
@@ -306,11 +358,11 @@ func (z *zombieCoop) prepare(h *Hub, r *Room) {
 	z.status = "整备"
 	z.deadline = h.Now + z.difficulty.IntermissionSeconds
 	z.progress = 0
-	if z.stage == 8 {
+	if z.cordon == nil && z.stage == 8 {
 		z.status = "前往撤离点"
 		z.deadline = h.Now + z.rules.Timing.ExfilTravelDeadlineSeconds
 	}
-	stage := z.rules.Stages[z.stage]
+	stage := z.currentStage()
 	if stage.Objective != "" {
 		z.status = "前往设备"
 		z.deadline = h.Now + z.rules.Timing.ObjectiveTravelDeadlineSeconds
@@ -364,7 +416,9 @@ func (z *zombieCoop) prepare(h *Hub, r *Room) {
 				continue
 			}
 			z.grantAmmo(p, seat.primary, int(math.Round(float64(stage.AidRounds)*scale*z.primaryAidScale(seat.primary))))
-			z.grantAmmo(p, 3, max(0, z.difficulty.SidearmAidFloor-p.Ammo[3]-p.Reserve[3]))
+			if z.cordon == nil {
+				z.grantAmmo(p, 3, max(0, z.difficulty.SidearmAidFloor-p.Ammo[3]-p.Reserve[3]))
+			}
 		}
 	}
 	z.nextStatus = 0
@@ -380,12 +434,12 @@ func (z *zombieCoop) startWave(h *Hub, r *Room) {
 	if z.seatsAtStart < 1 {
 		return
 	}
-	stage := z.rules.Stages[z.stage]
+	stage := z.currentStage()
 	z.status = "清理尸潮"
 	if stage.Objective != "" {
 		z.status = "防守设备"
 	}
-	if z.stage == 8 {
+	if z.cordon == nil && z.stage == 8 {
 		z.status = "等待撤离"
 	}
 	z.started = h.Now
@@ -407,6 +461,10 @@ func (z *zombieCoop) startWave(h *Hub, r *Room) {
 		seat.credit = false
 		seat.reviveCount = 0
 		seat.inZone = 0
+	}
+	if z.cordon != nil {
+		z.beginCordon(h, r)
+		return
 	}
 	scale := z.rules.Team.SpawnScale[z.seatsAtStart-1] * z.difficulty.RosterScale
 	basic := int(math.Round(float64(stage.Solo[0]+stage.Solo[1]) * scale))
@@ -436,7 +494,7 @@ func (z *zombieCoop) startWave(h *Hub, r *Room) {
 		z.roster = append(z.roster, item.kind)
 	}
 	z.deadline = h.Now + stage.ReleaseSeconds*z.difficulty.ReleaseWindowScale + z.rules.Timing.WaveDeadlineExtraSeconds
-	if z.stage == 8 {
+	if z.cordon == nil && z.stage == 8 {
 		z.deadline = h.Now + z.rules.Timing.ExfilSeconds
 	}
 }
@@ -463,6 +521,20 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 	if z.result != "" {
 		return
 	}
+	if z.cordon != nil {
+		z.cordon.fly(r, h.Now)
+		z.cordon.advanceFlight(h.Now)
+		z.collectCordon(r)
+		if z.cordon.relay {
+			z.updateRelay(r, clamp(r.EndAt-h.Now+Step, 0, Step))
+			if h.Now >= r.EndAt && z.result == "" {
+				z.result = "限时守点超时"
+			}
+			if z.result != "" {
+				return
+			}
+		}
+	}
 	standing, canRevive, online := 0, false, 0
 	for id, seat := range z.seats {
 		p := r.Players[id]
@@ -476,10 +548,17 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 		}
 		if p.Alive {
 			standing++
+			if z.cordon != nil {
+				if p.HP < 40 && h.Now-p.HurtAt > 6 {
+					p.HP = math.Min(40, p.HP+4*Step)
+				}
+				z.slideKick(h, r, p, seat)
+			}
 		}
 		if seat.selfRevives > 0 && seat.downUntil > h.Now {
 			canRevive = true
 		}
+
 		if p.Alive && h.Now >= seat.nextAmmo && p.Ammo[seat.primary]+p.Reserve[seat.primary] == 0 &&
 			p.Ammo[3]+p.Reserve[3] < z.rules.Economy.SidearmEmergencyRoundCap {
 			seat.nextAmmo = h.Now + z.rules.Economy.SidearmEmergencyIntervalSeconds
@@ -487,6 +566,15 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 		}
 	}
 	if online > 0 && standing == 0 && !canRevive {
+		// A wipe can end the round before the last bleed-out timer expires.
+		if z.cordon != nil {
+			for id, seat := range z.seats {
+				if p := r.Players[id]; p != nil && !p.Alive && seat.downUntil > h.Now {
+					p.Deaths++
+					seat.downUntil = 0
+				}
+			}
+		}
 		z.result = "小队失去战斗能力"
 		return
 	}
@@ -495,7 +583,7 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 	}
 	switch z.status {
 	case "整备":
-		if h.Now >= z.deadline || h.Now >= z.notBefore && allCoopReady(r, z.seats) {
+		if h.Now >= z.deadline || z.cordon == nil && h.Now >= z.notBefore && allCoopReady(r, z.seats) {
 			z.startWave(h, r)
 		}
 	case "前往设备", "前往撤离点":
@@ -505,14 +593,21 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 	default:
 		dt := clamp(h.Now-z.lastTick, 0, .25)
 		z.lastTick = h.Now
-		z.release(h, r, dt)
+		if z.cordon != nil {
+			z.tickCordon(h, r)
+		} else {
+			z.release(h, r, dt)
+		}
 		z.moveActors(h, r, dt)
+		if z.cordon != nil {
+			z.spaceCordon(h.world(r))
+		}
 		for i := range z.actors {
 			a := &z.actors[i]
 			a.history[a.historyIndex%len(a.history)] = History{Tick: h.TickID, Pos: a.pos, Alive: true}
 			a.historyIndex++
 		}
-		stage := z.rules.Stages[z.stage]
+		stage := z.currentStage()
 		if stage.Objective != "" && z.progress < z.rules.Timing.ObjectiveHoldSeconds {
 			inZone := false
 			point := r.Map.Anchors[stage.Objective][0]
@@ -531,7 +626,7 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 				z.result = "设备守卫超时"
 			}
 		}
-		if z.stage == 8 {
+		if z.cordon == nil && z.stage == 8 {
 			z.checkExfil(h, r)
 		} else if z.spawnCount+z.excused >= len(z.roster) && len(z.actors) == 0 &&
 			(stage.Objective == "" || z.progress >= z.rules.Timing.ObjectiveHoldSeconds) {
@@ -552,6 +647,9 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 				self = z.selfState(h, r, p, seat)
 			}
 			state["type"], state["round"], state["self"], state["remaining"] = "coop-state", r.Round, self, math.Max(0, z.deadline-h.Now)
+			if z.cordon != nil && z.cordon.relay {
+				state["remaining"] = math.Max(0, r.EndAt-h.Now)
+			}
 			p.Peer.Send(state)
 		}
 	}
@@ -578,9 +676,13 @@ func (z *zombieCoop) nearNode(w *World, p Vec) int {
 	for x := -1; x <= 1; x++ {
 		for y := -1; y <= 1; y++ {
 			for _, i := range z.navGrid[[2]int{cell[0] + x, cell[1] + y}] {
+				if z.cordon != nil && len(w.Nodes[i].Links) == 0 {
+					continue
+				}
 				n := w.Nodes[i].Vec()
 				d := flatDistance(p, n)
-				if d < distance && w.visible(p.Add(Vec{0, .55, 0}), n.Add(Vec{0, .55, 0})) {
+				// Ray-only scenery can hide a walkable position at knee height.
+				if d < distance && (w.visible(p.Add(Vec{0, .55, 0}), n.Add(Vec{0, .55, 0})) || z.cordon != nil && cordonWalkable(w, p, n)) {
 					best, distance = i, d
 				}
 			}
@@ -589,15 +691,19 @@ func (z *zombieCoop) nearNode(w *World, p Vec) int {
 	return best
 }
 func (z *zombieCoop) flow(w *World, p *Player) *coopFlow {
+	if f := z.flows[p.ID]; z.cordon != nil && f != nil && f.lastGoal == p.Motion.Pos {
+		return f
+	}
 	goal := z.nearNode(w, p.Motion.Pos)
 	if goal < 0 {
 		return nil
 	}
 	f := z.flows[p.ID]
 	if f == nil {
-		f = &coopFlow{goal: -1, next: make([]int, len(w.Nodes)), queue: make([]int, 0, len(w.Nodes))}
+		f = &coopFlow{goal: -1, next: make([]int, len(w.Nodes)), queue: make([]int, 0, len(w.Nodes)), distance: make([]float64, len(w.Nodes))}
 		z.flows[p.ID] = f
 	}
+	f.lastGoal = p.Motion.Pos
 	if f.goal == goal {
 		return f
 	}
@@ -606,12 +712,14 @@ func (z *zombieCoop) flow(w *World, p *Player) *coopFlow {
 		f.next[i] = -1
 	}
 	f.next[goal] = goal
+	f.distance[goal] = 0
 	f.queue = append(f.queue[:0], goal)
 	for i := 0; i < len(f.queue); i++ {
 		at := f.queue[i]
 		for _, next := range w.Nodes[at].Links {
 			if f.next[next] == -1 {
 				f.next[next] = at
+				f.distance[next] = f.distance[at] + flatDistance(w.Nodes[next].Vec(), w.Nodes[at].Vec())
 				f.queue = append(f.queue, next)
 			}
 		}
@@ -619,11 +727,11 @@ func (z *zombieCoop) flow(w *World, p *Player) *coopFlow {
 	return f
 }
 func (z *zombieCoop) release(h *Hub, r *Room, dt float64) {
-	stage := z.rules.Stages[z.stage]
+	stage := z.currentStage()
 	window := stage.ReleaseSeconds * z.difficulty.ReleaseWindowScale
 	now := h.Now - z.started
 	grace := z.rules.Timing.WaveSpawnGraceSeconds
-	if z.stage == 8 {
+	if z.cordon == nil && z.stage == 8 {
 		grace = 0
 	}
 	if now >= window+grace {
@@ -813,41 +921,64 @@ func (z *zombieCoop) moveActors(h *Hub, r *Room, dt float64) {
 		}
 		stats := z.rules.Combat.Enemies[zombieKinds[a.kind]]
 		speed := stats.SpeedMPS
+		if z.cordon != nil {
+			speed *= a.speedScale * math.Min(1.4, 1+.04*float64(z.stage))
+		}
 		if a.kind == 1 {
 			speed *= z.difficulty.RunnerSpeedScale
 		}
 		distance := flatDistance(target.Motion.Pos, a.pos)
+		if z.cordon != nil && a.target != target.ID {
+			a.node = -1
+		}
 		a.target = target.ID
 		a.moving = false
 		visible := w.visible(a.pos.Add(Vec{Y: 1.1}), target.Motion.Pos.Add(Vec{Y: 1.1})) && math.Abs(a.pos.Y-target.Motion.Pos.Y) < 1.45
-		if a.hitAt > 0 {
-			if h.Now >= a.hitAt {
-				if visible && distance <= stats.ArmLengthMeters {
-					face := Vec{-math.Sin(a.yaw), 0, -math.Cos(a.yaw)}
-					toward := target.Motion.Pos.Sub(a.pos)
-					toward.Y = 0
-					if distance < .001 || face.Dot(toward) >= distance*.45 {
-						z.hurt(h, r, target, a, stats)
+		if z.cordon != nil {
+			speed = z.cordonApproach(h, r, a, target, visible, distance, speed, dt, stats)
+			if speed <= 0 {
+				a.blockedAt = h.Now
+				continue
+			}
+		} else {
+			if a.hitAt > 0 {
+				if h.Now >= a.hitAt {
+					if visible && distance <= stats.ArmLengthMeters {
+						face := Vec{-math.Sin(a.yaw), 0, -math.Cos(a.yaw)}
+						toward := target.Motion.Pos.Sub(a.pos)
+						toward.Y = 0
+						if distance < .001 || face.Dot(toward) >= distance*.45 {
+							z.hurt(h, r, target, a, stats)
+						}
 					}
+					a.hitAt = 0
 				}
-				a.hitAt = 0
+				continue
 			}
-			continue
-		}
-		if visible && distance <= stats.ArmLengthMeters {
-			a.yaw = math.Atan2(a.pos.X-target.Motion.Pos.X, a.pos.Z-target.Motion.Pos.Z)
-			if h.Now >= a.attackAt {
-				a.hitAt = h.Now + stats.WindupSeconds
-				a.attackAt = h.Now + stats.AttackIntervalSeconds
-				a.attackEnds = a.hitAt + .3
+			if visible && distance <= stats.ArmLengthMeters {
+				a.yaw = math.Atan2(a.pos.X-target.Motion.Pos.X, a.pos.Z-target.Motion.Pos.Z)
+				if h.Now >= a.attackAt {
+					a.hitAt = h.Now + stats.WindupSeconds
+					a.attackAt = h.Now + stats.AttackIntervalSeconds
+					a.attackEnds = a.hitAt + .3
+				}
+				a.blockedAt = h.Now
+				continue
 			}
-			a.blockedAt = h.Now
-			continue
 		}
 		destination := target.Motion.Pos
-		if !visible || h.Now-a.blockedAt > .25 {
+		// Seeing the player over a barrier does not mean the actor can walk through it.
+		follow := !visible || h.Now-a.blockedAt > .25
+		if z.cordon != nil {
+			follow = !visible || distance > 3 || !cordonWalkable(w, a.pos, target.Motion.Pos)
+		}
+		if follow {
 			f := z.flow(w, target)
-			if a.node < 0 || flatDistance(a.pos, w.Nodes[a.node].Vec()) > 2.6 {
+			if z.cordon != nil && f != nil {
+				if a.node < 0 || f.next[a.node] < 0 || flatDistance(a.pos, w.Nodes[a.node].Vec()) > 2.6 || !cordonWalkable(w, a.pos, w.Nodes[a.node].Vec()) {
+					a.node = z.joinRoute(w, f, a.pos)
+				}
+			} else if a.node < 0 || flatDistance(a.pos, w.Nodes[a.node].Vec()) > 2.6 {
 				a.node = z.nearNode(w, a.pos)
 			}
 			if f == nil || a.node < 0 || f.next[a.node] < 0 {
@@ -857,9 +988,27 @@ func (z *zombieCoop) moveActors(h *Hub, r *Room, dt float64) {
 				continue
 			}
 			destination = w.Nodes[a.node].Vec()
-			if flatDistance(a.pos, destination) < .32 {
+			if flatDistance(a.pos, destination) < .045 || z.cordon == nil && flatDistance(a.pos, destination) < .32 {
 				a.node = f.next[a.node]
 				destination = w.Nodes[a.node].Vec()
+			}
+			// Skip intermediate waypoints only if the full body clears the corner.
+			if z.cordon != nil {
+				for range 4 {
+					next := f.next[a.node]
+					if next == a.node {
+						break
+					}
+					candidate := w.Nodes[next].Vec()
+					if flatDistance(a.pos, candidate) > 2.4 || !cordonWalkable(w, a.pos, candidate) {
+						break
+					}
+					destination = candidate
+					a.node = next
+				}
+				if a.node == f.goal && cordonWalkable(w, a.pos, target.Motion.Pos) {
+					destination = target.Motion.Pos
+				}
 			}
 		} else {
 			a.node = -1
@@ -872,6 +1021,9 @@ func (z *zombieCoop) moveActors(h *Hub, r *Room, dt float64) {
 		}
 		d = d.Mul(math.Min(length, dt*speed) / length)
 		next := a.pos.Add(d)
+		if z.cordon != nil {
+			next = cordonGround(w, next)
+		}
 		if w.blocked(next.Add(Vec{Y: .018}), 1.86) {
 			if !w.blocked(a.pos.Add(Vec{X: d.X, Y: .018}), 1.86) {
 				next = a.pos.Add(Vec{X: d.X})
@@ -883,7 +1035,12 @@ func (z *zombieCoop) moveActors(h *Hub, r *Room, dt float64) {
 			}
 		}
 		if a.pos != next {
-			a.yaw = math.Atan2(a.pos.X-next.X, a.pos.Z-next.Z)
+			yaw := math.Atan2(a.pos.X-next.X, a.pos.Z-next.Z)
+			if z.cordon != nil {
+				cordonTurn(a, yaw, dt)
+			} else {
+				a.yaw = yaw
+			}
 			a.pos = next
 			a.moving = true
 			a.blockedAt = h.Now
@@ -902,6 +1059,9 @@ func (z *zombieCoop) hurt(h *Hub, r *Room, p *Player, a *zombieActor, stats coop
 	gate := z.rules.Combat.PlayerHitGateSeconds
 	if !p.Alive || h.Now < p.ProtectedUntil || h.Now-p.HurtAt < gate {
 		return
+	}
+	if z.cordon != nil {
+		stats.Damage *= 1 + .05*float64(z.stage)
 	}
 	damage := math.Round(stats.Damage * z.difficulty.NPCDamageScale)
 	p.HP = math.Max(0, p.HP-damage)
@@ -927,14 +1087,16 @@ func (z *zombieCoop) hurt(h *Hub, r *Room, p *Player, a *zombieActor, stats coop
 }
 
 func (z *zombieCoop) clearStage(h *Hub, r *Room) {
-	stage := z.rules.Stages[z.stage]
+	stage := z.currentStage()
 	for id, seat := range z.seats {
 		p := r.Players[id]
 		if p == nil || p.Peer == nil {
 			continue
 		}
 		if seat.credit && h.Now-math.Max(seat.joinedAt, z.started) >= z.rules.Rewards.ParticipationMinimumSeconds {
-			p.Score += z.rules.Rewards.WavePoints
+			if z.cordon == nil {
+				p.Score += z.rules.Rewards.WavePoints
+			}
 		}
 		if stage.Objective != "" {
 			if seat.taskStarted || seat.inZone >= z.rules.Rewards.ObjectiveParticipationSeconds {
@@ -946,7 +1108,14 @@ func (z *zombieCoop) clearStage(h *Hub, r *Room) {
 				seat.kits = 1
 			}
 		}
+		if z.cordon != nil && p.Alive {
+			p.Score += 250 * (z.stage + 1)
+		}
 		seat.taskStarted = false
+	}
+	if z.cordon != nil {
+		z.queueDelivery(r)
+		z.cordon.advanceFlight(h.Now)
 	}
 	z.prepare(h, r)
 }
@@ -988,10 +1157,19 @@ func (z *zombieCoop) Snapshot(_ *Room) Event {
 	pending := max(0, len(z.roster)-z.spawnCount-z.excused)
 	state := Event{"wave": z.stage + 1, "status": z.status, "result": z.result, "progress": z.progress,
 		"pending": pending, "alive": len(z.actors), "killed": z.killed}
+	if z.cordon != nil {
+		if z.cordon.relay {
+			state["relay"] = z.cordon.zone
+		}
+		if z.cordon.flight != nil {
+			state["flight"] = *z.cordon.flight
+		}
+		state["supplies"] = append([]cordonPickup(nil), z.cordon.supplies...)
+	}
 	if z.result != "" {
 		personal := make(map[uint32]Event, len(z.seats))
 		for id, seat := range z.seats {
-			personal[id] = Event{"extracted": seat.extracted, "assists": seat.assist, "rescues": seat.rescued, "objectives": seat.objectives}
+			personal[id] = Event{"kicks": seat.kicks, "bestChain": seat.bestChain, "extracted": seat.extracted, "assists": seat.assist, "rescues": seat.rescued, "objectives": seat.objectives}
 		}
 		state["personal"] = personal
 	}
@@ -1004,12 +1182,24 @@ func (z *zombieCoop) selfState(h *Hub, r *Room, p *Player, seat *coopSeat) Event
 	point := ""
 	switch z.status {
 	case "前往设备", "防守设备":
-		point = z.rules.Stages[z.stage].Objective
+		point = z.currentStage().Objective
 	case "前往撤离点", "等待撤离":
 		point = "P3"
 	}
-	return Event{"interaction": key, "acting": action.key, "actionRemaining": math.Max(0, action.until-h.Now),
+	self := Event{"interaction": key, "acting": action.key, "actionRemaining": math.Max(0, action.until-h.Now),
 		"kits": seat.kits, "down": math.Max(0, seat.downUntil-h.Now), "point": point, "stageReady": p.Ready}
+	if z.cordon != nil {
+		if h.Now < seat.chainUntil {
+			self["chain"] = seat.chain
+		}
+		self["score"] = p.Score
+		self["kicks"] = seat.kicks
+		self["roof"] = h.Now < seat.roofUntil
+		self["scan"] = math.Max(0, z.cordon.scanUntil-h.Now)
+		self["drones"] = seat.drones
+		self["scanProgress"] = seat.scanProgress
+	}
+	return self
 }
 func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (string, uint32, float64) {
 	if !p.Alive {
@@ -1035,7 +1225,7 @@ func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (st
 		return flatDistance(p.Motion.Pos, pos) <= z.rules.Timing.InteractRadius &&
 			h.world(r).visible(botEye(p), pos.Add(Vec{Y: 1}))
 	}
-	if z.status == "前往设备" && h.Now >= z.notBefore && near(z.rules.Stages[z.stage].Objective) {
+	if z.status == "前往设备" && h.Now >= z.notBefore && near(z.currentStage().Objective) {
 		return "启动设备", 0, z.rules.Timing.ObjectiveInteractSeconds
 	}
 	if z.status == "前往撤离点" && near("P3") {
@@ -1061,7 +1251,10 @@ func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (st
 	if seat.kits > 0 && p.HP < z.rules.Combat.PlayerMaxHP {
 		return "使用医疗包", 0, z.rules.Economy.HealUseSeconds
 	}
-	if z.status == "整备" && !p.Ready && h.Now >= z.notBefore {
+	if z.cordon != nil && seat.drones > 0 && z.cordon.flight == nil && h.Now >= z.cordon.scanUntil && z.status == "抵御尸潮" {
+		return "无人机扫描", 0, 0
+	}
+	if z.cordon == nil && z.status == "整备" && !p.Ready && h.Now >= z.notBefore {
 		return "准备完成", 0, 0
 	}
 	return "", 0, 0
@@ -1102,6 +1295,12 @@ func (z *zombieCoop) tickActions(h *Hub, r *Room) {
 		case "启动设备", "呼叫撤离":
 			z.startWave(h, r)
 			seat.taskStarted = key == "启动设备"
+		case "无人机扫描":
+			if z.cordon.launch(h.world(r), p, h.Now) {
+				seat.drones--
+			} else {
+				seat.roofUntil = h.Now + 2
+			}
 		case "使用医疗包":
 			seat.kits--
 			p.HP = math.Min(z.rules.Combat.PlayerMaxHP, p.HP+float64(z.rules.Economy.FieldKitHeal))
@@ -1154,11 +1353,15 @@ func (z *zombieCoop) equip(h *Hub, p *Player, slot int) bool {
 	p.Ammo[seat.primary], p.Reserve[seat.primary] = 0, 0
 	seat.primary = slot
 	full := int(math.Round(float64(Weapons[slot].Mag+Weapons[slot].Reserve) * z.difficulty.StartingAmmoScale))
+	if z.cordon != nil {
+		full = Weapons[slot].Mag + cordonReserveStart
+	}
 	z.grantAmmo(p, slot, full)
 	return true
 }
 func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec, limit float64, glass float64, tick uint32) (bool, bool) {
 	which := -1
+	zone := "torso"
 	head := false
 	for i := range z.actors {
 		a := &z.actors[i]
@@ -1176,6 +1379,12 @@ func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec,
 				}
 			}
 		}
+		if z.cordon != nil {
+			if distance, part := z.cordon.poses.contact(a, h.Now, pos, origin, dir, limit); part != "" {
+				which, head, limit, zone = i, part == "head", distance, part
+			}
+			continue
+		}
 		if hit := rayBox(origin, dir, [3]float64{pos.X - width, pos.Y + .13, pos.Z - width}, [3]float64{pos.X + width, pos.Y + height - .26, pos.Z + width}, limit); hit >= 0 && hit < limit {
 			which, head, limit = i, false, hit
 		}
@@ -1189,8 +1398,13 @@ func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec,
 	damage := w.damageAt(limit) * glass
 	if head {
 		damage *= w.Head
+		zone = "head"
+	} else if zone == "arm" {
+		damage *= .6
+	} else if zone == "leg" {
+		damage *= .7
 	}
-	z.hit(h, r, p, which, damage, head, origin.Add(dir.Mul(limit)), dir, w.ID)
+	z.hit(h, r, p, which, damage, zone, origin.Add(dir.Mul(limit)), dir, w.ID)
 	return true, head
 }
 func (z *zombieCoop) melee(h *Hub, r *Room, p *Player, origin, dir Vec) {
@@ -1213,9 +1427,10 @@ func (z *zombieCoop) melee(h *Hub, r *Room, p *Player, origin, dir Vec) {
 	if z.actors[index].kind == 2 {
 		damage = z.rules.Combat.PlayerMelee.BruteDamage
 	}
-	z.hit(h, r, p, index, damage, false, point, dir, "melee")
+	z.hit(h, r, p, index, damage, "torso", point, dir, "melee")
 }
-func (z *zombieCoop) hit(h *Hub, r *Room, p *Player, i int, damage float64, head bool, point, dir Vec, weapon string) {
+func (z *zombieCoop) hit(h *Hub, r *Room, p *Player, i int, damage float64, zone string, point, dir Vec, weapon string) {
+	head := zone == "head"
 	seat := z.seats[p.ID]
 	if seat == nil {
 		return
@@ -1229,14 +1444,33 @@ func (z *zombieCoop) hit(h *Hub, r *Room, p *Player, i int, damage float64, head
 	a.hp -= damage
 	seat.credit = true
 	down := a.hp <= 0
-	h.broadcast(r, Event{"type": "zombie-hit", "id": a.ID, "attacker": p.ID, "head": head, "kill": down, "point": [3]float64{point.X, point.Y, point.Z}, "dir": [3]float64{dir.X, dir.Y, dir.Z}, "weapon": weapon})
+	if !down && z.cordon != nil && h.Now >= a.staggerUntil && (h.Now >= a.attackAt || h.Now < a.attackEnds-.42) {
+		a.staggerUntil = h.Now + .45
+		a.hitAt, a.attackEnds, a.attackAt = 0, 0, 0
+		a.moving = false
+	}
+	h.broadcast(r, Event{"type": "zombie-hit", "zone": zone, "id": a.ID, "attacker": p.ID, "head": head, "kill": down, "point": [3]float64{point.X, point.Y, point.Z}, "dir": [3]float64{dir.X, dir.Y, dir.Z}, "weapon": weapon})
 	if !down {
 		return
 	}
 	name := zombieKinds[a.kind]
 	p.Kills++
-	p.Score += z.rules.Rewards.KillPoints[name]
-	stage := z.rules.Stages[z.stage]
+	points := z.rules.Rewards.KillPoints[name]
+	if z.cordon != nil {
+		if head {
+			points = points * 3 / 2
+		}
+		if h.Now >= seat.chainUntil {
+			seat.chain = 0
+		}
+		seat.chain++
+		points += min(250, 25*(seat.chain-1))
+		seat.bestChain = max(seat.bestChain, seat.chain)
+		seat.chainUntil = h.Now + 3.2
+		z.cordonKill(seat, a)
+	}
+	p.Score += points
+	stage := z.currentStage()
 	maxHP := math.Round(z.rules.Combat.Enemies[name].HP * math.Min(stage.HPScale, z.difficulty.EnemyHPScaleCap))
 	for id, other := range z.seats {
 		if id == p.ID || r.Players[id] == nil {

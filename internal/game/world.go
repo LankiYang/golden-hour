@@ -24,8 +24,45 @@ type Collider struct {
 	Max    [3]float64 `json:"max"`
 	NoMove bool       `json:"noMove"`
 	NoRay  bool       `json:"noRay"`
-	pane   *glassPane
+	// Yaw (radians, three.js rotation.y) turns the box about its XZ centre.
+	// Min/Max stay in the box's own frame, so rotated walls, floors and
+	// vehicles collide exactly instead of being approximated by stair-stepped
+	// axis-aligned boxes.
+	Yaw  float64 `json:"yaw,omitempty"`
+	pane *glassPane
 }
+
+// worldBounds returns the axis-aligned XZ envelope used by the broadphase grid.
+func (c Collider) worldBounds() (x0, x1, z0, z1 float64) {
+	if c.Yaw == 0 {
+		return c.Min[0], c.Max[0], c.Min[2], c.Max[2]
+	}
+	cs, sn := math.Abs(math.Cos(c.Yaw)), math.Abs(math.Sin(c.Yaw))
+	hx, hz := (c.Max[0]-c.Min[0])/2, (c.Max[2]-c.Min[2])/2
+	cx, cz := (c.Min[0]+c.Max[0])/2, (c.Min[2]+c.Max[2])/2
+	ex, ez := cs*hx+sn*hz, sn*hx+cs*hz
+	return cx - ex, cx + ex, cz - ez, cz + ez
+}
+
+// local maps a world XZ point into the box frame, whose origin is the box
+// centre for rotated boxes (identity when Yaw is zero).
+func (c Collider) local(x, z float64) (float64, float64) {
+	if c.Yaw == 0 {
+		return x, z
+	}
+	cs, sn := math.Cos(c.Yaw), math.Sin(c.Yaw)
+	cx, cz := (c.Min[0]+c.Max[0])/2, (c.Min[2]+c.Max[2])/2
+	dx, dz := x-cx, z-cz
+	return cx + dx*cs - dz*sn, cz + dx*sn + dz*cs
+}
+
+// overlaps reports whether a square footprint of half-width r at (x, z)
+// touches the box, using the same tolerances as the axis-aligned test.
+func (c Collider) overlaps(x, z, r float64) bool {
+	lx, lz := c.local(x, z)
+	return lx+r > c.Min[0]+.001 && lx-r < c.Max[0]-.001 && lz+r > c.Min[2]+.001 && lz-r < c.Max[2]-.001
+}
+
 type NavNode struct {
 	Pos   [3]float64 `json:"pos"`
 	Links []int      `json:"links"`
@@ -41,15 +78,16 @@ type WorldBounds struct {
 func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
-	Nodes     []NavNode         `json:"nodes"`
-	Colliders []Collider        `json:"colliders"`
-	Bounds    WorldBounds       `json:"bounds,omitempty"`
-	Glass     []GlassDefinition `json:"glass,omitempty"`
-	glass     *glassWorld
-	grid      map[[2]int][]int
-	seen      []uint32
-	queryID   uint32
-	routes    routeSearch
+	requireSupport bool
+	Nodes          []NavNode         `json:"nodes"`
+	Colliders      []Collider        `json:"colliders"`
+	Bounds         WorldBounds       `json:"bounds,omitempty"`
+	Glass          []GlassDefinition `json:"glass,omitempty"`
+	glass          *glassWorld
+	grid           map[[2]int][]int
+	seen           []uint32
+	queryID        uint32
+	routes         routeSearch
 }
 
 // Queries reuse scratch stamps. World access is serialized by the Hub mutex;
@@ -76,8 +114,9 @@ func (w *World) Build() {
 	w.defaultBounds()
 	w.grid = make(map[[2]int][]int)
 	for i, c := range w.Colliders {
-		for x := int(math.Floor(c.Min[0] / 4)); x <= int(math.Floor(c.Max[0]/4)); x++ {
-			for z := int(math.Floor(c.Min[2] / 4)); z <= int(math.Floor(c.Max[2]/4)); z++ {
+		x0, x1, z0, z1 := c.worldBounds()
+		for x := int(math.Floor(x0 / 4)); x <= int(math.Floor(x1/4)); x++ {
+			for z := int(math.Floor(z0 / 4)); z <= int(math.Floor(z1/4)); z++ {
 				k := [2]int{x, z}
 				w.grid[k] = append(w.grid[k], i)
 			}
@@ -107,11 +146,23 @@ func (w *World) each(x, z, r float64, fn func(Collider)) {
 func (w *World) blocked(p Vec, h float64) bool {
 	hit := false
 	w.each(p.X, p.Z, .33, func(c Collider) {
-		if !c.NoMove && (c.pane == nil || !c.pane.broken) && p.X+.32 > c.Min[0]+.001 && p.X-.32 < c.Max[0]-.001 && p.Z+.32 > c.Min[2]+.001 && p.Z-.32 < c.Max[2]-.001 && p.Y+h > c.Min[1]+.002 && p.Y < c.Max[1]-.002 {
+		if !c.NoMove && (c.pane == nil || !c.pane.broken) && c.overlaps(p.X, p.Z, .32) && p.Y+h > c.Min[1]+.002 && p.Y < c.Max[1]-.002 {
 			hit = true
 		}
 	})
 	return hit
+}
+
+// An airborne player may cross a ledge only if there is a landing below.
+// Test each horizontal axis separately so movement slides along the edge.
+func (w *World) hasLanding(p Vec) bool {
+	found := false
+	w.each(p.X, p.Z, .33, func(c Collider) {
+		if !found && !c.NoMove && c.Max[1] <= p.Y+.002 && c.overlaps(p.X, p.Z, .32) {
+			found = true
+		}
+	})
+	return found
 }
 
 type Motion struct {
@@ -223,13 +274,15 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 		}
 		w.bodyGlass(n, h, m)
 		if !w.blocked(n, h) {
-			m.Pos = n
+			if !w.requireSupport || w.hasLanding(n) {
+				m.Pos = n
+			}
 		} else if m.Ground {
 			// Match client prediction: land on the tread, without a small
 			// airborne hop on every stair. The maximum step remains 42 cm.
 			top := n.Y
 			w.each(n.X, n.Z, .33, func(c Collider) {
-				if !c.NoMove && n.X+.32 > c.Min[0]+.001 && n.X-.32 < c.Max[0]-.001 && n.Z+.32 > c.Min[2]+.001 && n.Z-.32 < c.Max[2]-.001 && c.Max[1] > top && c.Max[1] <= n.Y+.42 {
+				if !c.NoMove && c.overlaps(n.X, n.Z, .32) && c.Max[1] > top && c.Max[1] <= n.Y+.42 {
 					top = c.Max[1]
 				}
 			})
@@ -243,7 +296,7 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 	oldY := m.Pos.Y
 	m.Ground = false
 	w.each(m.Pos.X, m.Pos.Z, .33, func(c Collider) {
-		if c.NoMove || m.Pos.X+.32 <= c.Min[0]+.001 || m.Pos.X-.32 >= c.Max[0]-.001 || m.Pos.Z+.32 <= c.Min[2]+.001 || m.Pos.Z-.32 >= c.Max[2]-.001 {
+		if c.NoMove || !c.overlaps(m.Pos.X, m.Pos.Z, .32) {
 			return
 		}
 		if dy <= 0 && oldY >= c.Max[1]-.02 && oldY+dy <= c.Max[1] {
@@ -350,12 +403,25 @@ func (w *World) rayCell(x, z int, o, d Vec, limit float64) float64 {
 		w.seen[i] = w.queryID
 		c := w.Colliders[i]
 		if !c.NoRay {
-			if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
+			if n := rayCollider(o, d, c, limit); n >= 0 && n < limit {
 				limit = n
 			}
 		}
 	}
 	return limit
+}
+
+// rayCollider tests the ray against one box in the box's own frame (yaw-aware)
+// and returns the entry distance, or -1. Full-scan references share it so the
+// rotated-box math cannot drift between the grid traversal and its test.
+func rayCollider(o, d Vec, c Collider, limit float64) float64 {
+	lo, ld := o, d
+	if c.Yaw != 0 {
+		cs, sn := math.Cos(c.Yaw), math.Sin(c.Yaw)
+		lx, lz := c.local(o.X, o.Z)
+		lo, ld = Vec{lx, o.Y, lz}, Vec{d.X*cs - d.Z*sn, d.Y, d.X*sn + d.Z*cs}
+	}
+	return rayBox(lo, ld, c.Min, c.Max, limit)
 }
 func raySphere(o, d, center Vec, r float64) float64 {
 	v := o.Sub(center)

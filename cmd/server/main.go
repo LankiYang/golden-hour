@@ -33,6 +33,7 @@ func main() {
 	rtcAddr := flag.String("rtc-addr", ":8444", "UDP WebRTC ICE listen address")
 	rtcPublicIP := flag.String("rtc-public-ip", "", "public IP advertised by WebRTC when behind NAT")
 	iceJSON := flag.String("ice-servers", os.Getenv("GH_ICE_SERVERS"), "WebRTC ICE servers as JSON (or GH_ICE_SERVERS), including optional TURN credentials")
+	field := flag.Bool("cordon-field", false, "enable the stadium cooperative release alongside bundled maps")
 	grayharbor := flag.Bool("grayharbor", false, "local Grayharbor cooperative preview")
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
@@ -110,7 +111,12 @@ func main() {
 		}
 	}
 	var hub *game.Hub
-	if *grayharbor {
+	if *field && *grayharbor {
+		log.Fatal("select only one cooperative catalog")
+	}
+	if *field {
+		hub, err = game.NewFieldHub(abs)
+	} else if *grayharbor {
 		for _, address := range []string{*addr, *httpAddr, *rtcAddr} {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
@@ -118,11 +124,13 @@ func main() {
 			}
 		}
 		hub, err = game.NewGrayharborHub(abs)
-		if err != nil {
-			log.Fatal(err)
-		}
+	} else if dev && !*requireUID {
+		hub, err = game.NewLocalHub(abs)
 	} else {
 		hub = game.NewHub(game.Hotel())
+	}
+	if err != nil {
+		log.Fatal(err)
 	}
 	hub.RequireUID = *requireUID
 	if *combatEvidence && *adminToken != "" {
@@ -138,7 +146,7 @@ func main() {
 			}
 		}
 	}
-	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, Grayharbor: *grayharbor, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
+	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("Golden Hour PvP: %s; authoritative 60 Hz / snapshots 30 Hz / %d static colliders", server, len(hub.World.Colliders))

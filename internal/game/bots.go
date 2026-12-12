@@ -89,7 +89,11 @@ func (h *Hub) fillBots(r *Room) {
 			if r.Phase == "live" || r.Phase == "countdown" {
 				// Roster snapshots carry a newly filled bot's complete state. Avoid
 				// emitting spawn ahead of the room update during a live join.
-				h.spawnState(r, p)
+				if !inDefusal(r) {
+					h.spawnState(r, p)
+				} else {
+					p.HP = 0
+				}
 			}
 			n++
 		}
@@ -448,7 +452,11 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		if a.Mode == "hunt" && (h.Now > a.HuntUntil || math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .55 && math.Abs(a.Goal.Y-p.Motion.Pos.Y) < 1.2) {
 			a.Mode, a.Path = "patrol", nil
 		}
-		if a.Mode == "patrol" && (math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .8 || a.Path == nil && h.Now >= a.RouteAt) {
+		if d, ok := r.Mode.(*defusal); ok && (d.planted || d.dropped && p.Team == 0) {
+			// React immediately to a lost or planted objective, even mid-route.
+			a.Mode = "patrol"
+			h.botPickGoal(r, p)
+		} else if a.Mode == "patrol" && (math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .8 || a.Path == nil && h.Now >= a.RouteAt) {
 			h.botPickGoal(r, p)
 		}
 		if h.Now >= a.RouteAt {

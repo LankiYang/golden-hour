@@ -16,7 +16,7 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets, err := loadStatic(root)
+	assets, err := loadStatic(root, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
 	}
-	devAssets, err := loadStatic(root, false, true)
+	devAssets, err := loadStatic(root, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

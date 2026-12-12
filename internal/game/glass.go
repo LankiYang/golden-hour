@@ -18,7 +18,44 @@ type GlassDefinition struct {
 	NX      int     `json:"nx"`
 	NY      int     `json:"ny"`
 	Support string  `json:"support"`
+	// Yaw / OX / OZ place the pane in its own rotated frame (three.js
+	// rotation.y, the same convention as Collider.Yaw): local = R(yaw) * (world - O),
+	// and Axis / Pos / A0 / A1 are then read in that local frame. Zero for the
+	// axis-aligned panes the terminal and hotel bake.
+	Yaw float64 `json:"yaw,omitempty"`
+	OX  float64 `json:"ox,omitempty"`
+	OZ  float64 `json:"oz,omitempty"`
 }
+
+// toLocal maps a world XZ point into the pane's own frame (identity for the
+// axis-aligned default).
+func (p GlassDefinition) toLocal(x, z float64) (float64, float64) {
+	if p.Yaw == 0 && p.OX == 0 && p.OZ == 0 {
+		return x, z
+	}
+	cs, sn := math.Cos(p.Yaw), math.Sin(p.Yaw)
+	dx, dz := x-p.OX, z-p.OZ
+	return dx*cs - dz*sn, dx*sn + dz*cs
+}
+
+// dirLocal rotates a world XZ direction into the pane's own frame.
+func (p GlassDefinition) dirLocal(x, z float64) (float64, float64) {
+	if p.Yaw == 0 {
+		return x, z
+	}
+	cs, sn := math.Cos(p.Yaw), math.Sin(p.Yaw)
+	return x*cs - z*sn, x*sn + z*cs
+}
+
+// toWorld maps a point of the pane's own frame back to world XZ.
+func (p GlassDefinition) toWorld(lx, lz float64) (float64, float64) {
+	if p.Yaw == 0 && p.OX == 0 && p.OZ == 0 {
+		return lx, lz
+	}
+	cs, sn := math.Cos(p.Yaw), math.Sin(p.Yaw)
+	return p.OX + lx*cs + lz*sn, p.OZ - lx*sn + lz*cs
+}
+
 type glassPane struct {
 	GlassDefinition
 	missing []byte
@@ -40,7 +77,7 @@ func validateGlass(defs []GlassDefinition) error {
 		if p.ID != i || (p.Axis != 0 && p.Axis != 2) || p.NX < 2 || p.NY < 2 || p.NX > 128 || p.NY > 128 || p.NX*p.NY > 4096 || (p.Support != "frame" && p.Support != "bottom") {
 			return fmt.Errorf("invalid glass pane %d", i)
 		}
-		for _, v := range []float64{p.Pos, p.A0, p.A1, p.Y0, p.Y1} {
+		for _, v := range []float64{p.Pos, p.A0, p.A1, p.Y0, p.Y1, p.Yaw, p.OX, p.OZ} {
 			if !finite(v) || math.Abs(v) > 10000 {
 				return fmt.Errorf("invalid glass geometry %d", i)
 			}
@@ -56,13 +93,26 @@ func validateGlass(defs []GlassDefinition) error {
 	return nil
 }
 func (p GlassDefinition) collider() Collider {
-	if p.Axis == 0 {
-		return Collider{Min: [3]float64{p.Pos - .035, p.Y0, p.A0}, Max: [3]float64{p.Pos + .035, p.Y1, p.A1}, NoRay: true}
+	if p.Yaw == 0 && p.OX == 0 && p.OZ == 0 {
+		if p.Axis == 0 {
+			return Collider{Min: [3]float64{p.Pos - .035, p.Y0, p.A0}, Max: [3]float64{p.Pos + .035, p.Y1, p.A1}, NoRay: true}
+		}
+		return Collider{Min: [3]float64{p.A0, p.Y0, p.Pos - .035}, Max: [3]float64{p.A1, p.Y1, p.Pos + .035}, NoRay: true}
 	}
-	return Collider{Min: [3]float64{p.A0, p.Y0, p.Pos - .035}, Max: [3]float64{p.A1, p.Y1, p.Pos + .035}, NoRay: true}
+	// A rotated pane keeps its extents in its own frame and turns about its
+	// world-space centre, exactly like the yawed colliders the bakers emit.
+	half := (p.A1 - p.A0) / 2
+	var clx, clz, hx, hz float64
+	if p.Axis == 0 {
+		clx, clz, hx, hz = p.Pos, (p.A0+p.A1)/2, .035, half
+	} else {
+		clx, clz, hx, hz = (p.A0+p.A1)/2, p.Pos, half, .035
+	}
+	cx, cz := p.toWorld(clx, clz)
+	return Collider{Min: [3]float64{cx - hx, p.Y0, cz - hz}, Max: [3]float64{cx + hx, p.Y1, cz + hz}, NoRay: true, Yaw: p.Yaw}
 }
 func (w *World) withGlass(changed func(Event)) *World {
-	out := &World{Nodes: w.Nodes, Bounds: w.Bounds, Glass: w.Glass, Colliders: append([]Collider(nil), w.Colliders...), glass: &glassWorld{changed: changed}}
+	out := &World{requireSupport: w.requireSupport, Nodes: w.Nodes, Bounds: w.Bounds, Glass: w.Glass, Colliders: append([]Collider(nil), w.Colliders...), glass: &glassWorld{changed: changed}}
 	for _, def := range w.Glass {
 		pane := &glassPane{GlassDefinition: def, count: def.NX * def.NY, missing: make([]byte, (def.NX*def.NY+7)/8)}
 		out.glass.panes = append(out.glass.panes, pane)
@@ -123,14 +173,16 @@ func (w *World) bodyGlass(pos Vec, height float64, m *Motion) {
 	}
 	w.each(pos.X, pos.Z, .33, func(c Collider) {
 		p := c.pane
-		if p == nil || p.broken || pos.X+.32 <= c.Min[0]+.001 || pos.X-.32 >= c.Max[0]-.001 || pos.Z+.32 <= c.Min[2]+.001 || pos.Z-.32 >= c.Max[2]-.001 || pos.Y+height <= c.Min[1]+.002 || pos.Y >= c.Max[1]-.002 {
+		if p == nil || p.broken || !c.overlaps(pos.X, pos.Z, .32) || pos.Y+height <= c.Min[1]+.002 || pos.Y >= c.Max[1]-.002 {
 			return
 		}
-		speed := math.Abs(m.Vel.Z)
-		a := pos.X
+		lx, lz := p.toLocal(pos.X, pos.Z)
+		vx, vz := p.dirLocal(m.Vel.X, m.Vel.Z)
+		speed := math.Abs(vz)
+		a := lx
 		if p.Axis == 0 {
-			speed = math.Abs(m.Vel.X)
-			a = pos.Z
+			speed = math.Abs(vx)
+			a = lz
 		}
 		force := (m.Sliding || !m.Ground) && math.Hypot(m.Vel.X, m.Vel.Z) > 3.2
 		if !force && speed < 4.6 && float64(p.count) >= float64(p.NX*p.NY)*.8 {
@@ -154,9 +206,11 @@ func (w *World) glassRay(o, d Vec, limit float64) (*glassPane, float64, float64,
 		if p.broken {
 			continue
 		}
-		axis, origin := d.Z, o.Z
+		ox, oz := p.toLocal(o.X, o.Z)
+		dx, dz := p.dirLocal(d.X, d.Z)
+		axis, origin := dz, oz
 		if p.Axis == 0 {
-			axis, origin = d.X, o.X
+			axis, origin = dx, ox
 		}
 		if math.Abs(axis) < 1e-6 {
 			continue
@@ -165,9 +219,9 @@ func (w *World) glassRay(o, d Vec, limit float64) (*glassPane, float64, float64,
 		if t <= .001 || t >= limit {
 			continue
 		}
-		ay, aa := o.Y+d.Y*t, o.X+d.X*t
+		ay, aa := o.Y+d.Y*t, ox+dx*t
 		if p.Axis == 0 {
-			aa = o.Z + d.Z*t
+			aa = oz + dz*t
 		}
 		if ay < p.Y0 || ay > p.Y1 || aa < p.A0 || aa > p.A1 {
 			continue

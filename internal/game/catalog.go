@@ -204,7 +204,11 @@ func validateMapDefinition(definition MapDefinition) error {
 				return fmt.Errorf("map %q has invalid collider %d", definition.ID, i)
 			}
 		}
-		gridCells += (math.Floor(collider.Max[0]/4) - math.Floor(collider.Min[0]/4) + 1) * (math.Floor(collider.Max[2]/4) - math.Floor(collider.Min[2]/4) + 1)
+		if !finite(collider.Yaw) {
+			return fmt.Errorf("map %q has invalid collider %d", definition.ID, i)
+		}
+		x0, x1, z0, z1 := collider.worldBounds()
+		gridCells += (math.Floor(x1/4) - math.Floor(x0/4) + 1) * (math.Floor(z1/4) - math.Floor(z0/4) + 1)
 		if gridCells > 1000000 {
 			return fmt.Errorf("map %q exceeds the collision grid budget", definition.ID)
 		}
@@ -280,7 +284,7 @@ func (c *Catalog) PublicMap(id string) (Event, bool) {
 	}
 	return Event{"mapId": definition.ID, "name": definition.Name, "version": definition.Version,
 		"clientScene": definition.ClientScene, "sceneAsset": definition.SceneAsset, "sceneSHA256": definition.SceneSHA256, "sceneBytes": definition.SceneBytes, "environment": definition.Environment, "bounds": definition.World.Bounds,
-		"colliders": definition.World.Colliders, "nodes": definition.World.Nodes, "glass": definition.World.Glass,
+		"requireSupport": definition.World.requireSupport, "colliders": definition.World.Colliders, "nodes": definition.World.Nodes, "glass": definition.World.Glass,
 		"spawns": definition.Spawns, "anchors": definition.Anchors, "sites": definition.Sites}, true
 }
 
@@ -322,26 +326,28 @@ func DefaultCatalog(world *World) *Catalog {
 	if world == nil {
 		return nil
 	}
-	definitions, defaultMap, defaultMode, err := LoadBundledMaps()
+	catalog, err := bundledCatalog(world, nil, nil)
 	if err != nil {
 		panic(err)
+	}
+	return catalog
+}
+
+func bundledCatalog(world *World, extraMaps []MapDefinition, extraModes []ModeRegistration) (*Catalog, error) {
+	definitions, defaultMap, defaultMode, err := LoadBundledMaps()
+	if err != nil {
+		return nil, err
 	}
 	for i := range definitions {
 		if definitions[i].ID == "hotel" {
 			definitions[i].World = world
 		}
 	}
-	catalog, err := NewCatalog(definitions,
-		[]ModeRegistration{
-			{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }},
-			{Info: (*hardpoint).Info(nil), New: func() ModeRuntime { return &hardpoint{} }},
-		},
-		defaultMap, defaultMode,
-	)
-	if err != nil {
-		panic(err)
+	modes := []ModeRegistration{
+		{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }},
+		{Info: (*hardpoint).Info(nil), New: func() ModeRuntime { return &hardpoint{} }},
 	}
-	return catalog
+	return NewCatalog(append(definitions, extraMaps...), append(modes, extraModes...), defaultMap, defaultMode)
 }
 
 type TeamDeathmatch struct{}

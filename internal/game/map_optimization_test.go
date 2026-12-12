@@ -69,7 +69,7 @@ func TestRouteEqualCostsAndScratchLifetime(t *testing.T) {
 func fullScanRay(w *World, o, d Vec, limit float64) float64 {
 	for _, c := range w.Colliders {
 		if !c.NoRay {
-			if n := rayBox(o, d, c.Min, c.Max, limit); n >= 0 && n < limit {
+			if n := rayCollider(o, d, c, limit); n >= 0 && n < limit {
 				limit = n
 			}
 		}

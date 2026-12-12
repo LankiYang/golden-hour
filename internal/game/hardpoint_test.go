@@ -121,3 +121,38 @@ func TestHardpointTerminalBotMatch(t *testing.T) {
 	}
 	t.Logf("Terminal Hardpoint 90s: scores=%v, bot kills=%d, rotated to hill P%d (%s)", r.Scores, kills, hp.hillIndex+1, hp.hills[hp.hillIndex].Name)
 }
+
+func TestHardpointHillsUsePerMapMetadata(t *testing.T) {
+	maps, _, _, err := LoadBundledMaps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type hillMeta struct {
+		name   string
+		radius float64
+	}
+	want := map[string][]hillMeta{
+		"terminal": {{"中心候机厅", 6.5}, {"下层值机厅", 6.5}, {"客机机舱", 5.5}, {"汉堡快餐区", 6.2}, {"东翼候机廊", 6.2}},
+		"nuketown": {{"回车场", 6.0}, {"西屋客厅", 3.4}, {"东屋客厅", 3.6}, {"西屋二层", 3.4}, {"出口道路", 5.0}},
+	}
+	seen := 0
+	for _, m := range maps {
+		expected, ok := want[m.ID]
+		if !ok {
+			continue
+		}
+		seen++
+		hills := hardpointHillsForMap(m)
+		if len(hills) != len(expected) {
+			t.Fatalf("%s: expected %d hills, got %d", m.ID, len(expected), len(hills))
+		}
+		for i, hill := range hills {
+			if hill.Name != expected[i].name || hill.Radius != expected[i].radius {
+				t.Fatalf("%s hill %d: got %q r=%.1f, want %q r=%.1f", m.ID, i+1, hill.Name, hill.Radius, expected[i].name, expected[i].radius)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("expected %d maps with Hardpoint metadata, found %d", len(want), seen)
+	}
+}

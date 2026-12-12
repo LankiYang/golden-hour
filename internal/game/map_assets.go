@@ -66,6 +66,10 @@ func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
 		return nil, "", "", fmt.Errorf("invalid map registry")
 	}
 
+	return loadRegisteredMaps(fsys, registry)
+}
+
+func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, string, string, error) {
 	definitions := make([]MapDefinition, 0, len(registry.Maps))
 	seen := make(map[string]bool, len(registry.Maps))
 	for _, ref := range registry.Maps {

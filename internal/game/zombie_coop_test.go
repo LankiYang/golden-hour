@@ -43,9 +43,19 @@ func TestGrayharborMissionWithBakedMap(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".local", "grayharbor", "assets", "maps", "catalog.json")); os.IsNotExist(err) {
 		t.Skip("generate local Grayharbor assets with node tools/bake-grayharbor.mjs")
 	}
+	lobby, err := NewLocalHub(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lobby.Catalog.Map("grayharbor"); ok {
+		t.Fatal("ordinary lobby must not auto-register the Grayharbor preview")
+	}
 	h, err := NewGrayharborHub(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !h.Catalog.Supports("grayharbor", grayharborMode) || h.Catalog.Supports("grayharbor", "tdm") {
+		t.Fatal("dedicated preview must support co-op only")
 	}
 	join := func(hello Hello) Binding {
 		t.Helper()
@@ -55,12 +65,15 @@ func TestGrayharborMissionWithBakedMap(t *testing.T) {
 		}
 		return binding
 	}
-	hostBinding := join(Hello{Create: true, Name: "Host", Difficulty: "veteran"})
+	hostBinding := join(Hello{Create: true, Name: "Host", MapID: "grayharbor", ModeID: grayharborMode, Difficulty: "veteran"})
 	room := h.Rooms[hostBinding.Room]
 	host := room.Players[hostBinding.ID]
 	z := room.Mode.(*zombieCoop)
 	guestBinding := join(Hello{Room: room.ID, Name: "Guest"})
 	guest := room.Players[guestBinding.ID]
+	if room.Capacity != 4 || len(room.Players) != 2 || guest.Team != host.Team {
+		t.Fatal("co-op lobby must keep the two players on a four-seat human squad")
+	}
 	h.Handle(guestBinding, Command{Type: "start"})
 	if room.Phase != "lobby" {
 		t.Fatal("guest started a manual room")

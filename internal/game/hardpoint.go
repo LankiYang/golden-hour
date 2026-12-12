@@ -34,15 +34,33 @@ type hardpoint struct {
 	now        float64
 }
 
-var terminalHillMeta = map[string]struct {
+// hillMetaByMap names and sizes the hp-* anchors of each map. Interior zones use a
+// radius that stays inside the room; maps without an entry get neutral names.
+var hillMetaByMap = map[string]map[string]struct {
 	name   string
 	radius float64
 }{
-	"hp-1": {name: "中心候机厅", radius: 6.5},
-	"hp-2": {name: "下层值机厅", radius: 6.5},
-	"hp-3": {name: "客机机舱", radius: 5.5},
-	"hp-4": {name: "汉堡快餐区", radius: 6.2},
-	"hp-5": {name: "东翼候机廊", radius: 6.2},
+	"terminal": {
+		"hp-1": {name: "中心候机厅", radius: 6.5},
+		"hp-2": {name: "下层值机厅", radius: 6.5},
+		"hp-3": {name: "客机机舱", radius: 5.5},
+		"hp-4": {name: "汉堡快餐区", radius: 6.2},
+		"hp-5": {name: "东翼候机廊", radius: 6.2},
+	},
+	"sublevel-07-defusal": {
+		"hp-1": {name: "变电大厅", radius: 4.5},
+		"hp-2": {name: "西侧开关场", radius: 4.5},
+		"hp-3": {name: "冷却管廊", radius: 3.8},
+		"hp-4": {name: "东侧泵房", radius: 4.0},
+		"hp-5": {name: "西长廊", radius: 3.5},
+	},
+	"nuketown": {
+		"hp-1": {name: "回车场", radius: 6.0},
+		"hp-2": {name: "西屋客厅", radius: 3.4},
+		"hp-3": {name: "东屋客厅", radius: 3.6},
+		"hp-4": {name: "西屋二层", radius: 3.4},
+		"hp-5": {name: "出口道路", radius: 5.0},
+	},
 }
 
 func hardpointHillsForMap(m MapDefinition) []hardpointHill {
@@ -56,7 +74,7 @@ func hardpointHillsForMap(m MapDefinition) []hardpointHill {
 		sort.Strings(keys)
 		out := make([]hardpointHill, 0, len(keys))
 		for i, k := range keys {
-			meta := terminalHillMeta[k]
+			meta := hillMetaByMap[m.ID][k]
 			name := meta.name
 			if name == "" {
 				name = fmt.Sprintf("热点 P%d", i+1)
@@ -154,6 +172,30 @@ func insideHill(pos Vec, hill hardpointHill) bool {
 	return math.Hypot(pos.X-hill.Pos.X, pos.Z-hill.Pos.Z) <= hill.Radius
 }
 
+// A walkable nav node can sit on a stair or against a fence. On Nuketown
+// require a ground-level lane facing the hill before scoring a dynamic spawn.
+func nuketownSpawnLane(w *World, pos Vec, yaw float64) bool {
+	if math.Abs(pos.Y) > .001 {
+		return false
+	}
+	dx, dz := -math.Sin(yaw), -math.Cos(yaw)
+	clear := true
+	// 3 m corridor, sampled every 25 cm with room for the player and lateral movement.
+	w.each(pos.X+1.5*dx, pos.Z+1.5*dz, 2.6, func(c Collider) {
+		if !clear || c.NoMove || c.Max[1] <= .002 || c.Min[1] >= 1.9 {
+			return
+		}
+		for i := 0; i <= 12; i++ {
+			d := float64(i) * .25
+			if c.overlaps(pos.X+d*dx, pos.Z+d*dz, .72) {
+				clear = false
+				return
+			}
+		}
+	})
+	return clear
+}
+
 // Dynamic anchor spawning: during live play on large maps, prefer safe spawns
 // 20-44m from the active hill near teammates and clear of enemy sightlines,
 // falling back to base team spawns at round start / countdown.
@@ -186,6 +228,9 @@ func (hp *hardpoint) ChooseSpawn(h *Hub, r *Room, p *Player) (Spawn, bool) {
 		}
 		// Face smoothly toward the active hill!
 		yaw := math.Atan2(-(hill.Pos.X - pos.X), -(hill.Pos.Z - pos.Z))
+		if r.Map.ID == "nuketown" && !nuketownSpawnLane(world, pos, yaw) {
+			continue
+		}
 		candidates = append(candidates, Spawn{Pos: pos, Yaw: yaw, Team: p.Team})
 	}
 	if len(candidates) == 0 {

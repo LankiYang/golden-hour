@@ -5,9 +5,14 @@ import (
 	"math"
 )
 
-const defusalRoundLimit = 13
+const defusalRoundLimit = 6
 
 type defusal struct {
+	carrier, mvp, clutchWinner       uint32
+	clutch                           [2]uint32
+	dropped                          bool
+	lastGround                       Vec
+	startScores                      map[uint32]int
 	planted, resolved, matchFinished bool
 	site, action, label              string
 	bombAt, actionAt, syncAt, now    float64
@@ -21,7 +26,7 @@ func (*defusal) Info() ModeInfo {
 	return ModeInfo{ID: "defusal", Name: "爆破模式", ClientAdapter: "defusal"}
 }
 func (*defusal) Rules() ModeRules {
-	return ModeRules{Capacity: 10, TeamCount: 2, TeamSize: 5, TimeLimit: 115, ScoreLimit: defusalRoundLimit, BotFill: true}
+	return ModeRules{Capacity: 10, TeamCount: 2, TeamSize: 5, TimeLimit: 90, ScoreLimit: defusalRoundLimit, BotFill: true}
 }
 func (*defusal) ValidateMap(m MapDefinition) error {
 	if m.World == nil || len(m.Sites["A"]) == 0 || len(m.Sites["B"]) == 0 || len(m.Anchors["A"]) == 0 || len(m.Anchors["B"]) == 0 {
@@ -80,6 +85,7 @@ func (d *defusal) OnRoundStart(h *Hub, r *Room) {
 		d.matchRound = 0
 	}
 	d.matchRound++
+	d.issue(r)
 	d.now, d.matchFinished = h.Now, false
 	d.planted, d.resolved = false, false
 	d.site, d.action, d.label = "", "", ""
@@ -90,7 +96,7 @@ func (d *defusal) Tick(h *Hub, r *Room) {
 	d.now = h.Now
 	if r.Phase == "over" {
 		if !d.matchFinished && h.Now >= r.EndAt {
-			if d.matchRound == 12 {
+			if d.matchRound%3 == 0 {
 				r.Scores[0], r.Scores[1] = r.Scores[1], r.Scores[0]
 				for _, p := range r.Players {
 					p.Team = 1 - p.Team
@@ -105,7 +111,12 @@ func (d *defusal) Tick(h *Hub, r *Room) {
 	if r.Phase != "live" || d.resolved {
 		return
 	}
-	if d.planted && h.Now >= d.bombAt {
+	d.updateCarrier(h, r)
+	if !d.planted && h.Now >= r.EndAt && (d.action != "plant" || d.actionAt > r.EndAt) {
+		d.resolve(h, r, 1, "时间耗尽")
+		return
+	}
+	if d.planted && h.Now >= d.bombAt && (d.action != "defuse" || d.actionAt >= d.bombAt) {
 		d.resolve(h, r, 0, "C4 引爆")
 		return
 	}
@@ -117,7 +128,7 @@ func (d *defusal) Tick(h *Hub, r *Room) {
 			valid = delta.Dot(delta) < .16*.16
 		}
 		if valid && d.action == "plant" {
-			valid = !d.planted && siteAt(r.Map, p.Motion.Pos) == d.site
+			valid = !d.planted && p.ID == d.carrier && siteAt(r.Map, p.Motion.Pos) == d.site
 		}
 		if valid && d.action == "defuse" {
 			valid = d.canDefuse(h, r, p)
@@ -131,11 +142,14 @@ func (d *defusal) Tick(h *Hub, r *Room) {
 		} else if h.Now >= d.actionAt {
 			if d.action == "plant" {
 				d.planted, d.bombAt = true, h.Now+40
+				d.carrier = 0
+				p.Score += 100
 				d.bombPos = p.Motion.Pos
 				r.EndAt = d.bombAt
 				d.site = siteAt(r.Map, p.Motion.Pos)
 				h.broadcast(r, Event{"type": "defusal-planted", "site": d.site})
 			} else {
+				p.Score += 150
 				d.resolve(h, r, 1, "C4 已拆除")
 				return
 			}
@@ -148,9 +162,16 @@ func (d *defusal) Tick(h *Hub, r *Room) {
 		return
 	}
 	var alive [2]int
+	var last [2]uint32
 	for _, p := range r.Players {
 		if p.Alive && p.Team >= 0 && p.Team < 2 {
 			alive[p.Team]++
+			last[p.Team] = p.ID
+		}
+	}
+	for team, n := range alive {
+		if n == 1 && alive[1-team] >= 2 && d.clutch[team] == 0 {
+			d.clutch[team] = last[team]
 		}
 	}
 	if alive[0] == 0 && !d.planted {
@@ -204,10 +225,10 @@ func (d *defusal) HandleCommand(h *Hub, r *Room, p *Player, c Command) bool {
 		h.broadcastRoom(r)
 		return true
 	}
-	if d.action != "" {
+	if d.action != "" || p.pendingShot != nil || p.ReloadAt > 0 || p.Motion.Sliding {
 		return true
 	}
-	if p.Team == 0 && !d.planted {
+	if p.Team == 0 && !d.planted && d.carrier == p.ID {
 		if site := siteAt(r.Map, p.Motion.Pos); site != "" {
 			d.site, d.action, d.actionPlayer = site, "plant", p.ID
 			d.actionStart, d.actionAt = p.Motion.Pos, h.Now+3.2
@@ -232,8 +253,24 @@ func (d *defusal) botObjective(r *Room, p *Player) Vec {
 	if d.planted {
 		return d.bombPos
 	}
+	if p.Team == 0 && d.dropped {
+		return d.bombPos
+	}
+	// Attack together. Follow the human carrier's choice once they approach a site.
+	if p.Team == 0 {
+		if carrier := r.Players[d.carrier]; carrier != nil && !carrier.Bot {
+			a, b := r.Map.Anchors["A"][0], r.Map.Anchors["B"][0]
+			da, db := carrier.Motion.Pos.Sub(a), carrier.Motion.Pos.Sub(b)
+			if da.Dot(da) < 18*18 || db.Dot(db) < 18*18 {
+				if da.Dot(da) < db.Dot(db) {
+					return a
+				}
+				return b
+			}
+		}
+	}
 	site := "A"
-	if (uint64(p.ID)+r.Round)%2 == 0 {
+	if p.Team == 1 && (uint64(p.ID)+r.Round)%2 == 0 || p.Team == 0 && d.matchRound%2 == 0 {
 		site = "B"
 	}
 	return r.Map.Anchors[site][0]
@@ -246,7 +283,7 @@ func (d *defusal) botInteract(h *Hub, r *Room, p *Player) bool {
 	if !p.Motion.Ground || d.action != "" || math.Hypot(p.Motion.Vel.X, p.Motion.Vel.Z) > .35 || h.Now-p.LastShotAt < 1 {
 		return false
 	}
-	if d.canDefuse(h, r, p) || p.Team == 0 && !d.planted && siteAt(r.Map, p.Motion.Pos) != "" {
+	if d.canDefuse(h, r, p) || p.Team == 0 && d.carrier == p.ID && !d.planted && siteAt(r.Map, p.Motion.Pos) != "" {
 		d.HandleCommand(h, r, p, Command{Type: "defusal-interact"})
 		return d.actionPlayer == p.ID
 	}
@@ -257,20 +294,20 @@ func (d *defusal) resolve(h *Hub, r *Room, winner int, label string) {
 		return
 	}
 	d.resolved, d.label = true, label
+	d.award(r, winner)
 	d.action, d.actionPlayer = "", 0
 	r.Scores[winner]++
 	r.Winner = winner
 	r.Phase, r.EndAt = "over", h.Now+4
-	if r.Scores[winner] >= defusalRoundLimit || d.matchRound >= 24 {
+	if r.Scores[winner] >= defusalRoundLimit {
 		d.matchFinished = true
 		h.end(r)
 		return
 	}
 	h.broadcastRoom(r)
 }
-func (*defusal) RespawnDelay(*Hub, *Room, *Player) (float64, bool)         { return 0, false }
-func (*defusal) OnElimination(*Hub, *Room, *Player, *Player, bool, string) {}
-func (*defusal) ShouldEnd(*Room) bool                                      { return false }
+func (*defusal) RespawnDelay(*Hub, *Room, *Player) (float64, bool) { return 0, false }
+func (*defusal) ShouldEnd(*Room) bool                              { return false }
 func (d *defusal) Outcome(r *Room) ModeOutcome {
 	if r.Scores[0] == r.Scores[1] {
 		return ModeOutcome{WinnerTeam: -1, Label: "平局"}
@@ -282,9 +319,13 @@ func (d *defusal) Outcome(r *Room) ModeOutcome {
 	return ModeOutcome{WinnerTeam: winner, Label: d.label}
 }
 func (d *defusal) Snapshot(r *Room) Event {
-	return Event{"attackingTeam": 0, "site": d.site, "planted": d.planted, "bombRemaining": math.Max(0, d.bombAt-d.now),
-		"action": d.action, "actionPlayer": d.actionPlayer, "actionRemaining": math.Max(0, d.actionAt-d.now), "round": d.matchRound, "bombPos": d.bombPos,
-		"halftime": d.matchRound > 12, "matchFinished": d.matchFinished, "lastLabel": d.label}
+	state := Event{"attackingTeam": 0, "planted": d.planted, "round": d.matchRound,
+		"sideSwap":      d.matchRound > 0 && d.matchRound%3 == 0 && !d.matchFinished,
+		"matchFinished": d.matchFinished, "lastLabel": d.label, "mvp": d.mvp, "clutch": d.clutchWinner}
+	if d.planted {
+		state["bombPos"], state["site"], state["bombRemaining"] = d.bombPos, d.site, math.Max(0, d.bombAt-d.now)
+	}
+	return state
 }
 
 func inDefusal(room *Room) bool {

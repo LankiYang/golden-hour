@@ -18,6 +18,10 @@
     {
       "id": "terminal",
       "version": "4"
+    },
+    {
+      "id": "nuketown",
+      "version": "3"
     }
   ]
 }
