@@ -1,12 +1,12 @@
 # 服务器部署与运维（襄阳正式服）
 
 > **发布铁律（2026-12-08 用户明确确立，长期生效）**：
-> **只要本次发版包含任何后端变动（`internal/`、`cmd/`、武器数值 / 人机配置 / 地图 `gameplay.json` / 联机协议），在 B 站 Toy 提审通过（`toy mylist --json` 中 `54263300497408` 变为 `status: "published"`）后，必须立刻执行 `./ops/deploy-xiangyang.sh <release-name>` 同步更新襄阳正式服并完成公网探活验收，严禁只提审前端却让服务端长期滞后或等用户再催！**
+> **只要本次发版包含任何后端变动（`internal/`、`cmd/`、武器数值 / 人机配置 / 地图 `gameplay.json` / 联机协议），在 B 站 Toy 提审通过（`toy mylist --json` 中 `54263300497408` 变为 `status: "published"`）后，必须立刻执行 `GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name>` 同步更新襄阳正式服并完成公网探活验收，严禁只提审前端却让服务端长期滞后或等用户再催！**
 > 切服前记录在玩人数与房间并留好回退备份即可直接切换，无需因为有零星在线玩家而搁置已过审版本的后端同步。若仅有纯前端静态样式/存档改动且 `git diff` 确认 `internal/`、`cmd/`、`assets/maps/**/gameplay.json` 均无变动，可不重启服务端。
 
 ## 1. 当前正式部署总览（事实源）
 
-| 项目 | 已核实值（2026-12-08） |
+| 项目 | 已核实值（2026-12-13） |
 | --- | --- |
 | 正式游戏主机 | **襄阳高防主力机** `111.170.156.109`（32 核 / 32G RAM / Ubuntu 24.04.4，50 Mbps 无限流量） |
 | SSH 接入与指纹 | `ssh -o StrictHostKeyChecking=yes xiangyang-109`（`root@111.170.156.109:22`，ED25519 `SHA256:j6uU/pRSt/feDBHPAmicrVrpxRhveTKmBCFFJQnIWXU`） |
@@ -14,14 +14,20 @@
 | 非 API 入口重定向 | 访问 `https://111.170.156.109:8008/` 返回 `307` 重定向至 `https://www.bilibili.com/toy/golden-hour/index.html` |
 | 精确允许来源 | `https://111.170.156.109:8008`、`https://www.bilibilitoy.com`（严禁放开 `*`） |
 | systemd 单元 | `golden-hour.service`（用户 `golden-hour`）与 `golden-hour-stun.service`（UDP `:443`） |
-| 当前活跃 Release | `/opt/golden-hour/releases/mw-lobby-balance-20261208`（2026-12-08 09:16 切换） |
-| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/mw-lobby-balance-20261208/source` |
-| 运行二进制与校验 | `/opt/golden-hour/releases/mw-lobby-balance-20261208/server`（SHA-256 `ae1cbbb2a484bbdfb1b8051d944658e2cc1bf26408fbb1d6c95dd64c6f6ba120`） |
-| 上一可回退备份 | `/opt/golden-hour/backups/pre-mw-lobby-balance-20261208-20261208-091627`（旧版 `arsenal-v2-20261206` 保留） |
+| 当前活跃 Release | `/opt/golden-hour/releases/field-nuketown-20261213`（2026-12-13 00:10 恢复服务） |
+| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/field-nuketown-20261213/source` |
+| 运行二进制与校验 | `/opt/golden-hour/releases/field-nuketown-20261213/server`（SHA-256 `186976968b129e14b43bcec862a555ac1179e8216e4af46185f6c2e3118e565e`） |
+| 上一可回退备份 | `/opt/golden-hour/backups/pre-field-nuketown-20261213-20261213-000942`（旧版 `player-match-history-20261212-9d7b030`） |
 | TLS 证书与热重载 | 复用本机 `cs2-ip-cert-renew.timer` 每 6 小时续期的 Let's Encrypt 短期纯 IP 证书，经 `/usr/local/bin/cs2-renew-ip-cert.sh` 自动调用 [ops/sync-ip-cert.sh](../ops/sync-ip-cert.sh) 原子同步至 `/etc/golden-hour/tls/111.170.156.109.{crt,key}`；Go 内置 `certutil.Reloader` 零停机热重载 |
-| 管理令牌与封禁库 | `/etc/golden-hour/admin.env`（`0600 root`）；`/var/lib/golden-hour/moderation/bans.json`（持久化 UID/IP 双封，当前 115 条） |
+| 管理令牌与封禁库 | `/etc/golden-hour/admin.env`（`0600 root`）；`/var/lib/golden-hour/moderation/bans.json`（持久化 UID/IP 双封） |
 | 构建方式 | 襄阳机未装 Go 编译器，在开发机交叉编译 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`（Go 1.27.4，模块要求 Go 1.26+）后经 `rsync --link-dest` 上传 |
 | 同机共存边界 | 襄阳同机承载 **随时随地CS**（Nginx TCP `:80/:443/:3245`、`cs2-web-perf*`、`cs2-ip-cert-renew.timer`）。运维 Golden Hour 时**严禁修改或重启 CS2 Nginx 与 CS2 服务**；`golden-hour-stun.service` 仅占 UDP `:443`，与 Nginx TCP `:443` 互不冲突 |
+
+### 2026-12-13 发布记录（`field-nuketown-20261213`）
+
+[本次发布](releases/2026-12-13-field.md)保留 `9d7b030` 的对局记录。服务端使用 `-cordon-field`，只启用运动场合作地图。部署脚本通过 `GH_CORDON_FIELD=1` 启用 [运动场暂存步骤](../ops/stage-field.sh)。未设置该变量会退回五图配置。
+
+切换前 15 人、7 个房间。首次启动遇到 `200/CHDIR`，本地 `umask 077` 导致服务账户无法进入暂存目录。修复后 PID 为 1397225，验收时 `NRestarts=0`。公网配置、地图目录、地图 SHA-256、CORS、重定向、STUN 与管理接口均已核对。后续部署在切换前以服务账户核验访问权限。请勿放宽凭据、封禁库和私有对局历史目录的权限。
 
 ### 2026-12-08 发布记录（`mw-lobby-balance-20261208`）
 
@@ -50,10 +56,11 @@
    凡涉及 `internal/`、`cmd/` 或 `assets/maps/**/gameplay.json`、`assets/maps/catalog.json`，即标记为 **「含后端变更，过审后必更襄阳服」**。
 2. **全量验证并打包 Toy**：
    ```sh
+   node tools/field-assets.mjs
    npm test
    npm run check-maps
    go test -count=1 ./...
-   npm run package-toy
+   npm run package-toy -- --cordon-field
    ```
    按 [Toy 发布说明](toy.md) 完成 `toy_doctor.py` 自检、预览验收与用户批准提审（`toy update 54263300497408 bin/toy --json --yes`）。
 3. **跟踪审核状态，过审立刻更服**：
@@ -61,9 +68,9 @@
    - 一旦确认 `54263300497408` 变为 **`status: "published"`**：
      - **若本次含后端变更**：**立即执行**
        ```sh
-       ./ops/deploy-xiangyang.sh <release-name>
+       GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name>
        ```
-       例如 `./ops/deploy-xiangyang.sh balance-20261208`。脚本会自动完成测试、交叉编译、校验、增量上传、备份、原子切换、重启与全量公网探活验收。
+       选择一个全新的发布目录名。脚本会自动完成测试、交叉编译、校验、增量上传、备份、原子切换、重启与全量公网探活验收。
      - **若服务端仅兼容旧前端（如先升 Go 再等 Toy 过审会破坏旧玩家）**：务必等 `published` 再切服；**若服务端向后兼容旧前端且用户要求先上服**，可提前切服。无论哪种情况，**Toy 过审后绝不允许服务端仍停留在旧代码**。
 4. **验收回执**：记录新 Release 名、二进制 SHA-256、回退备份目录、新 PID、`NRestarts=0`、公网 `/api/health` 与 CORS/封禁检查结果，并同步更新本节记录。
 
@@ -79,10 +86,10 @@
 
 # 2) 标准发布（自动跑 go test → 交叉编译 linux/amd64 → 同步源码与 gameplay.json →
 #    SHA-256 校验 → 备份旧版本与 unit → 原子切链重启 → 20s 内探活与全项验收）
-./ops/deploy-xiangyang.sh <release-name>
+GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name>
 
 # 若刚刚已完整跑过 go test -count=1 ./...，可跳过重复测试：
-./ops/deploy-xiangyang.sh <release-name> --skip-tests
+GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name> --skip-tests
 
 # 3) 紧急一键回退（传入发布输出中的 BackupDir 路径）
 ./ops/deploy-xiangyang.sh --rollback /opt/golden-hour/backups/pre-<release>-<timestamp>

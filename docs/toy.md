@@ -1,6 +1,6 @@
 # B站 Toy：运行模型、SDK 与发布交接
 
-本文说明现有作品的前端包、Toy SDK 行为和更新流程；不是 Toy 发布指令。最新已核验的正式发布为 **2026-12-08**：Toy `54263300497408`《随时随地cod》已过审并发布（`status: published`，`mtime: 1796657752`），襄阳 Go 正式服也已同步切换至 `mw-lobby-balance-20261208`，详见 [docs/server.md](server.md)。GitHub 可见性、提交与推送流程见 [HANDOFF.md](../HANDOFF.md)，迭代记录见 [CHANGELOG.md](../CHANGELOG.md)。
+最新核验为 2026-12-13。Toy 已过审，襄阳正式服已同步。参阅[本版复现说明](releases/2026-12-13-field.md)、[服务器运维](server.md)和[维护交接](../HANDOFF.md)。
 
 ## 1. Toy 是什么，代码在哪里运行
 
@@ -25,11 +25,11 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 | 稳定 slug | `golden-hour` |
 | 正式分享地址 | <https://www.bilibili.com/toy/golden-hour/index.html> |
 | 正式后端入口 | `https://111.170.156.109:8008`（襄阳纯 IP 直连 + Let's Encrypt 短期 IP 证书） |
-| 最近一次发布预览 | <https://www.bilibili.com/toy/preview/author_sv7DHBDY/index.html> |
-| 最近一次审核提交预览 | <https://www.bilibili.com/toy/preview/author_jxiGU2xB/index.html> |
-| 最近一次审核提交状态 | `published`（2026-12-07 23:35 提交审核，2026-12-08 核验已过审，`mtime: 1796657752`） |
-| 配套服务端版本 | 襄阳 `/opt/golden-hour/releases/mw-lobby-balance-20261208`（2026-12-08 09:16 同步上线） |
-| 最新核验 | `2026-12-08`，作品 `status=published`（`PUBLIC` / `GAME` / `dark` / 无水印），后端公网探活与联机正常 |
+| 最近一次发布预览 | <https://www.bilibili.com/toy/preview/author_CmqqP5ZO/index.html> |
+| 最近一次审核提交预览 | <https://www.bilibili.com/toy/preview/author_vf0qWwf8/index.html> |
+| 最近一次审核提交状态 | `published`（2026-12-13 核验，`mtime: 1797091470`） |
+| 配套服务端版本 | 襄阳 `field-nuketown-20261213` |
+| 最新核验 | 六图目录和地图资源校验值匹配，正式服已恢复对局 |
 
 历史记录：2026-11-14 查询到 `status=published`，但当时没有确认对应的 SDK 送审版本是否已切换到正式入口；同日静态页面也曾返回“该内容已下架”。这些历史状态不代表当前发布状态。2026-11-24 已通过版本化正式 iframe 和关键资源指纹直接核验 `v60115` 与送审包一致，作品列表状态为 `published`。
 
@@ -49,8 +49,11 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 在仓库根目录使用 Node.js 运行现有脚本，无须安装前端 npm 依赖：
 
 ```sh
-npm run package-toy
+node tools/field-assets.mjs
+npm run package-toy -- --cordon-field
 ```
+
+当前发布包有 156 个文件，包含运动场场景、三种感染者的三级模型和道具。普通 `npm run package-toy` 只包含五张基础地图，缺少运动场。不要将基础包连到已开放运动场的正式服。
 
 默认生成 `bin/toy`，入口为 `bin/toy/index.html`，联机默认指向襄阳直连后端 `https://111.170.156.109:8008`（受信任 IP TLS，同时支持 WebTransport / WebRTC / WebSocket）。需要生成纯单人训练包时，显式传入空地址：
 
@@ -152,7 +155,7 @@ toy mylist --json
 1. 提审返回 `auditing` 后，定期复核 `toy mylist --json`（实测通常 1～5 分钟内完成审核）。
 2. 一旦确认 `54263300497408` 的 `status` 变为 `published`（且 `mtime` 已刷新），**立刻执行一键部署脚本同步更新襄阳正式服**：
    ```sh
-   ./ops/deploy-xiangyang.sh <release-name>
+   GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name>
    ```
 3. 脚本自动完成测试、Linux amd64 交叉编译、含 `gameplay.json` 的增量同步、SHA-256 校验、旧版本备份、原子切换、公网 HTTPS / CORS / 重定向 / 端口 / 封禁探活验收。完整细节与回退命令见 [docs/server.md](server.md)。
 4. 仅当 `git diff` 确认**零后端文件变更**（纯前端样式/UI/本地存档）时，过审后才可跳过服务端重启，并在回执中明确说明“本次无后端变动，无需重启襄阳服”。
@@ -229,7 +232,7 @@ WebTransport 不可用或建链失败时客户端会尝试 WebRTC；房间不存
 
 Toy 云档和训练击杀都由客户端提交；即使联机击杀来自权威服务端，本累计榜也不等于防作弊账号体系，不用于奖励结算。真实昵称、云档写入和上榜的验收仍须在具备平台上下文的真实账号中完成，并记录实际结果。
 
-## 7. 2026-11-14：完整成长云档与互动解锁（尚未上传 Toy）
+## 7. 历史记录 · 2026-11-14 成长云档与互动解锁
 
 本机已安装官方 `bilibili/toy` 的 Toy skill 和 CLI v0.6.6，并完成创作者 OAuth 登录。CLI 登录用于查作品和视频，不等于网页玩家已授权 SDK。只读查询确认本作品已绑定视频 [《B站点开就能玩，随时随地 COD，使命在召唤！5V5射击实机》](https://www.bilibili.com/video/BV1drWB6wEyr)，BV `BV1drWB6wEyr`、aid `117609609626997`、作者 UID `49800433`；没有新增绑定或重新提审。
 

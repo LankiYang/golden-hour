@@ -4,14 +4,14 @@
 
 ## 本地试玩
 
-从项目根目录执行：
+从 `golden-hour` 项目根目录执行。已烘焙灰港资源时，可直接启动服务端。
 
 ```sh
 node tools/bake-grayharbor.mjs
-go run ./cmd/server -grayharbor -addr 127.0.0.1:8553 -http-addr 127.0.0.1:8181 -rtc-addr 127.0.0.1:8554 -public-url https://127.0.0.1:8553 -origins http://127.0.0.1:8181
+go run ./cmd/server -grayharbor -require-uid=false -addr 127.0.0.1:8553 -http-addr 127.0.0.1:8181 -rtc-addr 127.0.0.1:8554 -public-url https://127.0.0.1:8553 -origins http://127.0.0.1:8181
 ```
 
-打开 [灰港联机大厅](http://127.0.0.1:8181/?pvp)。键鼠按 E 互动，触控点屏幕按钮，手柄用 LB。地图烘焙读取相邻目录 `cordon-local/assets`，并将结果写到 `.local/grayharbor`。当前版本在本局结算展示个人战绩。
+打开[联机大厅](http://127.0.0.1:8181/?pvp)，独立试玩服务默认进入「灰港隔离区」的「合作僵尸」模式。选择难度后可快速加入，或创建公开房间等待队友。键鼠按 E 互动，触控点屏幕按钮，手柄用 LB。地图烘焙读取相邻目录 `cordon-local/assets`，并将结果写到 `.local/grayharbor`。本局结算展示个人战绩。
 
 ## 本地场景 v2
 

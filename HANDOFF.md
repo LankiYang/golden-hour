@@ -1,5 +1,11 @@
 # HANDOFF：接手维护指南
 
+## 当前交接 · 2026-12-13
+
+先读[本版发布说明](docs/releases/2026-12-13-field.md)。Toy 与襄阳正式服已同步。新环境需运行 `node tools/field-assets.mjs` 恢复运动场，再使用 `--cordon-field` 打包。部署使用 `GH_CORDON_FIELD=1`，详见[服务器运维](docs/server.md)。玩家历史记录沿用 `9d7b030`，数据留在服务器。
+
+## 以下为 2026-11-14 历史交接，旧入口和发版步骤已停用
+
 本交接记录包含 **2026-11-14 17:00 +08:00** 宁波部署及 17:05 公网验收。运行代码提交为 `d7efdce7a00e135073b1d591553eb5b7af8184ab`；后续交接文档提交不属于运行二进制。本轮没有上传或提审 Toy，也不表示手机真机验收。先读本页，再按任务进入 [迭代记录](CHANGELOG.md)、[Toy 运行与发布](docs/toy.md)、[服务器运维](docs/server.md)、[协议](docs/protocol.md) 和 [性能记录](docs/performance.md)。
 
 ## 接手开发中的改动（2026-11-14）

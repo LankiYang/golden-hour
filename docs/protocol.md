@@ -1,6 +1,12 @@
 # Golden Hour PvP protocol v1
 
-Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1.3. WebRTC DataChannel is the fallback when the browser lacks WebTransport or its connection fails. Both terminate at the same authoritative Go hub; players using different transports can share rooms. TCP HTTPS serves the page, config, room directory and WebRTC signaling; localhost development additionally serves HTTP on 8080. Public-room discovery uses SSE; simulation does not use SSE, WebSocket or polling.
+Preferred endpoint: `https://<host>/connect`, WebTransport over HTTP/3 and TLS 1.3. WebRTC DataChannel is the fallback when the browser lacks WebTransport or its connection fails. Both terminate at the same authoritative Go hub; players using different transports can share rooms. TCP HTTPS serves the page, config, room directory and WebRTC signaling; localhost development additionally serves HTTP on 8080. Public-room discovery uses SSE; the WebSocket fallback uses /api/socket when both primary transports are unavailable.
+
+## Scene loading and countdown
+
+New clients announce `hello.sceneSync: true`. At round start the server tracks connected human players that opted in. While `room.deploying` is set, the countdown stays at three. Once the client has presented the scene, it sends a reliable `{"type":"scene-ready","round":N}` for the current round. Old round IDs and repeated acknowledgements are ignored.
+
+The server waits at most 45 seconds from deployment start and at most 12 more seconds after the first valid acknowledgement, whichever deadline comes first. Disconnects leave the wait set. Late joiners do not extend it. Hardpoint and cooperative timers exclude the loading interval.
 
 ## Lifecycle and authority
 
