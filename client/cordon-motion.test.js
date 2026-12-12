@@ -7,13 +7,13 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync } from 'node:fs';
-const available = existsSync('.local/cordon/assets/maps/catalog.json');
+const available = existsSync('.local/cordon/assets/maps/cordon-field/1/manifest.json');
 for (const type of ['walker', 'runner', 'brute'])
   test('CORDON ' + type + ' stays finite through LOD switches and falls', { skip: !available }, async () => {
     const variants = [];
     for (const lod of [1, 2, 3]) {
       const buf = await fs.readFile(
-        '.local/cordon/assets/maps/cordon-halsey/1/' + type + '-lod' + lod + '.glb',
+        '.local/cordon/assets/maps/cordon-field/1/' + type + '-lod' + lod + '.glb',
       );
       const { scene: copy } = await new GLTFLoader()
         .setMeshoptDecoder(MeshoptDecoder)

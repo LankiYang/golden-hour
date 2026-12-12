@@ -8,14 +8,19 @@ import (
 )
 
 func TestCordonNativeRooms(t *testing.T) {
-	if _, err := os.Stat("../../.local/cordon/assets/maps/catalog.json"); os.IsNotExist(err) {
-		t.Skip("bake CORDON maps first")
+	ids := []string{"cordon-field"}
+	newHub := NewFieldHub
+	if _, err := os.Stat("../../.local/cordon/assets/maps/catalog.json"); err == nil {
+		newHub = NewLocalHub
+		ids = append(ids, "cordon-halsey")
+	} else if _, err := os.Stat("../../.local/cordon/assets/maps/cordon-field/1/manifest.json"); os.IsNotExist(err) {
+		t.Skip("restore stadium assets first")
 	}
-	h, err := NewLocalHub("../..")
+	h, err := newHub("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"cordon-halsey", "cordon-field"} {
+	for _, id := range ids {
 		first, second := &testPeer{}, &testPeer{}
 		host, err := h.Join(Hello{Create: true, Name: "Host", ModeID: "cordon", MapID: id}, first)
 		if err != nil {
@@ -240,7 +245,7 @@ func TestCordonPoseContacts(t *testing.T) {
 	if _, err := os.Stat("../../.local/cordon/poses.json"); os.IsNotExist(err) {
 		t.Skip("bake CORDON poses first")
 	}
-	_, mode, err := loadCordon("../..")
+	_, mode, err := loadCordonMaps("../..", true)
 	if err != nil {
 		t.Fatal(err)
 	}
