@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "mapId": "nuketown",
+  "version": "3",
+  "stage": "nuketown-v3",
+  "source": "Original procedural geometry authored for Golden Hour: measured cul-de-sac footprints (see tools/map-source/nuketown-plan.mjs), self-designed two-storey house interiors, vehicles, sheds, fences and signage. Zero third-party game geometry or copyrighted textures are included.",
+  "bounds": {
+    "minX": -42,
+    "maxX": 42,
+    "minZ": -19.5,
+    "maxZ": 17.5
+  },
+  "colliders": 652,
+  "rotatedColliders": 641,
+  "navigationNodes": 1032,
+  "discardedNodes": 105,
+  "drawMeshes": 51,
+  "shadowCasters": 19,
+  "triangleCount": 369583,
+  "lights": 5,
+  "bakedGiLamps": 50,
+  "halos": 50,
+  "zones": [],
+  "glassPanes": 11,
+  "glassCells": 652,
+  "pbrTextures": [
+    {
+      "id": "asphalt_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/asphalt_02"
+    },
+    {
+      "id": "terrazzo_tiles",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/terrazzo_tiles"
+    },
+    {
+      "id": "brushed_concrete",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/brushed_concrete"
+    },
+    {
+      "id": "concrete_wall_008",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/concrete_wall_008"
+    },
+    {
+      "id": "rectangular_facade_tiles",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/rectangular_facade_tiles"
+    },
+    {
+      "id": "metal_plate_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/metal_plate_02"
+    },
+    {
+      "id": "corrugated_iron_02",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/corrugated_iron_02"
+    },
+    {
+      "id": "fine_grained_wood",
+      "license": "CC0 (Poly Haven)",
+      "url": "https://polyhaven.com/a/fine_grained_wood"
+    }
+  ],
+  "compression": {
+    "extension": "EXT_meshopt_compression",
+    "lossless": false,
+    "quantization": "KHR_mesh_quantization",
+    "textures": "EXT_texture_webp",
+    "filters": {
+      "POSITION": {
+        "bits": 16,
+        "mode": "SharedVector"
+      },
+      "TEXCOORD_0": {
+        "bits": 16,
+        "mode": "SharedVector"
+      },
+      "COLOR_0": {
+        "bits": 10,
+        "mode": "SharedVector"
+      },
+      "NORMAL": {
+        "int8": true
+      }
+    },
+    "worstError": {
+      "POSITION": 0.015625,
+      "NORMAL": 0.3800983580260923,
+      "TEXCOORD_0": 0.002758026123046875,
+      "COLOR_0": 0.001953125
+    },
+    "rawBytes": 29546116,
+    "jpegGlbBytes": 22512284,
+    "webpGlbBytes": 22017524,
+    "webpImages": 30
+  },
+  "assets": {
+    "scene.glb": {
+      "bytes": 7280664,
+      "sha256": "20184ca5278991bf6452f59d4432dd92acbc50be019d360b7234bee869707290"
+    },
+    "world.json": {
+      "bytes": 207704,
+      "sha256": "7102df8fc051426a4f335666680d05bf7ee2d06ab401abcebe3ea692470ec19f"
+    },
+    "gameplay.json": {
+      "bytes": 2752,
+      "sha256": "efb4ec13be996b906efba52207027e5ee5984c9212a2cedb8042efba4443eb2d"
+    }
+  }
+}

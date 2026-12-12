@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "nuketown",
+  "name": "核弹小镇",
+  "version": "3",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/nuketown/3/scene.glb",
+  "sceneBytes": 7280664,
+  "sceneSHA256": "20184ca5278991bf6452f59d4432dd92acbc50be019d360b7234bee869707290",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "b7cde6",
+    "fogColor": "c8d6e2",
+    "fogDensity": 0.0014
+  }
+}
