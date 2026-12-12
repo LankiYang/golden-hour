@@ -106,8 +106,17 @@ const replaceOnce = (source, before, after) => {
   return source.replace(before, after);
 };
 
+// b contains the IDs still locked before the event. yI already returns
+// full camo records for base progress. Append only new challenge completions.
+function repairCamoAwards(source) {
+  const old = 'if(ghCW&&c)for(let n of yr)if(!b.includes(n.id)&&o2(w,n.id)&&!u.includes(n.id))u.push(n.id)';
+  const fixed = 'if(ghCW&&c)for(let n of yr)if(b.includes(n.id)&&o2(w,n.id)&&!u.some(a=>a.id===n.id))u.push(n)';
+  if (source.includes(fixed)) return source;
+  return replaceOnce(source, old, fixed);
+}
+
 export function adaptArsenalV2(source) {
-  if (source.includes(marker)) return source;
+  if (source.includes(marker)) return repairCamoAwards(source);
 
   // 1. Add all new attachment option definitions into Lg right beside RPK's entries
   const slotAnchors = {
@@ -214,6 +223,7 @@ export function adaptArsenalV2(source) {
     'mk14:"半自动精准射手步枪，SAGE 战术机匣配高爆头倍率。"}'
   );
 
+  source = repairCamoAwards(source);
   const prefix = source.match(/^(?:\/\* golden-hour-[^*]+\*\/\n)+/);
   return prefix ? prefix[0] + marker + '\n' + source.slice(prefix[0].length) : marker + '\n' + source;
 }
