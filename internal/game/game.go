@@ -149,6 +149,7 @@ type Player struct {
 	shotAcks                                                     bool
 	shotReceived                                                 uint32
 	pendingShot                                                  *bufferedShot
+	participation                                                *matchParticipation
 }
 
 type bufferedShot struct {
@@ -199,6 +200,8 @@ type Hub struct {
 	uidSessions map[string]int
 	banFile     string
 	evidence    map[evidenceSeat]*combatHistory
+
+	matchHistory *matchHistory
 }
 
 func NewHub(w *World) *Hub {
@@ -339,6 +342,8 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 					return Binding{}, errors.New("会话身份不匹配，请重新加入房间")
 				}
 				old := p.Peer
+				now := time.Now()
+				h.finishParticipation(room, p, "connection_replaced", nil, now)
 				if old == nil && uid != "" {
 					h.uidSessions[uid]++
 				}
@@ -350,7 +355,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				p.Disconnected = time.Time{}
 				p.Input = Input{}
 				p.AI = nil
-				p.LastInput = time.Now()
+				p.LastInput = now
+				h.recordHistoryEvent(room, p, "resume", 0, nil, now)
+				h.startParticipation(room, p, now)
 				if old != nil {
 					old.Close("已在另一客户端恢复会话")
 				}
@@ -437,6 +444,8 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	p.WeaponBuilds = normalizeExtendedBuilds(hello.WeaponBuilds)
 	p.shotAcks = hello.ShotAcks
 	room.Players[p.ID] = p
+	h.recordHistoryEvent(room, p, "join", 0, nil, p.LastInput)
+	h.startParticipation(room, p, p.LastInput)
 	if uid != "" {
 		h.uidSessions[uid]++
 	}
@@ -515,10 +524,13 @@ func (h *Hub) Disconnect(b Binding) {
 	if p == nil {
 		return
 	}
+	now := time.Now()
+	h.finishParticipation(r, p, "disconnected", nil, now)
+	h.recordHistoryEvent(r, p, "disconnect", 0, nil, now)
 	h.releaseUIDSessionLocked(p)
 	p.Peer = nil
 	p.pendingShot = nil
-	p.Disconnected = time.Now()
+	p.Disconnected = now
 	p.Input = Input{}
 	h.migrate(r)
 	h.broadcastRoom(r)
@@ -541,6 +553,9 @@ func (h *Hub) Leave(b Binding) {
 	if p == nil {
 		return
 	}
+	now := time.Now()
+	h.finishParticipation(r, p, "left", nil, now)
+	h.recordHistoryEvent(r, p, "leave", 0, nil, now)
 	delete(r.Players, p.ID)
 	h.releaseUIDSessionLocked(p)
 	h.fillBots(r)
@@ -795,8 +810,10 @@ func (h *Hub) Tick(now time.Time) {
 		if r.Phase == "countdown" && h.Now >= r.EndAt {
 			r.Phase = "live"
 			r.EndAt = h.Now + r.TimeLimit
+			started := time.Now()
 			for _, p := range r.Players {
 				p.ProtectedUntil = h.Now + 1
+				h.startParticipation(r, p, started)
 			}
 			h.broadcast(r, Event{"type": "live"})
 			h.broadcastRoom(r)
@@ -976,6 +993,11 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 	tick := h.rewindTick(c.Tick)
 	z, coop := r.Mode.(*zombieCoop)
 	recordShot := h.evidence != nil && !coop && native == nil && !p.Bot && p.Peer != nil
+	var archived historyShot
+	if p.participation != nil && native == nil {
+		archived.weapon = &p.participation.weapons[p.Weapon]
+		archived.weapon.Shots++
+	}
 	var shot combatShot
 	if recordShot {
 		shot = combatShot{Round: r.Round, Tick: h.TickID, RewindTick: tick, Origin: origin, Yaw: yaw, Pitch: pitch, Weapon: w.ID}
@@ -1046,17 +1068,21 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 		}
 		glassScale := h.world(r).shootGlass(origin, d, limit, glassPower)
 		if coop {
-			z.shot(h, r, p, w, origin, d, limit, glassScale, tick)
+			if hit, head := z.shot(h, r, p, w, origin, d, limit, glassScale, tick); hit {
+				archived.hitTarget(false, head)
+			}
 			continue
 		}
 		if victim != nil {
+			human := !victim.Bot && victim.Peer != nil
+			archived.hitTarget(human, head)
 			if recordShot {
 				if shot.PelletHits == 0 {
 					shot.FirstVictimID = victim.ID
 					shot.FirstDistance = limit
 				}
 				shot.PelletHits++
-				if !victim.Bot && victim.Peer != nil {
+				if human {
 					shot.HumanHits++
 				}
 				if head {
@@ -1111,6 +1137,9 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	if killer != nil {
 		killerID = killer.ID
 		killer.Kills++
+		if killer.participation != nil && victim.ID != killer.ID && !victim.Bot && victim.Peer != nil {
+			killer.participation.humanKills++
+		}
 		kills = killer.Kills
 		killer.Score += 100
 		if killer.ID != victim.ID {
@@ -1158,6 +1187,13 @@ func (h *Hub) end(r *Room) {
 	}
 	outcome := h.mode(r).Outcome(r)
 	r.Winner, r.WinnerPlayer = outcome.WinnerTeam, outcome.WinnerPlayer
+	if h.matchHistory != nil {
+		now := time.Now()
+		result := &historyMatchResult{Scores: r.Scores, WinnerTeam: r.Winner, WinnerPlayer: r.WinnerPlayer, Label: outcome.Label}
+		for _, p := range r.Players {
+			h.finishParticipation(r, p, "completed", result, now)
+		}
+	}
 	for _, p := range r.Players {
 		p.Ready = p.Bot
 		p.pendingShot = nil

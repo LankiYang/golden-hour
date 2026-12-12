@@ -252,12 +252,15 @@ func (h *Hub) KickTargets(uid, ip, reason string) error {
 	return nil
 }
 func (h *Hub) kickTargetsLocked(uid, ip, reason string) {
+	now := time.Now()
 	for _, r := range h.Rooms {
 		changed := false
 		for id, p := range r.Players {
 			if p.Bot || !((uid != "" && p.UID == uid) || (ip != "" && p.SourceIP == ip)) {
 				continue
 			}
+			h.finishParticipation(r, p, "moderated", nil, now)
+			h.recordHistoryEvent(r, p, "moderated", 0, nil, now)
 			if p.Peer != nil {
 				p.Peer.Close(reason)
 			}

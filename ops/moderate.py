@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Golden Hour private moderation CLI; run on the game host through SSH."""
 import argparse
+from datetime import datetime, timezone
+import heapq
 import ipaddress
 import json
 import os
+from pathlib import Path
+import re
 import shlex
 import ssl
 import stat
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,6 +112,15 @@ def make_parser():
     lookup.add_argument("--name", help="完整昵称")
     lookup.add_argument("--room", help="房间号，须同时传 --player-id")
     evidence.add_argument("--player-id", type=int, help="房间席位编号")
+    history = commands.add_parser("history", help="在服务器本机查询已落盘的进房与对战历史")
+    history.add_argument("--history-dir", type=Path, default=Path("/var/lib/golden-hour/moderation/history"))
+    history.add_argument("--name-contains", action="append", default=[], help="昵称包含（可重复，任一匹配）")
+    history.add_argument("--uid", help="历史记录中的完整 UID")
+    history.add_argument("--room", help="完整房间号")
+    history.add_argument("--event", choices=("join", "resume", "disconnect", "leave", "moderated", "match_start", "match_end"))
+    history.add_argument("--since", help="起始时间（含），ISO 8601，未写时区时用 UTC")
+    history.add_argument("--before", help="结束时间（不含），ISO 8601，未写时区时用 UTC")
+    history.add_argument("--limit", type=int, default=100, help="最多显示多少条最新记录；0 表示全部")
     for name in ("ban", "unban", "kick"):
         command = commands.add_parser(name)
         command.add_argument("--uid")
@@ -124,6 +138,70 @@ def make_parser():
 def name_matches(player, filters):
     name = player.get("name", "").casefold()
     return not filters or any(part.casefold() in name for part in filters)
+
+
+def history_time(value):
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    # Older Python accepts only 3 or 6 fractional digits. Go emits up to 9.
+    value = re.sub(r"(?<=:\d\d)\.(\d+)(?=[+-]|$)", lambda m: "." + m[1][:6].ljust(6, "0"), value, count=1)
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def read_history(args):
+    filters = [unicodedata.normalize("NFKC", word).strip().casefold() for word in args.name_contains]
+    if any(not word for word in filters) or args.limit < 0:
+        raise ValueError("昵称筛选不能为空，记录数不能小于 0")
+    since = history_time(args.since) if args.since else None
+    before = history_time(args.before) if args.before else None
+    if since and before and since >= before:
+        raise ValueError("--since 必须早于 --before")
+    room = args.room.strip().upper() if args.room is not None else None
+    if room == "" or args.uid is not None and not args.uid.strip():
+        raise ValueError("房间号和 UID 不能为空")
+    directory = args.history_dir
+    if not directory.is_dir():
+        raise ValueError("历史记录目录不存在。请在游戏服务器上查询，或用 --history-dir 指定归档目录")
+    if directory.stat().st_mode & 0o077:
+        raise ValueError("历史记录目录权限必须为 700 或更严格")
+
+    count = 0
+
+    def matches():
+        nonlocal count
+        for path in sorted(directory.glob("*.jsonl")):
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "rb") as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                    raise ValueError("历史记录必须是普通文件，权限必须为 600 或更严格")
+                for number, line in enumerate(source, 1):
+                    # A file open for append or interrupted by a crash may
+                    # end with a partial record. Every committed row has LF.
+                    if not line.endswith(b"\n"):
+                        break
+                    try:
+                        row = json.loads(line)
+                        if not isinstance(row, dict) or row.get("version") != 1:
+                            raise ValueError("unsupported history record")
+                        at = history_time(row["at"])
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        raise ValueError(f"历史记录无法读取：{path.name} 第 {number} 行") from None
+                    if (since and at < since) or (before and at >= before):
+                        continue
+                    if (args.uid and row.get("uid") != args.uid) or (room and row.get("roomId") != room):
+                        continue
+                    if args.event and row.get("event") != args.event:
+                        continue
+                    nickname = unicodedata.normalize("NFKC", row.get("name", "")).casefold()
+                    if filters and not any(word in nickname for word in filters):
+                        continue
+                    count += 1
+                    yield at, count, row
+
+    records = heapq.nlargest(args.limit, matches()) if args.limit else sorted(matches(), reverse=True)
+    return {"matchedRecords": count, "records": [row for _, _, row in records]}
 
 
 def targets_for(args, players):
@@ -242,9 +320,12 @@ def main(argv=None):
     parser = make_parser()
     args = parser.parse_args(argv)
     try:
-        token = read_token(args.token_file)
-        api = API(args.url, token, args.local_insecure)
-        result, code = execute(args, api)
+        if args.command == "history":
+            result, code = read_history(args), 0
+        else:
+            token = read_token(args.token_file)
+            api = API(args.url, token, args.local_insecure)
+            result, code = execute(args, api)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return code
     except (ValueError, OSError, APIError) as exc:

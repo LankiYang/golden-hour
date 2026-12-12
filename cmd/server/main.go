@@ -37,6 +37,7 @@ func main() {
 	adminToken := flag.String("admin-token", os.Getenv("GH_ADMIN_TOKEN"), "admin API bearer token (or GH_ADMIN_TOKEN)")
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
 	combatEvidence := flag.Bool("combat-evidence", true, "keep a bounded combat history for the authenticated admin API")
+	matchHistory := flag.Bool("match-history", true, "keep private player and match history next to the persistent ban file")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	playerURL := flag.String("player-url", "", "redirect the standalone production page to this Bilibili Toy URL")
 	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
@@ -131,6 +132,11 @@ func main() {
 		if err := hub.LoadBans(*banFile); err != nil {
 			log.Fatal(err)
 		}
+		if *matchHistory && *adminToken != "" {
+			if err := hub.EnableMatchHistory(filepath.Join(filepath.Dir(*banFile), "history")); err != nil {
+				log.Printf("match history disabled: %v", err)
+			}
+		}
 	}
 	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, Grayharbor: *grayharbor, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -139,7 +145,9 @@ func main() {
 	if dev {
 		log.Printf("Local HTTP preview: %s", *httpAddr)
 	}
-	if err = server.Run(ctx); err != nil {
+	err = server.Run(ctx)
+	hub.CloseMatchHistory()
+	if err != nil {
 		log.Fatal(err)
 	}
 }

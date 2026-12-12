@@ -34,6 +34,31 @@ def args(*values):
 
 
 class ModerationTests(unittest.TestCase):
+    def test_history_finds_signed_off_players_and_preserves_name_collisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "archive.jsonl"
+            rows = [
+                {"version": 1, "at": "2026-12-12T07:00:00Z", "event": "join",
+                 "uid": "first", "name": "雲天頂１", "roomId": "ABCD"},
+                {"version": 1, "at": "2026-12-12T08:00:00.123456789Z", "event": "match_end",
+                 "uid": "first", "name": "雲天頂１", "roomId": "ABCD"},
+                {"version": 1, "at": "2026-12-12T08:30:00Z", "event": "join",
+                 "uid": "second", "name": "雲天頂1", "roomId": "EFCD"},
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"version":1,"at":')
+            path.chmod(0o600)
+            base = ("history", "--history-dir", directory, "--name-contains", "頂1")
+            report = moderate.read_history(args(*base, "--limit", "1"))
+            self.assertEqual(report["matchedRecords"], 3)
+            self.assertEqual(report["records"], [rows[2]])
+            report = moderate.read_history(args(*base, "--uid", "first", "--room", "abcd",
+                                                "--event", "match_end", "--since", "2026-12-12T16:00:00+08:00",
+                                                "--before", "2026-12-12T16:30:00+08:00"))
+            self.assertEqual(report, {"matchedRecords": 1, "records": [rows[1]]})
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "600"):
+                moderate.read_history(args(*base))
+
     def test_dry_run_and_dual_target_canonicalization(self):
         api = FakeAPI()
         report, code = moderate.execute(args("ban", "--uid", "a", "--ip", "::ffff:203.0.113.5", "--reason", "test"), api)

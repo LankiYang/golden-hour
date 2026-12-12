@@ -1157,7 +1157,7 @@ func (z *zombieCoop) equip(h *Hub, p *Player, slot int) bool {
 	z.grantAmmo(p, slot, full)
 	return true
 }
-func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec, limit float64, glass float64, tick uint32) {
+func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec, limit float64, glass float64, tick uint32) (bool, bool) {
 	which := -1
 	head := false
 	for i := range z.actors {
@@ -1183,14 +1183,15 @@ func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec,
 			which, head, limit = i, true, hit
 		}
 	}
-	if which < 0 {
-		return
+	if which < 0 || z.seats[p.ID] == nil {
+		return false, false
 	}
 	damage := w.damageAt(limit) * glass
 	if head {
 		damage *= w.Head
 	}
 	z.hit(h, r, p, which, damage, head, origin.Add(dir.Mul(limit)), dir, w.ID)
+	return true, head
 }
 func (z *zombieCoop) melee(h *Hub, r *Room, p *Player, origin, dir Vec) {
 	limit := z.rules.Combat.PlayerMelee.Range
