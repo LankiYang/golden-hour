@@ -1,5 +1,7 @@
 # Performance measurements
 
+[Server simulation and lobby benchmark, 2026-12-13](benchmarks/server-20261213.md)
+
 Measured locally on Apple M6 (darwin/arm64), Go 1.27.4. These numbers measure CPU code on this machine; they are not a low-end device FPS guarantee. Both runs use the same hotel map and benchmark code in `internal/game/performance_test.go`. Background load and compiler warmup affect timing.
 
 | Benchmark | Before | After | Allocations before → after |

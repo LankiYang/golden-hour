@@ -1,3 +1,4 @@
+import { mapProfile } from './map-profiles.js';
 import { createWetGround } from "./cordon-water.js";
 import { SceneLayers } from '../scene-layers.js';
 import { downloadSceneBuffer } from './scene-download.js';
@@ -381,39 +382,36 @@ export async function prepareGltfScene(context) {
   };
   try {
     signal?.throwIfAborted();
-    if (mapData.mapId === 'dust2' && mapData.version === '17') {
+    const profile = mapProfile(mapData.mapId, mapData.version);
+    if (profile.tileYaw) {
       // This bundle kept the source renderer's tile coordinates. Its collision,
       // spawn points and added scenery already use the game's coordinate frame.
       const sourceTiles = gltf.scene.children.filter(node => /^(?:fence_)?tile_/.test(node.name));
       const sourceFrame = new THREE.Group();
-      sourceFrame.name = 'dust2-source-render-frame';
-      sourceFrame.rotation.y = Math.PI / 2;
+      sourceFrame.name = mapData.mapId + '-source-render-frame';
+      sourceFrame.rotation.y = profile.tileYaw;
       sourceFrame.add(...sourceTiles);
       gltf.scene.add(sourceFrame);
     }
     onProgress?.({ stage: 'textures' });
     if (globalThis.GHBoot?.policy?.mobile)
       await limitSceneTextures(gltf.scene, globalThis.GHBoot.policy.textureLimit || 512, globalThis.createImageBitmap, signal);
-    let hemisphere = gltf.scene.userData.ghHemisphere;
-    if (mapData.mapId === 'cordon-halsey' || mapData.mapId === 'cordon-field') {
-      hemisphere ??= { sky: [.73, .83, 1], ground: [.47, .42, .39], intensity: 2.1 };
-    }
-    if (mapData.mapId === 'cordon-halsey') {
-      hemisphere.intensity = .85;
+    const hemisphere = gltf.scene.userData.ghHemisphere ?? profile.hemisphere;
+    if (profile.sun) {
       gltf.scene.traverse(node => {
         if (node.isDirectionalLight) {
-          node.color.setHex(0x90b9ef);
-          node.intensity = .66;
+          node.color.setHex(profile.sun.color);
+          node.intensity = profile.sun.intensity;
         }
       });
-      for (const [x, z, color] of [[-5, 13, 0xffaa55], [6, 3, 0x91caff], [-5, -9, 0xffbd70], [5, -19, 0x91caff]]) {
-        const light = new THREE.PointLight(color, 48, 13);
-        light.position.set(x, 4.5, z);
-        gltf.scene.add(light);
-      }
+    }
+    for (const [x, z, color] of profile.lights ?? []) {
+      const light = new THREE.PointLight(color, 48, 13);
+      light.position.set(x, 4.5, z);
+      gltf.scene.add(light);
     }
     if (hemisphere) gltf.scene.add(new THREE.HemisphereLight(new THREE.Color(...hemisphere.sky),
-      new THREE.Color(...hemisphere.ground), hemisphere.intensity));
+      new THREE.Color(...hemisphere.ground), profile.hemisphere?.intensity ?? hemisphere.intensity));
     const shadowSize = engine.ctx.settings.quality === 'low' || globalThis.GHBoot?.policy?.mobile ? 512 : 1024;
     const paddedMapGeos = new WeakSet();
     gltf.scene.traverse(object => {
@@ -479,7 +477,7 @@ export async function prepareGltfScene(context) {
     onProgress?.({ stage: 'lighting' });
     lighting = prepareMapLighting(gltf.scene, engine, THREE);
     if (!gltf.animations.length) {
-      const trimBatches = ['nuketown', 'dust2'].includes(mapData.mapId);
+      const { trimBatches } = profile;
       const skyName = gltf.scene.userData.ghLighting?.sky;
       gltf.scene.updateMatrixWorld(true);
       gltf.scene.traverse(object => {
@@ -489,7 +487,7 @@ export async function prepareGltfScene(context) {
         }
       });
     }
-    if (mapData.mapId.startsWith("cordon-")) wetGround = createWetGround(THREE, gltf.scene, engine.ctx.gfx);
+    if (profile.wetGround) wetGround = createWetGround(THREE, gltf.scene, engine.ctx.gfx);
     const envTex = lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? engine.gh?.G?.envOut : null);
     let previousTime = performance.now();
     onProgress?.({ stage: 'mount' });
@@ -598,7 +596,7 @@ export async function prepareGltfSceneWith({ engine, mapData, signal }, loadScen
     } finally {
       if (!disposed) {
         root.visible = active.visible;
-        visibility.enforce();
+        visibility.afterCapture();
         scene.background = active.background; scene.fog = active.fog;
         scene.environment = environmentFactory.environment || null;
         scene.onBeforeRender = active.before; gfx.preRender = active.preRender; gfx.onQuality = active.quality;

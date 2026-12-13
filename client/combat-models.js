@@ -1,5 +1,6 @@
 // Optional weapon art loads after boot. Characters keep the native geometry,
 // materials, animation, ragdoll and hit-volume ownership from the game bundle.
+import { MODEL_WEAPONS, WEAPON_CATALOG } from './weapon-catalog.js';
 import { packedBuild, fetchAsset } from './packed-assets.js';
 import { installM200Handling, prepareM200Gun } from './m200-handling.js';
 const models = new URL('../assets/models/', import.meta.url);
@@ -187,6 +188,85 @@ function installM200Scope(GH, vm) {
   };
 }
 
+// The native view cache can contain several builds before optional art arrives.
+// Rebind only the displayed build, including its in-progress animation.
+function replaceCachedViews(GH, id, art, apply) {
+  const { vm, ctx } = GH.debug;
+  const active = vm.id === id ? vm.gun : null;
+  for (const [key, gun] of Object.entries(vm.guns)) {
+    if (gun.id !== id) continue;
+    const build = gun.build ?? art?.build(id) ?? {};
+    if (vm.build && vm.show) {
+      gun.root.removeFromParent();
+      delete vm.guns[key];
+      vm.build([id], { [id]: build });
+    } else apply(gun, build, true);
+  }
+  if (!active || !vm.show) return;
+  vm.show(id, active.build ?? art?.build(id) ?? {});
+  const arsenal = GH.debug.arsenal ?? ctx?.arsenal;
+  if (arsenal?.clip && arsenal.clip === active.clips?.[arsenal.clipName]) {
+    arsenal.clip = vm.gun.clips?.[arsenal.clipName] ?? null;
+    arsenal.clipDur = arsenal.clip?.duration ?? arsenal.clipDur;
+  }
+}
+
+// Prebaked cards may exist without an entry in items. Invalidate all variants
+// for this id only. Defer generating tab icons until the studio is visible.
+function studioRefresh(ctx) {
+  const menus = ctx?.hud?.menus, studio = menus?.studio;
+  if (!studio) return () => {};
+  const pending = new Set();
+  function flush(only) {
+    for (const id of pending) {
+      if (only && id !== only) continue;
+      const icon = studio.icons(id);
+      if (!icon) continue;
+      studio.flat.set(id, icon);
+      const tab = menus.pages?.gunsmith?.querySelector?.(`[data-w="${id}"] img`);
+      if (tab) tab.src = icon.line;
+      pending.delete(id);
+    }
+  }
+  const main = menus._refreshMain;
+  if (main) menus._refreshMain = function(...args) {
+    if (ctx.settings?.primary) flush(ctx.settings.primary);
+    return main.apply(this, args);
+  };
+  const render = menus._gsRender;
+  if (render) menus._gsRender = function(...args) {
+    flush();
+    return render.apply(this, args);
+  };
+  return id => {
+    const matches = key => key === id || key.startsWith(id + '|');
+    for (const [key, item] of studio.items) {
+      if (!matches(key)) continue;
+      studio.pivot.remove(item.holder);
+      studio.items.delete(key);
+    }
+    if (studio.cur && matches(studio.cur)) {
+      studio.cur = studio.prev = studio.sw = studio.sn = null;
+    }
+    for (const cache of [studio.flat, studio.cards]) {
+      // HUD kill feed uses factory(id) synchronously, even before visiting
+      // the studio. Keep its fallback until the replacement icon is ready.
+      for (const key of cache.keys()) {
+        if (cache === studio.flat && key === id) continue;
+        if (matches(key)) cache.delete(key);
+      }
+    }
+    delete studio.shaded[id];
+    pending.add(id);
+    if (menus.page === 'gunsmith') {
+      flush();
+      if (menus.gs?.w === id) menus._gsRender?.(false);
+    } else if (menus.page === 'main' && ctx.settings?.primary === id) {
+      menus._refreshMain?.();
+    }
+  };
+}
+
 function installM200(GH, { scene, scenes = [] }) {
   const { vm, ctx, m200Art } = GH.debug;
   const factory = scene.getObjectByName('M200_Intervention');
@@ -250,7 +330,8 @@ function installM200(GH, { scene, scenes = [] }) {
     gun.anchors.eject?.set(0.037, 0.044, -0.02);
     gun.anchors.eye?.set(...sight.eye);
     gun.anchors.gripR?.position.set(0.014, -0.044, 0.13);
-    gun.anchors.gripL?.position.set(-0.023, -0.022, -0.26);
+    // Keep the animated view rig intact. The world hand sits behind the model's legs.
+    gun.anchors.gripL?.position.set(...(isViewModel ? [-.023, -.022, -.26] : [-.028, -.011, -.177]));
     gun.hip?.pos.set(0.1, -0.16, -0.32);
     gun.adsDist = sight.adsDist;
     if (isViewModel) {
@@ -295,67 +376,14 @@ function installM200(GH, { scene, scenes = [] }) {
   patchBuilder(vm.ctx, 'buildGun');
   if (GH.debug.arsenal) installM200Handling(GH);
   installM200Scope(GH, vm);
-  const activeBuild = vm.id === 'm200' ? vm.gun?.build : null;
-  for (const [key, gun] of Object.entries(vm.guns)) {
-    if (gun.id !== 'm200') continue;
-    const build = gun.build ?? m200Art?.build('m200') ?? {};
-    // A saved M200 primary can enter the cache before this optional model
-    // loads. Rebuild it through the AR animation shell to obtain both arms.
-    if (vm.build && vm.show) {
-      gun.root.removeFromParent();
-      delete vm.guns[key];
-      vm.build(['m200'], { m200: build });
-    } else apply(gun, build, true);
-  }
-  if (activeBuild && vm.show) {
-    vm.show('m200', activeBuild);
-    const arsenal = GH.debug.arsenal;
-    if (arsenal?.clip) {
-      arsenal.clip = vm.gun.clips[arsenal.clipName] ?? null;
-      arsenal.clipDur = arsenal.clip?.duration ?? arsenal.clipDur;
-    }
-  }
   if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
-  if (!studio) return;
-
-  patchBuilder(studio, 'buildGun');
-  const refreshM200Studio = () => {
-    for (const key of studio.items.keys()) {
-      if (!key.startsWith('m200|')) continue;
-      studio.pivot.remove(studio.items.get(key).holder);
-      studio.items.delete(key);
-      studio.flat.delete(key);
-      studio.cards.delete(key);
-    }
-    studio.flat.delete('m200');
-    delete studio.shaded.m200;
-    const icon = studio.icons('m200');
-    if (icon) {
-      studio.flat.set('m200', icon);
-      const tab = menus.pages?.gunsmith?.querySelector?.('[data-w="m200"] img');
-      if (tab) tab.src = icon.line;
-    }
-    if (menus.page === 'gunsmith' && menus.gs?.w === 'm200') menus._gsRender?.(false);
-  };
-  if (menus.page === 'gunsmith') {
-    refreshM200Studio();
-  } else if (typeof menus.go === 'function') {
-    const baseGo = menus.go.bind(menus);
-    let refreshed = false;
-    menus.go = (page, ...rest) => {
-      const result = baseGo(page, ...rest);
-      if (page === 'gunsmith' && !refreshed) {
-        refreshed = true;
-        refreshM200Studio();
-      }
-      return result;
-    };
-  }
+  replaceCachedViews(GH, 'm200', m200Art, apply);
+  if (studio) patchBuilder(studio, 'buildGun');
 }
 
 const CUSTOM_WEAPON_SPECS = {
   rpk: {
-    id: 'rpk', label: 'RPK', file: 'rpk.glb',
+    id: 'rpk', label: 'RPK',
     rootName: 'RPK_74', gunRootName: 'RPK',
     variantScenes: ['RPK_attachments', 'RPK attachments'],
     underbarrelPart: 'Bipod',
@@ -368,10 +396,10 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .041,
     muzzleEnds: { none: -.977, rpkbrake: -.948, rpkquiet: -1.073 },
-    gripR: [.014, -.044, .125], gripL: [-.023, -.022, -.26], hip: [.08, -.14, -.39],
+    gripR: [.014, -.044, .125], gripL: [-.023, -.022, -.26], worldGripL: [-.024, 0, -.256], hip: [.08, -.14, -.39],
   },
   acr: {
-    id: 'acr', label: 'ACR 6.8', file: 'acr.glb',
+    id: 'acr', label: 'ACR 6.8',
     rootName: 'ACR_68', gunRootName: 'ACR 6.8',
     variantScenes: ['ACR_attachments', 'ACR attachments'],
     underbarrelPart: 'Underbarrel',
@@ -388,7 +416,7 @@ const CUSTOM_WEAPON_SPECS = {
     gripR: [.014, -.044, .125], gripL: [-.021, -.005, -.285], hip: [.085, -.135, -.36],
   },
   vector: {
-    id: 'vector', label: 'KRISS Vector .45', file: 'vector.glb',
+    id: 'vector', label: 'KRISS Vector .45',
     rootName: 'KRISS_Vector', gunRootName: 'KRISS Vector .45',
     variantScenes: ['Vector_attachments', 'Vector attachments'],
     underbarrelPart: 'Underbarrel',
@@ -401,10 +429,10 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .014,
     muzzleEnds: { none: -.412, veccomp: -.468, vecquiet: -.572 },
-    gripR: [.014, -.036, .120], gripL: [-.018, -.058, -.245], hip: [.092, -.128, -.32],
+    gripR: [.014, -.036, .120], gripL: [-.018, -.058, -.245], worldGripL: [-.027, -.037, -.162], hip: [.092, -.128, -.32],
   },
   scar: {
-    id: 'scar', label: 'FN SCAR-H', file: 'scar.glb',
+    id: 'scar', label: 'FN SCAR-H',
     rootName: 'SCAR_H', gunRootName: 'FN SCAR-H',
     variantScenes: ['SCAR-H_attachments', 'SCAR-H attachments', 'SCAR_H_attachments'],
     underbarrelPart: 'Underbarrel',
@@ -421,7 +449,7 @@ const CUSTOM_WEAPON_SPECS = {
     gripR: [.014, -.044, .125], gripL: [-.022, -.004, -.295], hip: [.082, -.138, -.37],
   },
   mk14: {
-    id: 'mk14', label: 'Mk 14 EBR', file: 'mk14.glb',
+    id: 'mk14', label: 'Mk 14 EBR',
     rootName: 'MK14_EBR', gunRootName: 'Mk 14 EBR',
     variantScenes: ['Mk14_EBR_attachments', 'Mk14 EBR attachments'],
     underbarrelPart: 'Underbarrel',
@@ -548,7 +576,7 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
     gun.anchors.sight.set(...sight.line);
     gun.anchors.eye?.set(...sight.eye);
     gun.anchors.gripR?.position.set(...spec.gripR);
-    gun.anchors.gripL?.position.set(...spec.gripL);
+    gun.anchors.gripL?.position.set(...(isViewModel ? spec.gripL : spec.worldGripL ?? spec.gripL));
     gun.hip?.pos.set(...spec.hip);
     gun.adsDist = sight.adsDist;
     gun.customOpticPortal = isViewModel ? attachOpticPortal(opticGroup, sight) : null;
@@ -566,64 +594,8 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
   }
   patchBuilder(vm.ctx, 'buildGun');
   if (ctx?.botCtx?.worldGun) patchBuilder(ctx.botCtx, 'worldGun');
-  const activeBuild = vm.id === spec.id ? vm.gun?.build : null;
-  for (const [key, gun] of Object.entries(vm.guns)) {
-    if (gun.id !== spec.id) continue;
-    const build = gun.build ?? rpkArt?.build(spec.id) ?? {};
-    if (vm.build && vm.show) {
-      gun.root.removeFromParent();
-      delete vm.guns[key];
-      vm.build([spec.id], { [spec.id]: build });
-    } else apply(gun, build, true);
-  }
-  if (activeBuild && vm.show) vm.show(spec.id, activeBuild);
-  if (!studio) return;
-  patchBuilder(studio, 'buildGun');
-  const refreshStudio = () => {
-    for (const key of studio.items.keys()) {
-      if (!key.startsWith(`${spec.id}|`)) continue;
-      studio.pivot.remove(studio.items.get(key).holder);
-      studio.items.delete(key);
-      studio.flat.delete(key);
-      studio.cards.delete(key);
-    }
-    for (const key of [...studio.flat.keys()]) {
-      if (key === spec.id || key.startsWith(`${spec.id}|`)) studio.flat.delete(key);
-    }
-    for (const key of [...studio.cards.keys()]) {
-      if (key === spec.id || key.startsWith(`${spec.id}|`)) studio.cards.delete(key);
-    }
-    delete studio.shaded[spec.id];
-    const icon = studio.icons(spec.id);
-    if (icon) {
-      studio.flat.set(spec.id, icon);
-      const tab = menus.pages?.gunsmith?.querySelector?.(`[data-w="${spec.id}"] img`);
-      if (tab) tab.src = icon.line;
-    }
-    if (menus.page === 'gunsmith' && menus.gs?.w === spec.id) menus._gsRender?.(false);
-    if (menus.page === 'main') menus._refreshMain?.();
-  };
-  let refreshed = false;
-  const ensureRefreshed = () => {
-    if (refreshed) return;
-    refreshed = true;
-    refreshStudio();
-  };
-  if (menus.page === 'gunsmith') {
-    ensureRefreshed();
-  } else {
-    if (typeof menus.go === 'function') {
-      const baseGo = menus.go.bind(menus);
-      menus.go = (page, ...rest) => {
-        const result = baseGo(page, ...rest);
-        if (page === 'gunsmith' || page === 'main') ensureRefreshed();
-        return result;
-      };
-    }
-    if (typeof setTimeout === 'function' && menus.page === 'main') {
-      setTimeout(() => { if (menus.page === 'main' || menus.page === 'gunsmith') ensureRefreshed(); }, 180);
-    }
-  }
+  replaceCachedViews(GH, spec.id, rpkArt, apply);
+  if (studio) patchBuilder(studio, 'buildGun');
 }
 
 export function installCombatModels(GH, injected = {}) {
@@ -636,14 +608,59 @@ export function installCombatModels(GH, injected = {}) {
     if (!response.ok) throw Error('Model HTTP ' + response.status);
     return value.parseAsync(await response.arrayBuffer(), models.href);
   }));
-  const report = (name, promise) => promise.then(() => true, error => {
-    console.warn(name + '模型未载入，使用原有外观。', error);
-    return false;
-  });
-  const customEntries = Object.values(CUSTOM_WEAPON_SPECS);
-  GH.combatModels = Promise.all([
-    report('卡宾枪', load('hotel-carbine.glb').then(({scene}) => installCarbine(GH.debug.vm, scene))),
-    report('M200', load('m200.glb').then(asset => installM200(GH, asset))),
-    ...customEntries.map(spec => report(spec.label, load(spec.file).then(asset => installCustomWeapon(GH, asset, spec)))),
-  ]).then(([carbine, m200, rpk, acr, vector, scar, mk14]) => ({ operator: true, carbine, m200, rpk, acr, vector, scar, mk14 }));
+  const refresh = studioRefresh(GH.debug.ctx);
+  const ready = GH.readyWorldModels = new Set();
+  const warm = injected.schedule && scheduleWorldModels(GH, injected.schedule);
+  GH.combatModels = Promise.all(MODEL_WEAPONS.map(async ({ id, short, model }) => {
+    const key = model.key ?? id;
+    try {
+      const asset = await load(model.file);
+      if (model.installer === 'carbine') installCarbine(GH.debug.vm, asset.scene);
+      else if (model.installer === 'm200') installM200(GH, asset);
+      else installCustomWeapon(GH, asset, CUSTOM_WEAPON_SPECS[id]);
+      if (model.installer !== 'carbine') {
+        ready.add(id);
+        warm?.(id);
+        refresh(id);
+      }
+      return [key, true];
+    } catch (error) {
+      console.warn(short + '模型未载入，使用原有外观。', error);
+      return [key, false];
+    }
+  })).then(results => ({ operator: true, ...Object.fromEntries(results) }));
+}
+
+
+// The native world builders memoize geometry on first use. Populate those
+// caches before first contact, without retaining a second set of scene nodes.
+export function scheduleWorldModels(gh, schedule) {
+  const ctx = gh.debug.ctx.botCtx;
+  const queue = new Set();
+  let scheduled = false;
+  function next() {
+    scheduled = false;
+    if (gh.G.state === 'playing') {
+      queue.clear();
+      return;
+    }
+    const id = queue.values().next().value;
+    queue.delete(id);
+    try { ctx.worldGun(id); }
+    catch (error) { console.warn('World model warmup skipped', id, error); }
+    if (queue.size && !scheduled) enqueueNext();
+  }
+  function enqueueNext() {
+    scheduled = true;
+    schedule(next);
+  }
+  function enqueue(id) {
+    if (gh.G.state === 'playing') return;
+    queue.add(id);
+    if (!scheduled) enqueueNext();
+  }
+  // Imported models must use the installed builder, never the placeholder.
+  for (const { id, model } of WEAPON_CATALOG)
+    if (!model || model.installer === 'carbine') enqueue(id);
+  return enqueue;
 }

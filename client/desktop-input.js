@@ -90,13 +90,34 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
   }
   // Native offline play otherwise swallows both lock failures. Use the
   // same event-aware request as multiplayer, including Safari's void API.
-  const nativeLock = input.lock;
+  const nativeLock = input.lock, nativeUnlock = input.unlock;
+  let drag = null, canvasClick = false;
+  // The native game calls lock() with no arguments for both deploy and canvas clicks.
+  canvas.addEventListener("click", (event) => {
+    if (!event.isTrusted || !playing()) return;
+    canvasClick = true;
+    setTimeout(() => { canvasClick = false; }, 0);
+  }, { capture: true });
+  input.unlock = function(...args) {
+    if (drag) {
+      drag.controller.abort();
+      releaseDragAim(input, drag);
+      drag = null;
+    }
+    return nativeUnlock.apply(this, args);
+  };
   const resumeHint = () => gh.debug.ctx.hud.menus?.pages?.pause?.querySelector('[data-act="resume"] em');
   const retryText = "点击重试锁定鼠标 ›";
   input.lock = function(...args) {
     if (globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad")
       return nativeLock?.apply(this, args);
-    if (doc.pointerLockElement === canvas || pending) return;
+    if (drag || pending) return;
+    const resuming = gh.G.state === "paused";
+    const retry = canvasClick && playing();
+    if (doc.pointerLockElement === canvas) {
+      if (resuming) input.onLockChange?.(true);
+      return;
+    }
     input.allowLock = true;
     const attempt = input.lockAttempt = (input.lockAttempt || 0) + 1;
     const controller = pending = new AbortController();
@@ -105,6 +126,22 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
       if (hint?.textContent === retryText) hint.textContent = "›";
     }, () => {
       if (attempt !== input.lockAttempt || !input.allowLock) return;
+      if (((resuming && gh.G.state === "paused") || (retry && playing())) && !doc.hidden && doc.hasFocus()) {
+        clearInputState(input);
+        drag = { controller: new AbortController(), dragActive: true };
+        bindDragAim(input, drag, drag.controller.signal, suspend);
+        // Resume the native simulation without claiming browser pointer ownership.
+        if (resuming) input.onLockChange?.(true);
+        gh.debug.ctx.hud.hint?.(dragHint, 9);
+        return;
+      }
+      // Native deploy calls lock after asynchronous scene loading. Failure
+      // to acquire the first lock is not a loss of an existing lock.
+      if (playing() && !doc.hidden) {
+        clearInputState(input);
+        gh.debug.ctx.hud.hint?.("点击画面锁定鼠标 · Esc 打开战术菜单", 10);
+        return;
+      }
       if (playing()) suspend();
       if (gh.G.state === "paused") {
         const hint = resumeHint();
@@ -135,4 +172,78 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
   canvas.style.userSelect = "none";
   canvas.style.touchAction = "none";
   return { suspend };
+}
+
+
+export const dragHint = "当前窗口未锁定鼠标 · 按住右键拖动瞄准 · Esc 暂停后可重试锁定";
+
+export function bindDragAim(input, state, signal, onCancel) {
+  const opts = { signal: signal };
+  const canvas = input.el;
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!state.dragActive || e.pointerType === "touch") return;
+      state.dragging = true;
+      state.lastPointer = { x: e.clientX, y: e.clientY };
+      state.dragPointer = e.pointerId;
+      canvas.setPointerCapture(e.pointerId);
+    },
+    opts,
+  );
+  canvas.addEventListener(
+    "mousedown",
+    (e) => {
+      if (!state.dragActive) return;
+      e.preventDefault();
+      if (input.handleMouse) input.handleMouse(e, true);
+      else {
+        input.keys.add("Mouse" + e.button);
+        input.down.add("Mouse" + e.button);
+      }
+    },
+    opts,
+  );
+  canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if (state.dragActive && state.dragging && e.pointerId === state.dragPointer) {
+        input.mx += e.clientX - state.lastPointer.x;
+        input.my += e.clientY - state.lastPointer.y;
+        state.lastPointer = { x: e.clientX, y: e.clientY };
+      }
+    },
+    opts,
+  );
+  canvas.addEventListener("pointerup", (e) => {
+    if (e.pointerId === state.dragPointer) releaseDragAim(input, state);
+  }, opts);
+  canvas.addEventListener("mouseup", (e) => {
+    if (!state.dragActive) return;
+    if (input.handleMouse) { input.handleMouse(e, false); return; }
+    const key = "Mouse" + e.button;
+    if (input.keys.delete(key)) input.up.add(key);
+  }, opts);
+  canvas.addEventListener("wheel", (e) => {
+    if (state.dragActive) { e.preventDefault(); input.handleWheel?.(e); }
+  }, { ...opts, passive: false });
+  for (const type of ["pointercancel", "lostpointercapture"])
+    canvas.addEventListener(type, (e) => {
+      if (e.pointerId === state.dragPointer) onCancel();
+    }, opts);
+}
+
+export function releaseDragAim(input, state) {
+  state.dragging = false;
+  state.lastPointer = null;
+  const pointer = state.dragPointer;
+  state.dragPointer = null;
+  if (pointer !== null && pointer !== undefined &&
+      input.el.hasPointerCapture(pointer))
+    input.el.releasePointerCapture(pointer);
+  input.boundInput?.releaseMouse();
+  for (let button = 0; !input.boundInput && button <= 4; button++) {
+    const key = "Mouse" + button;
+    if (input.keys.delete(key)) input.up.add(key);
+  }
 }

@@ -14,14 +14,24 @@
 | 非 API 入口重定向 | 访问 `https://111.170.156.109:8008/` 返回 `307` 重定向至 `https://www.bilibili.com/toy/golden-hour/index.html` |
 | 精确允许来源 | `https://111.170.156.109:8008`、`https://www.bilibilitoy.com`（严禁放开 `*`） |
 | systemd 单元 | `golden-hour.service`（用户 `golden-hour`）与 `golden-hour-stun.service`（UDP `:443`） |
-| 当前活跃 Release | `/opt/golden-hour/releases/field-nuketown-20261213`（2026-12-13 00:10 恢复服务） |
-| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/field-nuketown-20261213/source` |
-| 运行二进制与校验 | `/opt/golden-hour/releases/field-nuketown-20261213/server`（SHA-256 `186976968b129e14b43bcec862a555ac1179e8216e4af46185f6c2e3118e565e`） |
-| 上一可回退备份 | `/opt/golden-hour/backups/pre-field-nuketown-20261213-20261213-000942`（旧版 `player-match-history-20261212-9d7b030`） |
+| 当前活跃 Release | `/opt/golden-hour/releases/perf-save-20261213-1900`（2026-12-13 19:01 切换） |
+| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/perf-save-20261213-1900/source` |
+| 运行二进制与校验 | `/opt/golden-hour/releases/perf-save-20261213-1900/server`（SHA-256 `70c538530379cfdf02f2c0e1abab3d834359bc9aa1a720dc8ab23f78e8e7350b`） |
+| 上一可回退备份 | `/opt/golden-hour/backups/pre-perf-save-20261213-1900-20261213-190124`（旧版 `field-nuketown-20261213`） |
 | TLS 证书与热重载 | 复用本机 `cs2-ip-cert-renew.timer` 每 6 小时续期的 Let's Encrypt 短期纯 IP 证书，经 `/usr/local/bin/cs2-renew-ip-cert.sh` 自动调用 [ops/sync-ip-cert.sh](../ops/sync-ip-cert.sh) 原子同步至 `/etc/golden-hour/tls/111.170.156.109.{crt,key}`；Go 内置 `certutil.Reloader` 零停机热重载 |
 | 管理令牌与封禁库 | `/etc/golden-hour/admin.env`（`0600 root`）；`/var/lib/golden-hour/moderation/bans.json`（持久化 UID/IP 双封） |
 | 构建方式 | 襄阳机未装 Go 编译器，在开发机交叉编译 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`（Go 1.27.4，模块要求 Go 1.26+）后经 `rsync --link-dest` 上传 |
 | 同机共存边界 | 襄阳同机承载 **随时随地CS**（Nginx TCP `:80/:443/:3245`、`cs2-web-perf*`、`cs2-ip-cert-renew.timer`）。运维 Golden Hour 时**严禁修改或重启 CS2 Nginx 与 CS2 服务**；`golden-hour-stun.service` 仅占 UDP `:443`，与 Nginx TCP `:443` 互不冲突 |
+
+### 2026-12-13 发布记录（`perf-save-20261213-1900`）
+
+参阅[本版发布与复现](releases/2026-12-13-perf-save.md)。
+
+B 站 Toy 状态从 `auditing` 变为 `published` 后，19:01 切换到通过测试的 Go 优化版。保留 `GH_CORDON_FIELD=1` 六图组合和身份校验。启用多房间并行计算、大厅列表缓存和按客户端能力选择的紧凑快照。切换时有 23 名玩家和 7 个房间，重启中断了原有对局。第 2 秒公网健康检查通过。
+
+正式服二进制与候选包 SHA-256 一致。公网地图目录与本地验收结果一致。B 站正式页面确认登录身份并显示 4 个公开房间，返回主页可见已同步的成长档案。真实账号未进行结算写入测试。升级、断网重试和跨设备恢复采用隔离存档验证。
+
+如需回退服务端，使用 `./ops/deploy-xiangyang.sh --rollback /opt/golden-hour/backups/pre-perf-save-20261213-1900-20261213-190124`。此操作会重启游戏，目标为 `field-nuketown-20261213`，不回退 Toy 页面或云档。
 
 ### 2026-12-13 发布记录（`field-nuketown-20261213`）
 

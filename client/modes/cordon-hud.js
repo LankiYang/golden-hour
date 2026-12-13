@@ -42,14 +42,6 @@ export function prepareCordonHud(engine, onInteract) {
     event.stopImmediatePropagation();
   };
   ability.addEventListener('pointerdown', use, { signal: events.signal });
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.code === 'KeyE' && !event.repeat) use(event);
-    },
-    { capture: true, signal: events.signal },
-  );
-
   // The native HUD writes the PvP scores during update, so apply the mode's values just afterwards.
   engine.modeHud = () => {
     if (!current) return;
@@ -126,7 +118,7 @@ export function prepareCordonHud(engine, onInteract) {
         ? 'LB'
         : document.body.classList.contains('touch-playing')
           ? '点按'
-          : 'E',
+          : globalThis.GHInput?.keyBindings?.label('interact') || 'H',
     );
     text(
       byId('fu-pct'),

@@ -281,3 +281,14 @@ test('map initialization and cleanup errors release assets and restore native re
     assert.equal(released, 1); assert.equal(environmentReleased, 1);
   }
 });
+
+test("round HUD uses mode capabilities and the player's actual keyboard mapping", async () => {
+  const { introHint, roundRules } = await import("./round-hud.js");
+  const keys = { label: id => ({ forward: "Z", left: "Q", score: "P", interact: "F", reload: "U" })[id] };
+  const hint = id => introHint(roundRules({}, modeAdapter(id)), keys);
+  assert.match(hint("teams"), /ZQSD.*U.*P/);
+  assert.match(hint("defusal"), /<kbd>F<\/kbd> 互动/);
+  assert.match(hint("zombies"), /<kbd>F<\/kbd> 互动/);
+  assert.equal(roundRules({}, modeAdapter("zombies")).finalKill, false);
+  assert.equal(roundRules({}, modeAdapter("defusal")).matchFinished({ modeState: { matchFinished: false } }), false);
+});

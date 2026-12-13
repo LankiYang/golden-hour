@@ -1,23 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoAuthorizeToyIdentity, isLocalDevSession, requireToyIdentity } from "./toy-play-auth.js";
+import { isLocalDevSession, requireToyIdentity } from "./toy-play-auth.js";
 
-test("startup requests Toy authorization once without waiting for game entry", async () => {
-  const calls = [];
-  const account = { isToy: true, onlineIdentityKey: null, state: { authenticated: false } };
-  await autoAuthorizeToyIdentity({
-    account,
-    authorize: async options => {
-      calls.push(options);
-      account.onlineIdentityKey = "toy-user-1";
-      account.state = { authenticated: true };
-      return account.state;
-    },
-  });
-  assert.deepEqual(calls, [{ explicit: false }]);
-});
-
-test("game entry reuses an identity already authorized on this page", async () => {
+test("online entry reuses an identity already authorized on this page", async () => {
   let calls = 0;
   const uid = await requireToyIdentity({
     account: { isToy: true, onlineIdentityKey: "toy-user-1", state: { status: "ready" } },
@@ -27,7 +12,7 @@ test("game entry reuses an identity already authorized on this page", async () =
   assert.equal(calls, 0);
 });
 
-test("game entry waits for the in-flight automatic authorization and cloud restore", async () => {
+test("online entry waits for the in-flight automatic authorization and cloud restore", async () => {
   let calls = 0, finish;
   const account = { isToy: true, onlineIdentityKey: "toy-user-1", state: { status: "authorizing" } };
   const pending = new Promise(resolve => { finish = resolve; });
@@ -46,7 +31,7 @@ test("game entry waits for the in-flight automatic authorization and cloud resto
   assert.equal(await request, "toy-user-1");
 });
 
-test("game entry retries explicit Toy authorization when startup did not finish it", async () => {
+test("online entry requests explicit Toy authorization on demand", async () => {
   const calls = [];
   const account = { isToy: true, onlineIdentityKey: null };
   const uid = await requireToyIdentity({
@@ -61,22 +46,7 @@ test("game entry retries explicit Toy authorization when startup did not finish 
   assert.deepEqual(calls, [{ explicit: true }]);
 });
 
-test("automatic authorization opens one login prompt only when B站 login is required", async () => {
-  let prompts = 0;
-  const account = { isToy: true, onlineIdentityKey: null, state: { authenticated: false } };
-  await autoAuthorizeToyIdentity({
-    account,
-    authorize: async () => ({ authenticated: false, loginRequired: true }),
-    promptLogin: () => { prompts++; },
-  });
-  assert.equal(prompts, 1);
-  account.onlineIdentityKey = "toy-user-1";
-  await autoAuthorizeToyIdentity({ account, authorize: async () => { throw Error("must not repeat"); },
-    promptLogin: () => { prompts++; } });
-  assert.equal(prompts, 1);
-});
-
-test("game entry refuses standalone and denied Toy sessions", async () => {
+test("online entry refuses standalone and denied Toy sessions", async () => {
   let calls = 0;
   await assert.rejects(requireToyIdentity({
     account: { isToy: false, onlineIdentityKey: null },

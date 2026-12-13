@@ -59,11 +59,11 @@ func (h *Hub) fillBots(r *Room) {
 			}
 		}
 		for n < rules.TeamSize && len(r.Players) < rules.Capacity {
-			h.nextID++
+			idNumber := h.nextID.Add(1)
 			names := []string{"隼", "回声", "夜枭", "北极星", "游隼", "猎风", "霜刃", "黑曜", "赤狐", "微光"}
 			name := ""
 			for offset := range names {
-				candidate := "人机 · " + names[(int(h.nextID)+offset)%len(names)]
+				candidate := "人机 · " + names[(int(idNumber)+offset)%len(names)]
 				used := false
 				for _, q := range r.Players {
 					if q.Bot && q.Name == candidate {
@@ -84,7 +84,7 @@ func (h *Hub) fillBots(r *Room) {
 					botSlot++
 				}
 			}
-			p := &Player{ID: h.nextID, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 5}[botSlot%5]}
+			p := &Player{ID: idNumber, Name: name, Team: team, Bot: true, Ready: true, HP: 100, Weapon: [5]int{0, 1, 0, 2, 5}[botSlot%5]}
 			r.Players[p.ID] = p
 			if r.Phase == "live" || r.Phase == "countdown" {
 				// Roster snapshots carry a newly filled bot's complete state. Avoid
@@ -113,20 +113,8 @@ func (w *World) visible(from, to Vec) bool {
 	return length < .01 || w.Ray(from, d.Mul(1/length), length) >= length-.05
 }
 
-func (w *World) nearestNode(pos Vec) int {
-	best, distance := -1, math.MaxFloat64
-	for i, n := range w.Nodes {
-		d := n.Vec().Sub(pos)
-		cost := d.Dot(d)
-		if cost < distance && math.Abs(d.Y) < 1.2 && w.visible(pos.Add(Vec{0, .8, 0}), n.Vec().Add(Vec{0, .8, 0})) {
-			best, distance = i, cost
-		}
-	}
-	return best
-}
-
 // Dijkstra visits only the next closest node. Scratch space is bounded by the
-// navigation graph and reused under the Hub lock, including across rooms.
+// navigation graph and reused within a room, never across concurrent queries.
 // Equal distances still visit the lowest node index, as in the original scan.
 func (w *World) route(from, to Vec) []int {
 	start, goal := w.nearestNode(from), w.nearestNode(to)

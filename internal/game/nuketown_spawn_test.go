@@ -70,3 +70,34 @@ func TestNuketownSpawnExits(t *testing.T) {
 		t.Logf("hill %d: %d dynamic spawns", i, dynamic)
 	}
 }
+
+func TestNuketownWallSlide(t *testing.T) {
+	h := NewHub(Hotel())
+	host, err := h.Join(Hello{Create: true, MapID: "nuketown", ModeID: "tdm"}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.world(h.Rooms[host.Room])
+	// Same tilted ground-floor partition, on the indoor and outdoor sides.
+	for _, tc := range []struct {
+		start Vec
+		sign  float64
+	}{
+		{Vec{-8.427906, .18, -3.369648}, 1}, {Vec{-7.732494, 0, -3.113752}, -1},
+	} {
+		for _, buttons := range []uint8{0, ButtonSprint} {
+			m := Motion{Pos: tc.start, Ground: true}
+			tx, tz := -.345339*tc.sign, .938478*tc.sign
+			in := Input{Forward: 1, Yaw: math.Atan2(-.7*tz-tx, .7*tx-tz), Buttons: buttons}
+			for range 10 {
+				w.Move(&m, in)
+				if w.blocked(m.Pos, 1.8) {
+					t.Fatalf("entered wall at %v", m.Pos)
+				}
+			}
+			if (m.Pos.X-tc.start.X)*tx+(m.Pos.Z-tc.start.Z)*tz < .25 {
+				t.Errorf("stuck at %v from %v", m.Pos, tc.start)
+			}
+		}
+	}
+}

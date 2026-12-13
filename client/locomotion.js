@@ -3,13 +3,13 @@ import { clamp } from "./simulation.js";
 // Match the native player's camera/viewmodel contract in dist/game.js (Fw).
 // The multiplayer movement speed and authority remain in the simulation.
 const NATIVE_SPRINT_SPEED = 6.9;
-export function updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY }) {
+export function updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY, inWater = false }) {
   const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
   p.speed = Math.hypot(p.vel.x, p.vel.z);
   p.moveX = (p.vel.x * cy - p.vel.z * sy) / NATIVE_SPRINT_SPEED;
   p.moveZ = (-p.vel.x * sy - p.vel.z * cy) / NATIVE_SPRINT_SPEED;
   const wasSprinting = p.sprinting;
-  p.inWater = p.ctx.hotel.inPool(p.e.x, p.e.z) && p.e.y < p.ctx.hotel.pool.water - 0.25;
+  p.inWater = inWater;
   p.sprinting = !!sprint && p.speed > 0.6 && p.stance === "stand" &&
     !ars?.blocksSprint() && p.adsK < 0.3 && !p.inWater;
   if (p.sprinting && !wasSprinting) p.ev.sprint++;

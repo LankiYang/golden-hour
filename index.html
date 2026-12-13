@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <link rel="modulepreload" href="./client/bootstrap.js">
-<link rel="modulepreload" href="./client/maps/hotel-baked.js">
+<link rel="modulepreload" href="./client/maps/scene-registry.js">
+<link rel="modulepreload" href="./client/maps/hotel-scene.js">
+<link rel="modulepreload" href="./client/maps/operator-lobby.js">
 <link rel="preload" href="./dist/game.js" as="script" fetchpriority="high">
 <link rel="preload" href="./assets/maps/catalog.json" as="fetch" crossorigin>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -36,7 +38,8 @@
   #hud { text-shadow: var(--ts); transition: opacity .25s; }
   #world { position: absolute; inset: 0; }
   #safe { position: absolute; top: 0; bottom: 0; left: max(0px, calc((100vw - 220vh) / 2)); right: max(0px, calc((100vw - 220vh) / 2)); }
-  #hud.is-clean #safe > :not(#banner) { opacity: 0 !important; transition: opacity .4s; }
+  /* The last server-confirmed hit may arrive during the final replay. */
+  #hud.is-clean #safe > :not(#banner, .hm) { opacity: 0 !important; transition: opacity .4s; }
   #hud.is-board #events, #hud.is-board #cue, #hud.is-board #cross, #hud.is-board #death, #hud.is-board #hint, #hud.is-dead #events { opacity: 0 !important; }
   #events, #cue { transition: opacity .18s; }
   #weapon > *, #vitals { transition: opacity .3s; } #hud.is-dead #weapon > :not(#fu), #hud.is-dead #vitals { opacity: .3; }

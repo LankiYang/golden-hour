@@ -3,6 +3,7 @@ package game
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -21,7 +22,7 @@ func cordonWalkable(w *World, a, b Vec) bool {
 	radius := .46 + .5*math.Max(math.Abs(d.X), math.Abs(d.Z))
 	clear := true
 	w.each((a.X+b.X)*.5, (a.Z+b.Z)*.5, radius, func(box Collider) {
-		if !clear || box.NoMove || box.Max[1] <= .02 || box.Min[1] >= math.Max(a.Y, b.Y)+1.876 {
+		if !clear || box.NoMove || w.standTread(box) || box.Max[1] <= .02 || box.Min[1] >= math.Max(a.Y, b.Y)+1.876 {
 			return
 		}
 		if w.Bounds.MaxX > 30 && box.Max[1] == .15 && box.Min[0] == -21 && box.Max[0] == 9 {
@@ -37,6 +38,19 @@ func cordonWalkable(w *World, a, b Vec) bool {
 			clear = false
 		}
 	})
+	// The enclosing boxes of the bleachers overlap. Check successive
+	// support heights so shortcuts cannot climb over the side or rear.
+	if clear && len(w.stands) > 0 && math.Min(a.X, b.X) < w.stands[0].Max[0]+.32 {
+		last := cordonGround(w, a)
+		steps := max(1, int(math.Ceil(flatDistance(a, b)/.25)))
+		for i := 1; i <= steps; i++ {
+			p := cordonGround(w, a.Add(d.Mul(float64(i)/float64(steps))))
+			if math.Abs(p.Y-last.Y) > .42 || w.blocked(p.Add(Vec{Y: .018}), 1.86) {
+				return false
+			}
+			last = p
+		}
+	}
 	return clear
 }
 
@@ -80,7 +94,10 @@ func cordonModes(mode ModeRegistration) []ModeRegistration {
 }
 
 func loadCordonMaps(root string, fieldOnly bool) ([]MapDefinition, ModeRegistration, error) {
-	files := os.DirFS(filepath.Join(root, ".local", "cordon", "assets"))
+	return loadCordonAssets(os.DirFS(filepath.Join(root, ".local", "cordon", "assets")), os.DirFS(root), fieldOnly)
+}
+
+func loadCordonAssets(files, rulesFS fs.FS, fieldOnly bool) ([]MapDefinition, ModeRegistration, error) {
 	var maps []MapDefinition
 	var err error
 	if fieldOnly {
@@ -91,12 +108,12 @@ func loadCordonMaps(root string, fieldOnly bool) ([]MapDefinition, ModeRegistrat
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(root, "docs", "design", "grayharbor", "balance.json"))
+	data, err := fs.ReadFile(rulesFS, "docs/design/grayharbor/balance.json")
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}
 	for _, m := range maps {
-		prepareCordonRoutes(m.World)
+		prepareCordonRoutes(m.World, m.ID)
 	}
 	var rules coopBalance
 	if err = json.Unmarshal(data, &rules); err != nil {
@@ -116,7 +133,7 @@ func loadCordonMaps(root string, fieldOnly bool) ([]MapDefinition, ModeRegistrat
 	rules.Timing.SetupSeconds = 1.5
 	rules.Combat.PlayerHitGateSeconds = .34
 	rules.Timing.MissionDeadlineSeconds = 86400
-	poseData, err := os.ReadFile(filepath.Join(root, ".local", "cordon", "poses.json"))
+	poseData, err := fs.ReadFile(rulesFS, ".local/cordon/poses.json")
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}

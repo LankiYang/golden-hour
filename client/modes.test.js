@@ -65,3 +65,17 @@ test('hardpoint state presentation distinguishes neutral, ally, enemy, contested
   cleanup();
   assert.equal(engine.modeFrame, prevFrame);
 });
+
+test('native training labels follow map rotation without replacing its result screen', () => {
+  const title = { textContent: '团队死斗 · 暮色酒店' };
+  const pause = {querySelector: key => key === '.kicker' ? title : null};
+  const buildEnd = () => {};
+  const hud = {menus:{pages:{pause},buildEnd},board(){},matchStart(){}};
+  for (const mapName of ['核弹小镇','装卸货场','暮色酒店']) {
+    const release = prepareTeamHud({engine:{ctx:{hud}}, room:{mapName,modeName:'团队死斗',scoreLimit:40}}, {nativeTraining:true});
+    assert.equal(title.textContent,'团队死斗 · '+mapName);
+    assert.equal(hud.menus.buildEnd,buildEnd);
+    release();
+    assert.equal(title.textContent,'团队死斗 · 暮色酒店');
+  }
+});

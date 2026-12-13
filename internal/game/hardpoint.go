@@ -105,12 +105,13 @@ func (*hardpoint) Info() ModeInfo {
 
 func (*hardpoint) Rules() ModeRules {
 	return ModeRules{
-		Capacity:   10,
-		TeamCount:  2,
-		TeamSize:   5,
-		TimeLimit:  hardpointTimeLimit,
-		ScoreLimit: hardpointScoreLimit,
-		BotFill:    true,
+		Capacity:      10,
+		TeamCount:     2,
+		TeamSize:      5,
+		TimeLimit:     hardpointTimeLimit,
+		ScoreLimit:    hardpointScoreLimit,
+		BotFill:       true,
+		ResultSeconds: 4.6, // 2.6s final replay, then at least 2s for the scoreboard.
 	}
 }
 
@@ -293,6 +294,10 @@ func (hp *hardpoint) ChooseSpawn(h *Hub, r *Room, p *Player) (Spawn, bool) {
 }
 
 func (*hardpoint) Active(r *Room) bool { return r.Phase == "live" }
+
+func (hp *hardpoint) onDeploymentReady(elapsed float64) {
+	hp.hillEndsAt += elapsed
+}
 
 func (hp *hardpoint) OnRoundStart(h *Hub, r *Room) {
 	hp.hills = hardpointHillsForMap(*r.Map)

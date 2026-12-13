@@ -8,6 +8,20 @@ New clients announce `hello.sceneSync: true`. At round start the server tracks c
 
 The server waits at most 45 seconds from deployment start and at most 12 more seconds after the first valid acknowledgement, whichever deadline comes first. Disconnects leave the wait set. Late joiners do not extend it. Hardpoint and cooperative timers exclude the loading interval.
 
+## Equipment registry and compatibility
+
+`client/weapon-catalog.js` owns the permanent `wireId`, the build channel and the optional public model for each item. Display order is independent of packet order. Both snapshot byte 58 and cosmetic event byte 8 use the same slot. Saved progress still uses string IDs and the existing attachment bit positions.
+
+| `hello.weaponProtocol` | Supported slots |
+| --- | --- |
+| Missing or 1 | 0–3 |
+| 2 | 0–5 |
+| 3 | 0–9 |
+
+Snapshots for older peers substitute slot 0 for unsupported slots, without changing the shared packet or shot acknowledgements. The legacy `m200Build` and `rpkBuild` fields remain separate. Additional builds use `weaponBuilds[id]`. A live command queues changes until spawn. Patches for different IDs accumulate, and a later patch for the same ID replaces the earlier one. The server publishes one complete loadout per applied batch. A new `welcome` resets the client baseline.
+
+To extend the registry, append a slot and a new supported count to `WEAPON_PROTOCOL_LIMITS`. Keep all published IDs, counts and attachment order intact. Provide the server definition, any custom model adapter and progression data. Run `node tools/sync-weapon-catalog.mjs` and include `internal/game/weapon_catalog_gen.go` with the change. Run `npm test` and `go test ./...`. Toy packaging checks the generated file before writing output. Go builds use the checked-in registry without Node at runtime.
+
 ## Lifecycle and authority
 
 1. Fetch `/api/config` for the endpoint and, in development only, its pinned SHA-256 certificate hash. Before an online join, the browser must call the official B 站 Toy SDK `getUserProfile()` and obtain the SDK account identifier from the returned profile. Prefer an explicit `uid` / `mid` field; current Toy SDK builds expose the stable account value as `toyOpenId`, which is accepted as the SDK UID because it came directly from that profile. No URL parameter, local-storage value, nickname or manually typed UID is accepted.
@@ -204,7 +218,7 @@ Each 64-byte player entry:
 | 52 / 54 | u16 | Respawn / reload remaining milliseconds |
 | 56 | u8 | Team |
 | 57 | u8 | Flags: alive `1`, crouch `2`, grounded `4`, active actor (human, bot, or grace-period AI) `8`, protected `16`, jump held `32`, filler bot `64` |
-| 58 | u8 | Weapon index: ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4`, rpk `5` |
+| 58 | u8 | Weapon slot — ar `0`, smg `1`, shotgun `2`, pistol `3`, m200 `4`, rpk `5`, acr `6`, vector `7`, scar `8`, mk14 `9` |
 | 59 | u8 | Reserved |
 | 60 / 62 | u16 / u16 | Fire cooldown milliseconds / reserved |
 

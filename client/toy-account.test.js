@@ -183,8 +183,11 @@ test("anonymous play and invalid deltas never enter an authenticated ledger", as
   assert.equal(await ledger.record("training", 20), false);
   await ledger.flush();
   assert.equal(toy.calls.writes.length, 0);
-  await Promise.all([ledger.authorize(), ledger.authorize()]);
-  assert.equal(toy.calls.profiles, 1);
+  const activation = ledger.authorize();
+  assert.equal(ledger.authorize(), activation, "concurrent requests share one login");
+  await activation;
+  assert.equal(toy.calls.profiles, 2, "authorize and verify the owner of the returned baseline");
+  assert.equal(toy.calls.reads, 1);
   for (const [mode, delta] of [["training", 0], ["online", -1], ["training", 1.5], ["other", 3]]) {
     assert.equal(await ledger.record(mode, delta), false);
   }
@@ -518,4 +521,86 @@ test("string-form Bilibili logged-out codes still request login", async () => {
   await ledger.authorize();
   assert.equal(ledger.state.loginRequired, true);
   assert.match(ledger.state.message, /请先登录 B站/);
+});
+
+test("guest training stays available when the online login request fails", async () => {
+  const toy = platform(), sdk = toy.sdk(), ledger = account(sdk);
+  sdk.getUserProfile = async () => { throw {type:"not_logged_in"}; };
+  await ledger.prepare();
+  assert.match(ledger.state.message, /单人训练无需登录/);
+  await ledger.authorize();
+  assert.match(ledger.state.message, /单人训练无需登录/);
+  assert.equal(ledger.onlineIdentityKey, null);
+  assert.equal(await ledger.record("training", 3), false);
+  await ledger.flush();
+  assert.equal(toy.calls.writes.length, 0);
+});
+
+test("switching SDK accounts before settlement cannot upload another player's pending progress", async () => {
+  const toy = platform(), disk = storage(), service = toy.sdk("A");
+  const first = account(service, { storage: disk });
+  await first.authorize();
+  const delta = emptyProfile();
+  delta.xp = 1550;
+  delta.kills = delta.weapons.ar.kills = 4;
+  await first.recordProgress(delta);
+  await first.record("online", 4);
+  service.id = "B";
+  await first.flush();
+  assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+  assert.equal(toy.calls.writes.length, 0);
+  assert.equal(first.onlineIdentityKey, null);
+  const restored = account(toy.sdk("A"), { storage: disk });
+  await restored.authorize();
+  assert.equal(restored.state.progress.xp, 1550);
+  await restored.flush();
+  assert.equal(toy.user("A").score, 4);
+});
+
+test("a failed baseline read can be retried from the profile without saving an empty profile", async () => {
+  const toy = platform(), ledger = account(toy.sdk());
+  const original = emptyProfile();
+  original.xp = 4310;
+  toy.user("first").cloud.gh_growth_v1_older = JSON.stringify({ v:1, p:original });
+  toy.faults.read = { code: 503 };
+  await ledger.authorize();
+  toy.faults.read = null;
+  await ledger.retrySync();
+  assert.equal(ledger.state.progress?.xp, 4310);
+  assert.equal(toy.calls.writes.length, 0);
+});
+
+test("a preview missing the work context does not suggest that logging in will restore cloud data", async () => {
+  const toy = platform(), service = toy.sdk();
+  service.getUserProfile = async () => { throw Error("toy id not available on host"); };
+  const ledger = account(service, { window: { location: { pathname: "/toy/preview/example/index.html" } } });
+  await ledger.authorize();
+  assert.equal(ledger.state.missingContext, true);
+  assert.equal(ledger.state.loginRequired, false);
+  assert.equal(ledger.state.authenticated, false);
+  await ledger.flush();
+  assert.equal(toy.calls.reads, 0);
+  assert.equal(toy.calls.writes.length, 0);
+});
+
+test("identity changes during baseline, write confirmation and leaderboard lookup fail closed", async () => {
+  for (const stage of ["baseline", "confirmation", "score"]) {
+    const toy = platform(), sdk = toy.sdk("A"), disk = storage();
+    const original = sdk.getCloudStorage;
+    sdk.getCloudStorage = async () => {
+      if (stage === "baseline" || (stage === "confirmation" && toy.calls.writes.length)) sdk.id = "B";
+      return original();
+    };
+    const ledger = account(sdk, { storage: disk });
+    await ledger.authorize();
+    if (stage !== "baseline") {
+      if (stage === "score") sdk.getMyRank = async () => { sdk.id = "B"; return { ranked: false }; };
+      await ledger.record("online", 8);
+      await ledger.flush();
+    }
+    assert.equal(ledger.onlineIdentityKey, null, stage);
+    assert.equal(ledger.state.sync, "error");
+    assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+    assert.equal(toy.calls.scores.length, 0);
+  }
 });

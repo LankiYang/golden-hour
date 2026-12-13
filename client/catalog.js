@@ -1,3 +1,4 @@
+import { mapProfile } from './maps/map-profiles.js';
 import { apiOrigin } from "./api-config.js";
 import { validGlass, glassCollider } from './glass.js';
 
@@ -74,7 +75,8 @@ export async function loadMapData(origin, pageURL, mapId, version, fetcher = glo
   const url = new URL(`/api/maps/${mapId}`, approved);
   url.searchParams.set("v", version);
   // Local v17 keeps its scene URL, but its collision overlay can be rebuilt.
-  if (mapId === "dust2" && version === "17") url.searchParams.set("floor", "2");
+  const { floorRevision } = mapProfile(mapId, version);
+  if (floorRevision) url.searchParams.set("floor", floorRevision);
   const response = await fetcher(url, { credentials: "omit", cache: "force-cache", signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw Error("地图碰撞数据暂不可用。");
   return validateMapData(await response.json(), mapId, version);

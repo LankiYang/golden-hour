@@ -382,3 +382,68 @@ test('M200 optics maintain camera near-plane eye relief and crossfade ocular por
     globalThis.document = prevDoc;
   }
 });
+
+test('one model failure does not shift or cancel other installation results', async t => {
+  const GH = { debug: { vm: { ctx: { buildGun: () => ({ id: 'smg' }) }, guns: {} } } };
+  const part = { clone: () => ({ clone: part.clone }) };
+  const warn = t.mock.method(console, 'warn', () => {});
+  installCombatModels(GH, { load(name) {
+    if (name === 'acr.glb') throw Error('missing optional art');
+    if (name === 'vector.glb') return Promise.reject(Error('offline'));
+    if (name === 'rpk.glb') return customAsset('RPK_74', 'RPK attachments');
+    if (name === 'scar.glb') return customAsset('SCAR_H', 'SCAR-H attachments');
+    if (name === 'mk14.glb') return customAsset('MK14_EBR', 'Mk14 EBR attachments');
+    return { scene: { getObjectByName: () => part } };
+  } });
+  assert.deepEqual(await GH.combatModels, {
+    operator: true, carbine: true, m200: true, rpk: true, acr: false, vector: false, scar: true, mk14: true,
+  });
+  assert.equal(warn.mock.callCount(), 2);
+});
+
+test('late M200 replaces prebaked cards without visiting the studio and keeps the HUD fallback', async () => {
+  const fallback = { line: 'old' }, next = { line: 'new' };
+  const studio = {
+    items: new Map(), cards: new Map([['m200|saved', 1], ['ar|saved', 2]]),
+    flat: new Map([['m200', fallback], ['m200|saved', fallback]]), shaded: { m200: 1 },
+    buildGun() {}, icons() { return next; },
+  };
+  const menus = { studio, page: 'end', _refreshMain() {} };
+  const GH = { debug: { ctx: { hud: { menus }, settings: { primary: 'm200' } },
+    vm: { guns: {}, ctx: { buildGun() {} } } } };
+  const part = { clone() { return this; } };
+  installCombatModels(GH, { load: async name => ({
+    scene: name === 'm200.glb' ? new Group() : { getObjectByName: () => part },
+  }) });
+  await GH.combatModels;
+  assert.equal(studio.cards.has('m200|saved'), false);
+  assert.equal(studio.cards.get('ar|saved'), 2);
+  assert.equal(studio.flat.has('m200|saved'), false);
+  assert.equal(studio.flat.get('m200'), fallback);
+  menus.page = 'main';
+  menus._refreshMain();
+  assert.equal(studio.flat.get('m200'), next);
+});
+
+test('world model warmup runs once per frame, skips placeholders and stops for live play', async () => {
+  const { scheduleWorldModels } = await import('./combat-models.js');
+  const frames = [], built = [];
+  const gh = { G: { state: 'menu' }, debug: { ctx: { botCtx: { worldGun: id => built.push(id) } } } };
+  const enqueue = scheduleWorldModels(gh, cb => frames.push(cb));
+  while (frames.length) {
+    const count = built.length;
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(built.length, count + 1);
+  }
+  assert.ok(built.includes('smg'));
+  assert.ok(!built.includes('m200'));
+  enqueue('m200'); enqueue('m200'); enqueue('rpk');
+  frames.shift()();
+  assert.equal(built.at(-1), 'm200');
+  gh.G.state = 'playing';
+  frames.shift()();
+  enqueue('acr');
+  assert.equal(frames.length, 0);
+  assert.ok(!built.includes('rpk'));
+});

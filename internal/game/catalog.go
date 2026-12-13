@@ -67,6 +67,7 @@ type ModeInfo struct {
 }
 
 type ModeRules struct {
+	ResultSeconds float64 `json:"-"`
 	// Capacity and TeamCount are bounded by the current 10-player binary snapshot.
 	Capacity   int     `json:"capacity"`
 	TeamCount  int     `json:"teamCount"`
@@ -343,11 +344,14 @@ func bundledCatalog(world *World, extraMaps []MapDefinition, extraModes []ModeRe
 			definitions[i].World = world
 		}
 	}
-	modes := []ModeRegistration{
+	return NewCatalog(append(definitions, extraMaps...), append(teamModes(), extraModes...), defaultMap, defaultMode)
+}
+
+func teamModes() []ModeRegistration {
+	return []ModeRegistration{
 		{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }},
 		{Info: (*hardpoint).Info(nil), New: func() ModeRuntime { return &hardpoint{} }},
 	}
-	return NewCatalog(append(definitions, extraMaps...), append(modes, extraModes...), defaultMap, defaultMode)
 }
 
 type TeamDeathmatch struct{}

@@ -573,3 +573,18 @@ test("Toy startup defers loadout sanitization until cloud authorization complete
   assert.equal(savedLoadout.builds.ar.optic, "prism");
   assert.equal(savedLoadout.builds.ar.muzzle, "suppressor");
 });
+
+test('fast combat unlock checks match the visible challenge status for every attachment', async () => {
+  const { unlockedAttachmentSet, weaponAttachmentStatus, weaponChallengeCatalog } = await import('./rpk-challenges.js');
+  const catalog = weaponChallengeCatalog().attachments;
+  for (const count of [0, 1, 3, 8, 20, 35, 75, 150, 500]) {
+    const p = emptyProfile();
+    p.wins = count % 5;
+    p.allAttachmentsUnlocked = count === 1;
+    p.unlockedAttachments = { ar: [Object.keys(catalog.ar)[0]] };
+    for (const stats of Object.values(p.weapons)) for (const key of Object.keys(stats)) stats[key] = count;
+    const fast = unlockedAttachmentSet(p);
+    for (const [weapon, table] of Object.entries(catalog)) for (const id of Object.keys(table))
+      assert.equal(fast.has(weapon + ':' + id), weaponAttachmentStatus(p, weapon, id).done, weapon + ':' + id);
+  }
+});

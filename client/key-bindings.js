@@ -13,7 +13,7 @@ export const KEY_ACTIONS = [
   { id: "dive", label: "趴下／飞扑", group: "移动", code: "KeyX", defaults: ["KeyX", "KeyZ"], training: true },
   { id: "fire", label: "开火", group: "战斗", code: "Mouse0", defaults: ["Mouse0"] },
   { id: "ads", label: "瞄准", group: "战斗", code: "Mouse1", defaults: ["Mouse2", "Mouse1"] },
-  { id: "interact", label: "爆破互动", group: "战斗", code: "KeyH", defaults: ["KeyH"] },
+  { id: "interact", label: "模式互动", group: "战斗", code: "KeyH", defaults: ["KeyH"] },
   { id: "reload", label: "换弹", group: "战斗", code: "KeyR", defaults: ["KeyR"] },
   { id: "melee", label: "近战", group: "战斗", code: "KeyV", defaults: ["KeyV", "KeyF", "Mouse3", "Mouse4"] },
   { id: "grenade", label: "投掷手雷", group: "战斗", code: "KeyG", defaults: ["KeyG", "KeyQ"], training: true },

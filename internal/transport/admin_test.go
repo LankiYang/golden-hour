@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -75,5 +76,24 @@ func TestAdmissionLimitsActiveIPConnectionsAndAttempts(t *testing.T) {
 	}
 	for _, release := range releases {
 		release()
+	}
+}
+
+func TestPrivatePerformanceReport(t *testing.T) {
+	h := adminHub()
+	s := New(h, Config{Root: "../..", AdminToken: "metrics-test", TLS: &tls.Config{}})
+	for _, auth := range []bool{false, true} {
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/performance", nil)
+		if auth {
+			req.Header.Set("Authorization", "Bearer metrics-test")
+		}
+		rec := httptest.NewRecorder()
+		s.TCP.Handler.ServeHTTP(rec, req)
+		if !auth && rec.Code != http.StatusUnauthorized {
+			t.Fatal(rec.Code)
+		}
+		if auth && (rec.Code != 200 || !strings.Contains(rec.Body.String(), "p99Ms")) {
+			t.Fatal(rec.Code, rec.Body)
+		}
 	}
 }

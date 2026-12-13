@@ -33,6 +33,16 @@ const hall=async p=>{await p.evaluate(()=>GH.debug.ctx.hud.menus._act('online'))
 const live=async p=>p.waitForFunction(()=>GH.G.state==='playing'&&GH.debug.match.state==='live'&&document.querySelector('#match-loading').hidden,null,{timeout:60000});
 const leave=async p=>{await p.evaluate(()=>GH.debug.ctx.hud.menus._act('online-leave'));await p.waitForFunction(()=>!document.body.classList.contains('online-session'));};
 const control=async value=>{const r=await fetch('http://127.0.0.1:18096/control',{method:'POST',body:JSON.stringify(value)});assert.equal(r.status,200,await r.clone().text());return r.json();};
+async function checkHotel(page, active) {
+ const state = await page.evaluate(() => {
+  const { hotel, physics } = GH.debug;
+  // The menu starts empty. After one hotel match the static CPU data can
+  // remain cached, but no other scene should run its updates or simulate props.
+  return { updates: hotel.update.length > 0, props: physics.props.length > 0,
+    pool: Number.isFinite(hotel.pool.water) };
+ });
+ assert.deepEqual(state, { updates: active, props: active, pool: active });
+}
 async function create(p,map) {await hall(p);await p.locator('#online-map [data-map="'+map+'"]').click();await p.locator('#online-create').click();await p.waitForFunction(()=>!document.querySelector('#online-room').hidden&&!document.querySelector('#online-next').disabled,null,{timeout:30000});return room(p);}
 async function join(p,id) {await hall(p);await p.locator('#online-list [data-act="online-room:'+id+'"]').click({timeout:20000});await p.waitForFunction(id=>qa.events.findLast(e=>e.type==='room')?.room===id,id,{timeout:30000});}
 try {
@@ -43,6 +53,15 @@ try {
  const tdmMaps = online.maps.filter(map=>map.modes.includes('tdm')).map(map=>map.id);
  assert.ok(tdmMaps.includes('hotel'));
  const host=await open('A'),guest=await open('B',true);
+ for (const p of [host,guest]) {
+  const cold = await p.evaluate(() => ({
+   hotel: !!GH.debug.hotel.staticRoot, collisions: GH.debug.world.cols.length,
+   assets: performance.getEntriesByType('resource').filter(r => /\/maps\/hotel\/[^/]+\/(world.json|scene.glb)/.test(r.name)).length,
+  }));
+  assert.deepEqual(cold,{hotel:false,collisions:0,assets:0});
+ }
+ const checkScenes = active => Promise.all([host, guest].map(page => checkHotel(page, active)));
+ await checkScenes(false);
  for(const map of tdmMaps){
   const r=await create(host,map);assert.equal(r.phase,'lobby');assert.equal(r.players.length,10);
   assert.equal(await host.evaluate(()=>GH.G.state),'menu');
@@ -50,6 +69,7 @@ try {
   await guest.evaluate(()=>qa.net.send({type:'start'}));await guest.waitForTimeout(150);assert.equal((await room(host)).phase,'lobby');
   const before=await profile(host);
   await host.locator('#online-next').click();await Promise.all([live(host),live(guest)]);
+  await checkScenes(r.clientScene === 'hotel');
   const visual=await host.evaluate(()=>({weapon:GH.debug.ctx.vm.id, meshes:GH.debug.gfx.renderer.info.render.triangles,state:GH.G.state,page:GH.debug.ctx.hud.menus.page}));
   assert.ok(visual.meshes>100);assert.equal(visual.state,'playing');
   await host.screenshot({path:'.local/integration/'+map+'.png'});
@@ -60,12 +80,13 @@ try {
   const endCount=await host.evaluate(()=>qa.end);await host.waitForTimeout(300);assert.equal(await host.evaluate(()=>qa.end),endCount);
   report.maps.push({map,visual,matches:after.matches});
   await leave(guest);await leave(host);
+  await checkScenes(false);
  }
  await host.evaluate(()=>GH.debug.ctx.hud.menus._act('training'));
  await host.waitForFunction(maps=>
   maps.every(id=>document.querySelector('#training-map [data-map="'+id+'"]')),
   training.maps.map(map=>map.id));
- report.checks.push('TDM and training maps from the active catalogs','host-only start and first-person deployment','one final match award, no intermediate award','real Go server mixed browser transport');
+ report.checks.push('lazy hotel boot, activation and suspension on both clients','TDM and training maps from the active catalogs','host-only start and first-person deployment','one final match award, no intermediate award','real Go server mixed browser transport');
  assert.deepEqual(report.errors,[]);report.ok=true;
 } catch(e){report.failure=String(e);for(const p of pages){report.diagnostics??=[];report.diagnostics.push(await p.evaluate(()=>({state:GH?.G.state,page:GH?.debug.ctx.hud.menus.page,events:qa.events.slice(-4).map(({resume,...event})=>event)})).catch(String));}throw e;}
 finally{await fs.writeFile('.local/integration/flows.json',JSON.stringify(report,null,2));await browser.close();}

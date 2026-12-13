@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"sync/atomic"
 
 	"github.com/LankiYang/golden-hour/internal/game"
 )
@@ -27,14 +28,8 @@ func encodeCosmeticEvent(event game.Event) []byte {
 	if !ok {
 		return nil
 	}
-	weaponIndex := -1
-	for i, candidate := range game.Weapons {
-		if candidate.ID == weapon {
-			weaponIndex = i
-			break
-		}
-	}
-	if weaponIndex < 0 {
+	weaponIndex, ok := game.WeaponWireID(weapon)
+	if !ok {
 		return nil
 	}
 	values := [6]float64{}
@@ -49,7 +44,7 @@ func encodeCosmeticEvent(event game.Event) []byte {
 	binary.LittleEndian.PutUint16(packet, 0x4748)
 	packet[2], packet[3] = 1, 3
 	binary.LittleEndian.PutUint32(packet[4:], id)
-	packet[8] = byte(weaponIndex)
+	packet[8] = weaponIndex
 	for i, value := range values {
 		binary.LittleEndian.PutUint32(packet[12+i*4:], math.Float32bits(float32(value)))
 	}
@@ -117,4 +112,34 @@ func nextOutbound(ctx context.Context, events <-chan queuedEvent, snapshots <-ch
 	case effect := <-effects:
 		return effect, nil, true
 	}
+}
+
+// One producer per peer (its room). Replacing a pending snapshot is
+// intentional local backpressure, not a measurement of network packet loss.
+type snapshotStats struct {
+	offered  atomic.Uint64
+	replaced atomic.Uint64
+	skipped  atomic.Uint64
+}
+
+func (s *snapshotStats) enqueue(ch chan []byte, data []byte) {
+	s.offered.Add(1)
+	select {
+	case ch <- data:
+		return
+	default:
+	}
+	select {
+	case <-ch:
+		s.replaced.Add(1)
+	default:
+	}
+	select {
+	case ch <- data:
+	default:
+		s.skipped.Add(1)
+	}
+}
+func (s *snapshotStats) report() game.Event {
+	return game.Event{"offered": s.offered.Load(), "replaced": s.replaced.Load(), "skipped": s.skipped.Load()}
 }

@@ -377,8 +377,8 @@ body.compact-menu #ui #pg-touch-layout {
 .touch-bar-select {
   flex: 1 1 92px;
   min-width: 82px;
-  min-height: 36px !important;
-  height: 36px;
+  min-height: 44px !important;
+  height: 44px;
   padding: 4px 6px;
   color: #fff;
   background: rgba(255, 255, 255, .08);
@@ -387,9 +387,10 @@ body.compact-menu #ui #pg-touch-layout {
   font: 600 13px/1.2 inherit;
 }
 .touch-bar-btn {
+  min-width: 44px;
   flex: 0 0 auto;
-  min-height: 36px !important;
-  height: 36px;
+  min-height: 44px !important;
+  height: 44px;
   padding: 4px 10px !important;
   font-size: 12px !important;
   letter-spacing: 0 !important;

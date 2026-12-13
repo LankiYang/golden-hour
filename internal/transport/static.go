@@ -65,10 +65,13 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{
+	publicAssets := []string{
 		"first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp",
-		"models/hotel-carbine.glb", "models/m200.glb", "models/rpk.glb", "models/acr.glb", "models/vector.glb", "models/scar.glb", "models/mk14.glb",
-	} {
+	}
+	for _, model := range game.WeaponModelFiles() {
+		publicAssets = append(publicAssets, "models/"+model)
+	}
+	for _, name := range publicAssets {
 		if data, err := os.ReadFile(filepath.Join(root, "assets", filepath.FromSlash(name))); err == nil {
 			files["assets/"+name] = data
 		}
@@ -260,6 +263,33 @@ func loadCoopStatic(root string, files map[string][]byte, definition game.MapDef
 			files[prefix+name] = data
 		}
 		return data, err
+	}
+	if definition.ID == "cordon-field" && prefix == "assets/maps/cordon-field/1/" {
+		// Extend only the browser catalog, never the authoritative mode list.
+		for _, name := range []string{"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt"} {
+			data, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil {
+				return err
+			}
+			files[name] = data
+		}
+		const name = "assets/maps/catalog.json"
+		var registry map[string]json.RawMessage
+		if err := json.Unmarshal(files[name], &registry); err != nil {
+			return err
+		}
+		var maps []json.RawMessage
+		if err := json.Unmarshal(registry["maps"], &maps); err != nil {
+			return err
+		}
+		var solo struct{ Field, Profiles json.RawMessage }
+		if err := json.Unmarshal(assets.SoloCatalog, &solo); err != nil {
+			return err
+		}
+		maps = append(maps, solo.Field)
+		registry["training"] = solo.Profiles
+		registry["maps"], _ = json.Marshal(maps)
+		files[name], _ = json.Marshal(registry)
 	}
 	for _, name := range []string{"scene.glb", "actors.json"} {
 		if _, err := read(name); err != nil {

@@ -120,7 +120,9 @@ func (w *World) withGlass(changed func(Event)) *World {
 		box.pane = pane
 		out.Colliders = append(out.Colliders, box)
 	}
-	out.Build()
+	out.revision = w.revision
+	out.navOrder = w.navOrder
+	out.buildGrid()
 	return out
 }
 func (p *glassPane) alive(i int) bool { return p.missing[i/8]&(1<<uint(i%8)) == 0 }

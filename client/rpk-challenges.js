@@ -435,11 +435,22 @@ export function computeEarnedUnlocks(profile, { includeLegacyV1 = false, loadout
   return { unlockedWeapons, unlockedAttachments };
 }
 
-function unlockedAttachmentSet(profile) {
+// Precompute numeric requirements once. Kill notifications only need a boolean,
+// not localized labels and progress bars for every attachment in the game.
+const attachmentChecks = Object.entries(ATTACHMENTS).map(([weapon, table]) => ({
+  weapon, legacy: LEGACY_ENTITLED_WEAPONS.has(weapon),
+  checks: Object.entries(table).map(([id, entry]) => ({ id, token: weapon + ":" + id, need: Object.entries(entry.need) })),
+}));
+export function unlockedAttachmentSet(profile) {
   const out = new Set();
-  for (const [weapon, table] of Object.entries(ATTACHMENTS)) {
-    for (const id of Object.keys(table)) {
-      if (attachmentStatus(profile, weapon, id).done) out.add(`${weapon}:${id}`);
+  for (const { weapon, legacy, checks } of attachmentChecks) {
+    const archived = profile?.unlockedAttachments?.[weapon];
+    const granted = profile?.allAttachmentsUnlocked === true && legacy;
+    const stats = metrics(profile, weapon);
+    for (const { id, token, need } of checks) {
+      if (granted || (Array.isArray(archived) && archived.includes(id)) ||
+          need.every(([key, amount]) => ((key === "wins" ? profile?.wins : stats[key]) ?? 0) >= amount))
+        out.add(token);
     }
   }
   return out;

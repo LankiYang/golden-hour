@@ -1,3 +1,4 @@
+import { mapProfile } from '../maps/map-profiles.js';
 import { batchInfected } from "./cordon-surface.js";
 import { prepareCordonHud } from "./cordon-hud.js";
 import { bindCordonMotion } from "./cordon-motion.js";
@@ -31,7 +32,7 @@ async function loadRigs({ mapData, signal, onProgress }, low) {
   onProgress?.({ stage: 'actors' });
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const rigs = kinds.map(() => ({}));
-  const cordon = mapData.mapId.startsWith('cordon-');
+  const cordon = mapProfile(mapData.mapId, mapData.version).actorSet === 'cordon';
   const levels = kind => cordon ? (!low && manifest[kind]?.[1] ? [3,2,1] : [3,2]) : low ? [3] : [3,2];
   const tasks = kinds.flatMap((kind, index) => levels(kind).map(async lod => {
     const entry = manifest[kind]?.[lod];
@@ -58,7 +59,7 @@ async function loadRigs({ mapData, signal, onProgress }, low) {
     });
   }));
   const props = {};
-  if (mapData.mapId.startsWith('cordon-')) {
+  if (cordon) {
     for (const kind of ['drone', 'med', 'ammo']) {
       tasks.push((async () => {
         const entry = manifest.props?.[kind];
@@ -439,13 +440,6 @@ function prepareHud({ engine, room }, onInteract) {
   const progress = block.querySelector('progress');
   const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   let refreshedAt = -1, rendered = null;
-  const keys = new AbortController();
-  window.addEventListener('keydown', event => {
-    if (event.code === 'KeyE' && !event.repeat && !interact.hidden && onInteract()) {
-      event.stopImmediatePropagation();
-      event.preventDefault();
-    }
-  }, { capture: true, signal: keys.signal });
   return {
     marker,
     render(state, now, cue) {
@@ -472,13 +466,12 @@ function prepareHud({ engine, room }, onInteract) {
       if (!interact.hidden) {
         const action = self.acting || self.interaction;
         interact.disabled = !!self.acting;
-        const key = globalThis.GHInput?.effective === 'gamepad' ? 'LB  ·  ' : document.body.classList.contains('touch-playing') ? '' : 'E  ·  ';
+        const key = globalThis.GHInput?.effective === 'gamepad' ? 'LB  ·  ' : document.body.classList.contains('touch-playing') ? '' : (globalThis.GHInput?.keyBindings?.label('interact') || 'H') + '  ·  ';
         setText(interact, self.acting ? `${places[action] || action} · ${Math.max(.1, self.actionRemaining - since).toFixed(1)} 秒`
           : `${key}${places[action] || action}`);
       }
     },
     dispose() {
-      keys.abort();
       hud.matchStart = beforeStart;
       menus.buildEnd = beforeEnd;
       cleanup();
@@ -506,11 +499,12 @@ export async function prepareZombies(context) {
     if (assets.props.drone) supplies = createSupplies(engine, assets, mapData.mapId);
     const markerPosition = new assets.THREE.Vector3();
     const projected = new assets.THREE.Vector3();
-    hud = prepareHud(context, () => {
+    const interact = () => {
       if (engine.gh.G.state !== 'playing' || !state?.self?.interaction || state.self.acting) return false;
       engine.net.send({ type: 'coop-interact' }).catch(() => {});
       return true;
-    });
+    };
+    hud = prepareHud(context, interact);
     engine.net.addEventListener('event', ({ detail: event }) => {
       if (event.type === 'coop-state' && event.round === engine.room?.round) state = { ...event, received: performance.now() / 1000 };
       if (event.type === 'coop-cue' && event.round === engine.room?.round) cue = { ...event, until: performance.now() / 1000 + event.seconds + 1 };
@@ -520,15 +514,6 @@ export async function prepareZombies(context) {
       }
       if (event.type !== 'zombie-hit' || !engine.roundStarted || engine.phase !== 'live') return;
       actors.hit(event);
-      const point = new assets.THREE.Vector3(...event.point);
-      const dir = new assets.THREE.Vector3(...event.dir).normalize();
-      engine.ctx.fx?.impact?.('flesh', point, dir.clone().negate());
-      engine.ctx.fx?.bodyHit?.(point, dir, event.kill, event.head);
-      engine.ctx.audio.impact?.('flesh', point);
-      if (event.attacker === engine.net.id) {
-        engine.ctx.hud.hit(event.head, event.kill, false);
-        if (event.weapon === 'melee') engine.ctx.audio.foley?.('melee_hit');
-      }
     }, { signal: events.signal });
     let gamepadHeld = false;
     engine.modeFrame = dt => {
@@ -539,8 +524,8 @@ export async function prepareZombies(context) {
       hud.render(state, time, cue && cue.until > time ? cue : null);
       const pad = globalThis.GHInput?.effective === 'gamepad' ? navigator.getGamepads?.()?.find(device => device?.connected) : null;
       const pressed = !!pad?.buttons[4]?.pressed;
-      if (pressed && !gamepadHeld && playing && state?.self?.interaction && !state.self.acting && globalThis.GHInput?.effective === 'gamepad')
-        engine.net.send({ type: 'coop-interact' }).catch(() => {});
+      const keyPressed = engine.input.down.has('KeyH') || engine.input.touchDown.has('KeyH');
+      if (playing && (keyPressed || (pressed && !gamepadHeld))) interact();
       gamepadHeld = pressed;
       const point = playing && (state?.relay?.point || mapData.anchors?.[state?.self?.point]?.[0]);
       const coords = Array.isArray(point) ? point : point ? [point.x, point.y, point.z] : null;
@@ -569,6 +554,39 @@ export async function prepareZombies(context) {
   }
 }
 
+function createRain(THREE, weather) {
+  const rainGeo = new THREE.BufferGeometry();
+  const drops = new Float32Array(600 * 6);
+  for (let i = 0; i < drops.length; i += 6) {
+    drops[i] = Math.random() * 26 - 13;
+    drops[i+1] = Math.random() * 15;
+    drops[i+2] = Math.random() * 26 - 13;
+    drops[i+3] = drops[i] + .035;
+    drops[i+4] = drops[i+1] - .32;
+    drops[i+5] = drops[i+2];
+  }
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(drops, 3));
+  const rainMat = new THREE.LineBasicMaterial({ color: 0xbbddff, transparent: true, opacity: .23, depthWrite: false });
+  const rain = new THREE.LineSegments(rainGeo, rainMat);
+  rain.frustumCulled = false;
+  weather.add(rain);
+  return {
+    update(camera, dt) {
+      rain.position.set(camera.position.x, camera.position.y - 3, camera.position.z);
+      for (let i = 1; i < drops.length; i += 6) {
+        drops[i] = (drops[i] + 15 - Math.min(dt, .1) * 14) % 15;
+        drops[i+3] = drops[i] - .32;
+      }
+      rainGeo.attributes.position.needsUpdate = true;
+    },
+    dispose() {
+      rain.removeFromParent();
+      rainGeo.dispose();
+      rainMat.dispose();
+    },
+  };
+}
+
 function createSupplies(engine, { THREE, props }, mapId) {
   const root = new THREE.Group();
   const markerGeo = new THREE.OctahedronGeometry(.17);
@@ -589,21 +607,7 @@ function createSupplies(engine, { THREE, props }, mapId) {
   };
   window.addEventListener('keydown', toggleTorch);
   weather.add(markers);
-  const rainGeo = new THREE.BufferGeometry();
-  const drops = new Float32Array(600 * 6);
-  for (let i = 0; i < drops.length; i += 6) {
-    drops[i] = Math.random() * 26 - 13;
-    drops[i+1] = Math.random() * 15;
-    drops[i+2] = Math.random() * 26 - 13;
-    drops[i+3] = drops[i] + .035;
-    drops[i+4] = drops[i+1] - .32;
-    drops[i+5] = drops[i+2];
-  }
-  rainGeo.setAttribute('position', new THREE.BufferAttribute(drops, 3));
-  const rainMat = new THREE.LineBasicMaterial({ color: 0xbbddff, transparent: true, opacity: .23, depthWrite: false });
-  const rain = new THREE.LineSegments(rainGeo, rainMat);
-  rain.frustumCulled = false;
-  if (mapId === 'cordon-halsey') weather.add(rain);
+  const rain = mapProfile(mapId).rain ? createRain(THREE, weather) : null;
   engine.ctx.gfx.scene.add(weather);
   engine.sceneLayers?.share(weather);
   const ring = new THREE.Mesh(new THREE.RingGeometry(2.9, 3, 64),
@@ -693,12 +697,7 @@ function createSupplies(engine, { THREE, props }, mapId) {
       }
       lastFlight = flight;
       const camera = engine.ctx.gfx.camera;
-      rain.position.set(camera.position.x, camera.position.y - 3, camera.position.z);
-      for (let i = 1; i < drops.length; i += 6) {
-        drops[i] = (drops[i] + 15 - Math.min(dt, .1) * 14) % 15;
-        drops[i+3] = drops[i] - .32;
-      }
-      rainGeo.attributes.position.needsUpdate = true;
+      rain?.update(camera, dt);
       radar.update(state, engine.lastSnapshot?.zombies || [], camera.position, drone.position);
       markers.count = 0;
       for (const enemy of engine.lastSnapshot?.zombies || []) {
@@ -739,8 +738,7 @@ function createSupplies(engine, { THREE, props }, mapId) {
       markers.dispose();
       markerGeo.dispose();
       markerMat.dispose();
-      rainGeo.dispose();
-      rainMat.dispose();
+      rain?.dispose();
       ring.geometry.dispose();
       ring.material.dispose();
       beam.dispose();

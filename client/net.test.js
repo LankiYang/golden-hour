@@ -246,10 +246,10 @@ test("quick welcome pins reconnect to the accepted room; expired resume cannot r
   assert.equal(connection.hello.create, false);
   assert.equal(connection.hello.room, "ABCD1234");
   assert.equal(connection.hello.resume, "test-session");
-  await assert.rejects(connection.connect(connection.hello, config), error => error.application && /过期/.test(error.message));
+  await assert.rejects(connection.connect(connection.hello, { ...config, compactSnapshots: true }), error => error.application && /过期/.test(error.message));
   assert.deepEqual(hellos, [
-    { name: "test", quick: true, weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true },
-    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true },
+    { name: "test", quick: true, weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true, compactSnapshots: false },
+    { name: "test", quick: false, create: false, room: "ABCD1234", resume: "test-session", weaponProtocol: 3, type: "hello", cosmeticDatagrams: true, shotAcks: true, compactSnapshots: true },
   ]);
   assert.equal(transports.length, 2);
   transports[0].close();
@@ -492,4 +492,42 @@ test("handshake stream read errors reject connect cleanly without emitting prema
   await assert.rejects(connection.connect(hello, config));
   assert.deepEqual(errors, [], "handshake rejection should not leak an extra error event before fallback/catch");
   await connection.leave();
+});
+
+test("leave interrupts an unfinished handshake without waiting for the transport timeout", { timeout: 1500 }, async t => {
+  const transports = mockTransport(t, { ready: () => new Promise(() => {}) });
+  const connection = new Connection({ connectTimeoutMs: 12000 });
+  const connecting = connection.connect(hello, config);
+  const cancelled = assert.rejects(connecting, /取消/);
+  await connection.leave();
+  await cancelled;
+  assert.equal(transports.length, 1);
+  assert.ok(transports[0].didClose);
+  assert.equal(connection.hello, null);
+  assert.equal(connection.writer, null);
+  assert.equal(connection.recovery.timer, null);
+});
+
+test("compact frames restore independent co-op state and shot ACKs, rejecting bad masks", () => {
+  const raw = new Uint8Array(24 + 64 + 14 + 4);
+  raw.set([0x48, 0x47, 1, 4]);
+  raw[12] = 2;
+  raw[13] = raw[23] = 1;
+  const view = new DataView(raw.buffer);
+  view.setUint32(24, 42, true);
+  view.setFloat32(32, -13.5, true);
+  view.setUint32(88, 0x80000003, true);
+  view.setUint32(102, 0x81020000, true);
+  const encoded = [0, ...raw.subarray(0, 24)];
+  encoded[4] = 5;
+  for (let start = 24; start < raw.length; start += 8) {
+    const group = raw.subarray(start, start + 8);
+    encoded.push(group.reduce((mask, b, i) => mask | ((b !== 0) << i), 0), ...group.filter(Boolean));
+  }
+  const packet = Uint8Array.from(encoded).subarray(1);
+  assert.deepEqual(decodeSnapshot(packet), decodeSnapshot(raw));
+  assert.equal(decodeSnapshot(packet.subarray(0, -1)), null);
+  assert.equal(decodeSnapshot(Uint8Array.of(...packet, 0)), null);
+  packet[packet.length - 3] |= 128;
+  assert.equal(decodeSnapshot(packet), null);
 });

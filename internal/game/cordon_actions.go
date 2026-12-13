@@ -97,7 +97,7 @@ func (z *zombieCoop) slideKick(h *Hub, r *Room, p *Player, s *coopSeat) {
 	}
 }
 
-func (z *zombieCoop) queueDelivery(r *Room) {
+func (z *zombieCoop) queueDelivery(r *Room, w *World) {
 	var chosen *Player
 	for _, p := range r.Players {
 		if z.seats[p.ID] != nil && p.Alive && p.Peer != nil && (chosen == nil || p.HP < chosen.HP || p.HP == chosen.HP && p.ID < chosen.ID) {
@@ -125,7 +125,7 @@ func (z *zombieCoop) queueDelivery(r *Room) {
 			continue
 		}
 		d := flatDistance(target, p)
-		if d >= best || !r.Map.World.visible(p.Add(Vec{Y: .3}), p.Add(Vec{Y: 9})) {
+		if d >= best || !w.visible(p.Add(Vec{Y: .3}), p.Add(Vec{Y: 9})) {
 			continue
 		}
 		best = d

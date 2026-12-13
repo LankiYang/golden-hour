@@ -107,8 +107,7 @@ export function installTouchSettings({ menus, controls, router }) {
     key.type = "button";
     key.className = "touch-layout-key";
     key.dataset.control = id;
-    key.dataset.label = label;
-    key.textContent = label;
+    key.textContent = id === "stick" ? "摇杆" : label;
     key.setAttribute("aria-label", `调整${label}位置`);
     key.setAttribute("aria-pressed", "false");
     screen.append(key);
@@ -131,7 +130,6 @@ export function installTouchSettings({ menus, controls, router }) {
       key.style.left = `${rect.left}px`;
       key.style.top = `${rect.top}px`;
       key.style.width = key.style.height = `${rect.size}px`;
-      key.textContent = rect.size < 40 ? Array.from(key.dataset.label).slice(0, 2).join("") : key.dataset.label;
       key.style.fontSize = `${Math.max(11, Math.min(15, rect.size * 0.23))}px`;
       key.style.setProperty("--control-opacity", item.opacity);
       key.setAttribute("aria-pressed", String(id === selected));

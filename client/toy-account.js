@@ -7,6 +7,7 @@ const SDK_URL = "https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js";
 const MAX_SCORE = 16777215;
 export const DEFAULT_PLAYER_NAME = "干员";
 const loaders = new WeakMap();
+class ChangedAccount extends Error {}
 
 function browserStorage() {
   try { return globalThis.localStorage ?? null; } catch { return null; }
@@ -76,11 +77,11 @@ function cloudComponents(data) {
 }
 function errorText(stage, error) {
   if (error?.type === "not_logged_in" || String(error?.code ?? "") === "-101")
-    return "请先登录 B站并授权 Toy 身份，完成后才能开始游戏。";
+    return "请先登录 B站并授权 Toy 身份，单人训练无需登录。";
   if (error?.type === "http_error" && String(error?.message || "").includes("getUserProfile is unauthorized"))
     return "Toy 身份未获授权，请登录 B站并确认平台授权后重试。";
   if (error?.type === "user_denied")
-    return "未授权 Toy 身份，完成 B站登录与授权后才能开始游戏。";
+    return "未授权 Toy 身份，可直接单人训练，联机对战需要授权。";
   if (String(error?.message || "").includes("toy id not available"))
     return "Toy 平台未提供当前作品上下文，请从正式 B站 Toy 页面打开并登录后重试。";
   // SDK errors can contain account or cloud payloads. Only expose the numeric code.
@@ -124,7 +125,7 @@ export class ToyAccount extends EventTarget {
     this._locks = locks;
     this._window = window;
     this._document = document;
-    this._state = Object.freeze({ status: "anonymous", authenticated: false, loginRequired: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "登录并授权 B站身份后开始游戏。" });
+    this._state = Object.freeze({ status: "anonymous", authenticated: false, loginRequired: false, uid: null, nickname: "", total: 0, online: 0, training: 0, sync: "idle", message: "单人训练无需登录。登录并授权 B站身份后可联机并同步云档。" });
     this._queue = Promise.resolve();
     this._prepare = null;
     this._authorization = null;
@@ -234,13 +235,33 @@ export class ToyAccount extends EventTarget {
         this._scoreWritable = score === true;
         this._prepared = true;
         this._change({ status: "anonymous", loginRequired: false, sync: this._writable ? "idle" : "readonly",
-          message: this._writable ? "登录并授权 B站身份后开始游戏。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
+          message: this._writable ? "单人训练无需登录。登录并授权 B站身份后可联机并同步云档。" : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
         this._change({ status: "anonymous", sync: "error", message: errorText("Toy SDK 连接或能力检测", error) });
       }
       return this.state;
     })().finally(() => { this._prepare = null; });
     return this._prepare;
+  }
+  // The host can change accounts while a match is running. The cloud API
+  // operates on the host session, not on our per-account local storage key.
+  async _verifyOwner(identity) {
+    const current = profileOpenID(await this._sdk.getUserProfile());
+    if (!current || current !== identity.openId) throw new ChangedAccount();
+  }
+  _stopForAccountChange() {
+    this._identity = null;
+    this._cloud = new Map();
+    this._own = { online: 0, training: 0 };
+    this.progress.reset();
+    this._rankCache = null;
+    this._change({ status: "error", authenticated: false, loginRequired: false, uid: null, nickname: "",
+      online: 0, training: 0, total: 0, progress: null, loadout: null, sync: "error", progressSync: "error",
+      message: "B站账号已变化，已停止同步。请重新同步身份。" });
+  }
+  // Only an explicit menu retry may repeat a failed baseline read.
+  retrySync() {
+    return this.state.status === "error" && this.state.authenticated ? this.authorize() : this.flush();
   }
   authorize() {
     if (!this.isToy) return Promise.resolve(this.state);
@@ -251,7 +272,7 @@ export class ToyAccount extends EventTarget {
       try { profile = Promise.resolve(this._sdk.getUserProfile()); } catch (error) { profile = Promise.reject(error); }
       profile.catch(() => {});
     }
-    this._change({ status: "authorizing", authenticated: false, loginRequired: false, nickname: "", online: 0, training: 0, total: 0,
+    this._change({ status: "authorizing", missingContext: false, authenticated: false, loginRequired: false, nickname: "", online: 0, training: 0, total: 0,
       progress: null, loadout: null, progressSync: "loading", message: "正在读取 Toy 身份与成长云档…" });
     this._authorization = this._enqueue(async () => {
       let stage = "Toy 授权";
@@ -280,6 +301,7 @@ export class ToyAccount extends EventTarget {
         stage = "云档读取";
         await this._accountLock(async () => {
           const data = await this._sdk.getCloudStorage();
+          await this._verifyOwner(this._identity);
           this._cloud = cloudComponents(data);
           this.progress.open({ identity: cloudIdentity, component: this._component, data });
           this._own = merge(this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }, this._readLocal());
@@ -293,6 +315,10 @@ export class ToyAccount extends EventTarget {
         this._showCounts({ status: "ready", nickname: user.nickname, sync: this._writable ? (this._pending() ? "pending" : "synced") : "readonly",
           message: this._writable ? this._warning : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
+        if (error instanceof ChangedAccount) {
+          this._stopForAccountChange();
+          return this.state;
+        }
         if (stage === "Toy 授权") {
           this._identity = null;
           this._own = { online: 0, training: 0 };
@@ -302,7 +328,10 @@ export class ToyAccount extends EventTarget {
         }
         // A failed rank read must not discard a successfully loaded ledger or its authenticated identity.
         const ready = stage === "个人榜位读取";
-        this._change({ status: ready ? "ready" : "error", loginRequired: stage === "Toy 授权" && requiresLogin(error), sync: "error",
+        const missingContext = String(error?.message || "").includes("toy id not available") &&
+          this._window?.location?.pathname?.startsWith("/toy/preview/") === true;
+        this._change({ status: ready ? "ready" : "error", missingContext,
+          loginRequired: !missingContext && stage === "Toy 授权" && requiresLogin(error), sync: "error",
           message: errorText(stage, error) + (!ready && this.state.authenticated ? " 云档尚未就绪，击杀暂不计入排行榜；成长以本地试玩保存，可在恢复后选择导入。" : "") });
         if (ready) this._showCounts();
       }
@@ -383,6 +412,7 @@ export class ToyAccount extends EventTarget {
           if (!this._pending()) return;
           this._change({ sync: "syncing", message: "正在同步成长云档与战绩…" });
           const data = await this._sdk.getCloudStorage();
+          await this._verifyOwner(identity);
           this._cloud = cloudComponents(data);
           this.progress.mergeCloud(data);
           this.progress.mergeLocal();
@@ -397,6 +427,7 @@ export class ToyAccount extends EventTarget {
             this._needsScore = this._scoreWritable;
             stage = "云档汇总读取";
             const confirmedData = await this._sdk.getCloudStorage();
+            await this._verifyOwner(identity);
             this._cloud = cloudComponents(confirmedData);
             this.progress.mergeCloud(confirmedData);
             if (this.progress.pending()) throw Error("growth write not confirmed");
@@ -415,6 +446,7 @@ export class ToyAccount extends EventTarget {
           if (this._scoreWritable && total > this._score) {
             stage = total > MAX_SCORE ? "排行榜提交（累计击杀超出平台上限 16777215）" : "排行榜提交";
             if (total > MAX_SCORE) throw Error("score exceeds platform range");
+            await this._verifyOwner(identity);
             await this._sdk.submitScore({ board: 1, score: total });
             this._score = total;
           }
@@ -423,6 +455,10 @@ export class ToyAccount extends EventTarget {
           this._showCounts({ sync: "synced", message: this.progress.warning || this._warning || (!this._scoreWritable ? "成长云档已保存；当前环境不支持提交排行榜。" : "") });
         });
       } catch (error) {
+        if (error instanceof ChangedAccount) {
+          this._stopForAccountChange();
+          return this.state;
+        }
         if (Number(error?.code ?? error?.errorCode) === 307044) this._retryAfter = Date.now() + 30000;
         this._showCounts({ sync: "error", message: errorText(stage, error) });
       }

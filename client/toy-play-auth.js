@@ -1,6 +1,6 @@
 import { modalDialog } from "./ui/primitives.js";
 
-const TOY_PLAY_AUTH_ERROR = "游玩《随时随地COD》需要登录 B站并授权 Toy 身份。请在授权弹窗中完成登录与授权后重试。";
+const TOY_PLAY_AUTH_ERROR = "联机对战需要登录 B站并授权 Toy 身份。请在授权弹窗中完成登录与授权后重试。";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 export function isLocalDevSession({ account = null, document = globalThis.document, location = globalThis.location } = {}) {
@@ -17,13 +17,6 @@ export function isLocalDevSession({ account = null, document = globalThis.docume
     }
   }
   return true;
-}
-
-export async function autoAuthorizeToyIdentity({ account, authorize, promptLogin }) {
-  if (!account?.isToy || account.onlineIdentityKey && account.state?.status !== "authorizing") return account?.state;
-  const state = await authorize({ explicit: false });
-  if (!account.onlineIdentityKey && state?.loginRequired) promptLogin?.();
-  return state;
 }
 
 export async function requireToyIdentity({ account, authorize, promptLogin, localDev = false }) {
@@ -55,7 +48,7 @@ export function showBilibiliLoginPrompt(document = globalThis.document) {
     className: "bilibili-login-overlay",
     dialogClassName: "bilibili-login-dialog",
     title: "登录 B站后继续",
-    message: "《随时随地COD》需要 B站账号身份。登录完成后回到本页，再次点击开始或加入。",
+    message: "联机对战需要登录 B站。单人训练无需登录。",
     actions: [
       { label: "登录 B站", primary: true, href: loginURL, target: "_blank", rel: "noopener noreferrer" },
       { label: "暂不登录" },

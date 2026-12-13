@@ -33,7 +33,7 @@ export function requestPointerLock(canvas, { signal, timeoutMs = 2000 } = {}) {
       if (canvas.tabIndex < 0) canvas.tabIndex = -1;
       canvas.focus?.({ preventScroll: true });
       const result = canvas.requestPointerLock();
-      Promise.resolve(result).then(changed, finish);
+      Promise.resolve(result).then(changed, error => error ? finish(error) : failed());
     } catch (error) {
       finish(error);
     }

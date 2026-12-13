@@ -1,9 +1,11 @@
+import { ReconnectPolicy, transportOrder } from "./connection-policy.js";
 import { RTCTransport } from "./webrtc.js";
 import { SocketTransport } from "./socket-transport.js";
 import { socketURL } from "./api-config.js";
+import { WEAPON_IDS as WEAPONS, WEAPON_PROTOCOL_LIMITS } from "./weapon-catalog.js";
 
 const PHASES = ["lobby", "countdown", "live", "over"];
-export const WEAPONS = ["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"];
+export { WEAPONS };
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
 const MAX_RELIABLE_COMMANDS = 128;
@@ -57,25 +59,52 @@ export function encodeInput(input, bytes = new Uint8Array(INPUT_BYTES)) {
   view.setUint8(24, input.buttons || 0);
   return bytes;
 }
+// Kind 5 keeps the header and omits zero bytes in groups of eight.
+// No preceding snapshot, ACK round trip or mutable baseline is needed.
+function expandSnapshot(bytes, size) {
+  if (bytes.length >= size) return null;
+  const raw = new Uint8Array(size);
+  raw.set(bytes.subarray(0, 24));
+  raw[3] = 4;
+  let j = 24;
+  for (let i = 24; i < size;) {
+    if (j >= bytes.length) return null;
+    let mask = bytes[j++];
+    for (let k = 0; k < 8 && i < size; k++, i++, mask >>= 1) {
+      if (mask & 1) {
+        if (j >= bytes.length || bytes[j] === 0) return null;
+        raw[i] = bytes[j++];
+      }
+    }
+    if (mask) return null;
+  }
+  return j === bytes.length ? raw : null;
+}
+
 export function decodeSnapshot(bytes) {
   if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
   if (bytes.byteLength < 24) return null;
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const kind = v.getUint8(3);
   if (
     v.getUint16(0, true) !== 0x4748 ||
     v.getUint8(2) !== 1 ||
-    (kind !== 2 && kind !== 4)
+    (kind !== 2 && kind !== 4 && kind !== 5)
   )
     return null;
   const count = v.getUint8(13);
   const zombieCount = v.getUint8(23);
   const playerEnd = 24 + 64 * count;
   const zombieEnd = playerEnd + 14 * zombieCount;
-  const hasShotAcks = kind === 4;
+  const hasShotAcks = kind !== 2;
   if (count > 10 || zombieCount > 22 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
-      bytes.byteLength !== zombieEnd + (hasShotAcks ? 4 * count : 0) || v.getUint8(12) > 3)
-    return null;
+      v.getUint8(12) > 3) return null;
+  const size = zombieEnd + (hasShotAcks ? 4 * count : 0);
+  if (kind === 5) {
+    bytes = expandSnapshot(bytes, size);
+    if (!bytes) return null;
+    v = new DataView(bytes.buffer);
+  } else if (bytes.byteLength !== size) return null;
   const out = {
     tick: v.getUint32(4, true),
     time: v.getUint32(8, true),
@@ -159,7 +188,7 @@ export class Connection extends EventTarget {
     this.sendChain = Promise.resolve();
     this.sendQueue = { count: 0, bytes: 0, abort: new AbortController() };
     this.inputFlight = null;
-    this.retry = 0;
+    this.recovery = new ReconnectPolicy();
     this.latestTick = 0;
     this.inputBytes = new Uint8Array(INPUT_BYTES);
     this.metrics = {
@@ -168,6 +197,8 @@ export class Connection extends EventTarget {
       inputDropped: 0,
       snapshots: 0,
       snapshotBytes: 0,
+      compactSnapshots: 0,
+      snapshotBytesSaved: 0,
       ack: 0,
       rttMs: 0,
       queuedCommands: 0,
@@ -187,17 +218,10 @@ export class Connection extends EventTarget {
     if (!globalThis.isSecureContext)
       throw Error("联机需要 HTTPS。开发时请使用本机 localhost 地址。");
   }
-  async connect(hello, config) {
+  async connect(hello, config, { recovering = false } = {}) {
+    if (!recovering) this.recovery.reset();
     this.checkSupport();
-    const rtc = config.rtc && typeof globalThis.RTCPeerConnection === "function";
-    const socket = typeof globalThis.WebSocket === "function" && socketURL(config);
-    const preferRTC = rtc && config.preferredTransport === "webrtc";
-    const kinds = [];
-    const resumeSocket = hello.resume && this.metrics.transport === "websocket" && socket;
-    if (resumeSocket) kinds.push("websocket");
-    if (typeof globalThis.WebTransport === "function" && !preferRTC) kinds.push("webtransport");
-    if (rtc) kinds.push("webrtc");
-    if (socket && !resumeSocket) kinds.push("websocket");
+    const kinds = transportOrder(config, hello.resume, this.metrics.transport);
     if (!kinds.length) throw Error("当前服务器和浏览器没有可用的联机协议。");
     for (const [index, kind] of kinds.entries()) {
       const attempt = this.generation + 1;
@@ -214,8 +238,10 @@ export class Connection extends EventTarget {
   async connectAttempt(hello, config, kind) {
     clearInterval(this.watchdog);
     this.sendQueue.abort.abort();
+    this.connectAbort?.abort();
+    const controller = this.connectAbort = new AbortController();
     this.intentional = false;
-    this.hello = { ...hello, weaponProtocol: 3 };
+    this.hello = { ...hello, weaponProtocol: WEAPON_PROTOCOL_LIMITS.length };
     this.config = config;
     const generation = ++this.generation;
     this.emit("status", "正在连接服务器…");
@@ -268,12 +294,12 @@ export class Connection extends EventTarget {
         this.readEvents(stream.readable, generation);
         this.readSnapshots(wt.datagrams.readable, generation);
         this.emit("status", "正在加入房间…");
-        await this.send({ ...this.hello, type: "hello", cosmeticDatagrams: true, shotAcks: true });
+        await this.send({ ...this.hello, type: "hello", cosmeticDatagrams: true, shotAcks: true, compactSnapshots: config.compactSnapshots === true });
         await accepted;
         current();
-      }, this.connectTimeoutMs, "连接超时，请稍后重试。");
+      }, this.connectTimeoutMs, "连接超时，请稍后重试。", controller.signal);
       this.handshake = null;
-      this.retry = 0;
+      this.recovery.reset();
       this.metrics.transport = kind;
       this.lastSnapshotAt = performance.now();
       this.watchdog = setInterval(() => {
@@ -440,6 +466,11 @@ export class Connection extends EventTarget {
           this.metrics.snapshotAgeMs = 0;
           this.metrics.snapshots++;
           this.metrics.snapshotBytes += value.byteLength;
+          const header = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+          if (header[3] === 5) {
+            this.metrics.compactSnapshots++;
+            this.metrics.snapshotBytesSaved += 24 + 68 * header[13] + 14 * header[23] - header.byteLength;
+          }
           this.metrics.ack =
             snapshot.players.find((p) => p.id === this.id)?.ack || 0;
           this.latestTick = snapshot.tick;
@@ -469,30 +500,25 @@ export class Connection extends EventTarget {
     this.writer = null;
     this.datagrams = null;
     this.inputFlight = null;
+    this.emit("interrupted");
     this.emit("status", "连接中断，正在恢复");
     if (!this.hello?.resume) {
-      this.emit("error", "连接已关闭，请重新加入。");
+      this.emit("disconnected", "连接已关闭，请重新加入。");
       return;
     }
     this.reconnect(generation);
   }
-  async reconnect(generation) {
-    if (this.retry >= 4) {
-      this.emit("error", "恢复连接失败，请重新加入房间。");
-      return;
-    }
-    const delay = Math.min(4000, 500 * 2 ** this.retry++);
-    await new Promise((r) => setTimeout(r, delay));
+  reconnect(generation) {
     if (this.intentional || generation !== this.generation) return;
-    try {
-      await this.connect(this.hello, this.config);
-    } catch (error) {
-      this.emit("status", error.message);
-      this.reconnect(this.generation);
-    }
+    this.recovery.retry(
+      () => this.connect(this.hello, this.config, { recovering: true }),
+      message => this.emit("disconnected", message),
+    );
   }
   async leave() {
     this.intentional = true;
+    this.recovery.reset();
+    this.connectAbort?.abort();
     clearInterval(this.watchdog);
     if (this.writer) {
       const accepted = new Promise((resolve) => {

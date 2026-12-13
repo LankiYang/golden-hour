@@ -276,13 +276,18 @@ test("deployment captures a click synchronously before connection and cancellati
   assert.equal(input.allowLock, false);
 });
 
-test("offline legacy pointer lock failure pauses and allows a fresh click", async () => {
-  const { doc, canvas, input, gh } = fixture();
+test("native deployment stays in game when the initial lock fails and a fresh click retries", async () => {
+  const { doc, canvas, input, gh, pages } = fixture();
+  const hints = [];
+  gh.debug.ctx.hud.hint = text => hints.push(text);
   canvas.requestPointerLock = () => {};
   const failed = input.lock();
   doc.dispatchEvent(new Event("pointerlockerror"));
   await failed;
-  assert.equal(gh.G.state, "paused");
+  assert.equal(gh.G.state, "playing");
+  assert.deepEqual(pages, []);
+  assert.match(hints[0], /点击画面/);
+  assertClean(input);
   canvas.requestPointerLock = () => {
     doc.pointerLockElement = canvas;
     doc.dispatchEvent(new Event("pointerlockchange"));
@@ -303,4 +308,63 @@ test("blur cancels an unanswered lock request without delaying the next click", 
   doc.dispatchEvent(new Event("pointerlockchange"));
   await Promise.all([first, second]);
   assert.equal(input.allowLock, true);
+});
+
+test('visible embedded game without initial focus can retry capture, true blur still pauses', async () => {
+  const { win, doc, canvas, input, gh, pages } = fixture();
+  doc.hasFocus = () => false;
+  canvas.requestPointerLock = () => Promise.reject(Error('activation expired'));
+  await input.lock();
+  assert.equal(gh.G.state, 'playing');
+  const engine = new Engine(null);
+  Object.assign(engine, {active:true, gh, ctx:gh.debug.ctx, input});
+  await engine.lock({automatic:true});
+  assert.equal(gh.G.state, 'playing');
+  assert.deepEqual(pages, []);
+  win.dispatchEvent(new Event('blur'));
+  assert.deepEqual(pages, ['pause']);
+});
+
+test("native Resume in a restricted frame supports drag until Escape, then retries real lock", async () => {
+  const { gh, canvas, doc, input, win, captures } = fixture();
+  gh.G.state = "paused";
+  input.onLockChange = active => { gh.G.state = active ? "playing" : "paused"; };
+  canvas.requestPointerLock = () => Promise.reject(new DOMException("sandbox", "SecurityError"));
+  await input.lock();
+  assert.equal(gh.G.state, "playing");
+  assert.equal(doc.pointerLockElement, null);
+  assert.equal(input.locked, false);
+  const pointer = (type, clientX) => canvas.dispatchEvent(Object.assign(new Event(type),
+    { pointerId: 1, pointerType: "mouse", clientX, clientY: 10 }));
+  pointer("pointerdown", 30);
+  pointer("pointermove", 65);
+  assert.equal(input.mx, 35);
+  key(win, "Escape");
+  assert.equal(gh.G.state, "paused");
+  assert.equal(captures.size, 0);
+  pointer("pointerdown", 10);
+  pointer("pointermove", 30);
+  assertClean(input);
+  canvas.requestPointerLock = () => {
+    doc.pointerLockElement = canvas;
+    doc.dispatchEvent(new Event("pointerlockchange"));
+  };
+  await input.lock();
+  assert.equal(doc.pointerLockElement, canvas);
+});
+
+test("explicit engine Resume falls back to drag only in a focused frame", async () => {
+  for (const focused of [true, false]) {
+    const { gh, canvas, doc, input } = fixture();
+    const engine = new Engine();
+    Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+    doc.hasFocus = () => focused;
+    canvas.requestPointerLock = () => {};
+    const attempt = engine.lock({ fallbackToDrag: true });
+    doc.dispatchEvent(new Event("pointerlockerror"));
+    await attempt;
+    assert.equal(gh.G.state, focused ? "playing" : "paused");
+    assert.equal(engine.dragActive, focused);
+    assert.equal(doc.pointerLockElement, null);
+  }
 });

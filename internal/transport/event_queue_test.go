@@ -53,3 +53,19 @@ func TestCriticalQueueOverflowFailsInsteadOfDroppingConfirmation(t *testing.T) {
 		t.Fatal("full critical queue must force transport recovery, not silently drop a kill")
 	}
 }
+
+func TestLatestSnapshotAcrossTransports(t *testing.T) {
+	stats := &snapshotStats{}
+	ch := make(chan []byte, 1)
+	for _, p := range []game.Peer{&peer{stats: stats, snapshots: ch}, &rtcPeer{stats: stats, snapshots: ch}, &socketPeer{stats: stats, snapshots: ch}} {
+		p.Snapshot([]byte{1})
+		p.Snapshot([]byte{2})
+		if len(ch) != 1 || (<-ch)[0] != 2 {
+			t.Fatal("stale snapshot")
+		}
+	}
+	got := stats.report()
+	if got["offered"] != uint64(6) || got["replaced"] != uint64(3) || got["skipped"] != uint64(0) {
+		t.Fatal(got)
+	}
+}

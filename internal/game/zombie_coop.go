@@ -232,6 +232,18 @@ func roomDifficulty(r *Room) string {
 	return botDifficultyName(r.Difficulty)
 }
 
+func coopPrimary(slot int) bool {
+	return slot >= 0 && slot < numWeapons && slot != weaponSlots["pistol"]
+}
+
+func (z *zombieCoop) startingRounds(p *Player, slot int) int {
+	w := p.weapon(slot)
+	if z.cordon != nil {
+		return w.Mag + cordonReserveStart
+	}
+	return int(math.Round(float64(w.Mag+w.Reserve) * z.difficulty.StartingAmmoScale))
+}
+
 func (z *zombieCoop) addSeat(h *Hub, r *Room, p *Player) {
 	if z.seats[p.ID] != nil {
 		return
@@ -254,26 +266,23 @@ func (z *zombieCoop) addSeat(h *Hub, r *Room, p *Player) {
 		h.spawnState(r, p)
 	}
 	primary := p.Weapon
-	if primary > 1 {
-		primary = 0
+	if !coopPrimary(primary) {
+		primary = weaponSlots["ar"]
 	}
 	p.Weapon = primary
 	for slot := range p.Ammo {
 		p.Ammo[slot], p.Reserve[slot] = 0, 0
 	}
-	start := int(math.Round(float64(Weapons[primary].Mag+Weapons[primary].Reserve) * z.difficulty.StartingAmmoScale))
-	if z.cordon != nil {
-		start = Weapons[primary].Mag + cordonReserveStart
-	}
+	start := z.startingRounds(p, primary)
 	if z.claims["initial"]&(1<<index) != 0 {
 		start = z.rules.Recovery.PersonalRespawnRoundsFloor
 	}
 	z.claims["initial"] |= 1 << index
 	z.grantAmmo(p, primary, start)
 	if z.cordon != nil {
-		z.grantAmmo(p, 3, 30)
+		z.grantAmmo(p, weaponSlots["pistol"], 30)
 	} else {
-		z.grantAmmo(p, 3, z.rules.Economy.SidearmStartingRounds)
+		z.grantAmmo(p, weaponSlots["pistol"], z.rules.Economy.SidearmStartingRounds)
 	}
 	z.seats[p.ID] = &coopSeat{index: index, primary: primary, joinedAt: h.Now}
 	if z.cordon != nil && z.claims["drone"]&(1<<index) == 0 {
@@ -281,6 +290,13 @@ func (z *zombieCoop) addSeat(h *Hub, r *Room, p *Player) {
 		z.claims["drone"] |= 1 << index
 	}
 }
+func (z *zombieCoop) onDeploymentReady(elapsed float64) {
+	z.deadline += elapsed
+	z.started += elapsed
+	z.missionStart += elapsed
+	z.notBefore += elapsed
+}
+
 func (z *zombieCoop) OnRoundStart(h *Hub, r *Room) {
 	rules := z.rules
 	difficulty := rules.Difficulties[z.normalizeDifficulty(r.Difficulty)]
@@ -337,14 +353,19 @@ func (z *zombieCoop) primaryAidScale(slot int) float64 {
 func (z *zombieCoop) grantAmmo(p *Player, slot, count int) int {
 	capacity := z.primaryCarryCap(slot)
 	if z.cordon != nil {
+		// The reserve cap is separate from the magazine, including on
+		// initial issue of a large drum.
 		capacity = cordonReserveMax + p.Ammo[slot]
+		if p.Ammo[slot] == 0 && p.Reserve[slot] == 0 {
+			capacity += p.weapon(slot).Mag
+		}
 	}
-	if slot == 3 {
+	if slot == weaponSlots["pistol"] {
 		capacity = z.rules.Economy.SidearmCarryCap
 	}
 	take := max(0, min(count, capacity-p.Ammo[slot]-p.Reserve[slot]))
 	if p.Ammo[slot] == 0 && p.Reserve[slot] == 0 {
-		p.Ammo[slot] = min(take, Weapons[slot].Mag)
+		p.Ammo[slot] = min(take, p.weapon(slot).Mag)
 		p.Reserve[slot] += take - p.Ammo[slot]
 	} else {
 		p.Reserve[slot] += take
@@ -417,7 +438,7 @@ func (z *zombieCoop) prepare(h *Hub, r *Room) {
 			}
 			z.grantAmmo(p, seat.primary, int(math.Round(float64(stage.AidRounds)*scale*z.primaryAidScale(seat.primary))))
 			if z.cordon == nil {
-				z.grantAmmo(p, 3, max(0, z.difficulty.SidearmAidFloor-p.Ammo[3]-p.Reserve[3]))
+				z.grantAmmo(p, weaponSlots["pistol"], max(0, z.difficulty.SidearmAidFloor-p.Ammo[weaponSlots["pistol"]]-p.Reserve[weaponSlots["pistol"]]))
 			}
 		}
 	}
@@ -522,7 +543,7 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 		return
 	}
 	if z.cordon != nil {
-		z.cordon.fly(r, h.Now)
+		z.cordon.fly(r, h.world(r), h.Now)
 		z.cordon.advanceFlight(h.Now)
 		z.collectCordon(r)
 		if z.cordon.relay {
@@ -560,9 +581,9 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 		}
 
 		if p.Alive && h.Now >= seat.nextAmmo && p.Ammo[seat.primary]+p.Reserve[seat.primary] == 0 &&
-			p.Ammo[3]+p.Reserve[3] < z.rules.Economy.SidearmEmergencyRoundCap {
+			p.Ammo[weaponSlots["pistol"]]+p.Reserve[weaponSlots["pistol"]] < z.rules.Economy.SidearmEmergencyRoundCap {
 			seat.nextAmmo = h.Now + z.rules.Economy.SidearmEmergencyIntervalSeconds
-			z.grantAmmo(p, 3, 1)
+			z.grantAmmo(p, weaponSlots["pistol"], 1)
 		}
 	}
 	if online > 0 && standing == 0 && !canRevive {
@@ -682,7 +703,7 @@ func (z *zombieCoop) nearNode(w *World, p Vec) int {
 				n := w.Nodes[i].Vec()
 				d := flatDistance(p, n)
 				// Ray-only scenery can hide a walkable position at knee height.
-				if d < distance && (w.visible(p.Add(Vec{0, .55, 0}), n.Add(Vec{0, .55, 0})) || z.cordon != nil && cordonWalkable(w, p, n)) {
+				if d < distance && (z.cordon != nil && cordonWalkable(w, p, n) || z.cordon == nil && w.visible(p.Add(Vec{0, .55, 0}), n.Add(Vec{0, .55, 0}))) {
 					best, distance = i, d
 				}
 			}
@@ -1023,6 +1044,10 @@ func (z *zombieCoop) moveActors(h *Hub, r *Room, dt float64) {
 		next := a.pos.Add(d)
 		if z.cordon != nil {
 			next = cordonGround(w, next)
+			if math.Abs(next.Y-a.pos.Y) > .42 {
+				a.node = -1
+				continue
+			}
 		}
 		if w.blocked(next.Add(Vec{Y: .018}), 1.86) {
 			if !w.blocked(a.pos.Add(Vec{X: d.X, Y: .018}), 1.86) {
@@ -1079,7 +1104,7 @@ func (z *zombieCoop) hurt(h *Hub, r *Room, p *Player, a *zombieActor, stats coop
 	h.broadcast(r, Event{"type": "damage", "id": p.ID, "attacker": a.ID, "hp": p.HP, "amount": damage, "weapon": "zombie"})
 	if p.HP == 0 {
 		p.Alive = false
-		p.ReloadAt = 0
+		p.interruptReload()
 		p.pendingShot = nil
 		seat.downUntil = h.Now + z.difficulty.BleedoutSeconds
 		z.nextStatus = 0
@@ -1114,7 +1139,7 @@ func (z *zombieCoop) clearStage(h *Hub, r *Room) {
 		seat.taskStarted = false
 	}
 	if z.cordon != nil {
-		z.queueDelivery(r)
+		z.queueDelivery(r, h.world(r))
 		z.cordon.advanceFlight(h.Now)
 	}
 	z.prepare(h, r)
@@ -1339,26 +1364,24 @@ func (z *zombieCoop) tickActions(h *Hub, r *Room) {
 		}
 	}
 }
-func (z *zombieCoop) equip(h *Hub, p *Player, slot int) bool {
+func (z *zombieCoop) equip(r *Room, p *Player, slot int) bool {
 	seat := z.seats[p.ID]
-	if seat == nil {
-		return z.status == "" && slot < 2
+	// Lobby and waiting players only select a primary. addSeat owns ammo.
+	if seat == nil || r.Phase == "lobby" || r.Phase == "over" {
+		return coopPrimary(slot)
 	}
-	if slot == 3 || slot == seat.primary {
+	if slot == weaponSlots["pistol"] || slot == seat.primary {
 		return true
 	}
-	if slot > 1 || z.stage > 0 || z.status != "整备" {
+	if !coopPrimary(slot) || z.stage > 0 || z.status != "整备" {
 		return false
 	}
 	p.Ammo[seat.primary], p.Reserve[seat.primary] = 0, 0
 	seat.primary = slot
-	full := int(math.Round(float64(Weapons[slot].Mag+Weapons[slot].Reserve) * z.difficulty.StartingAmmoScale))
-	if z.cordon != nil {
-		full = Weapons[slot].Mag + cordonReserveStart
-	}
-	z.grantAmmo(p, slot, full)
+	z.grantAmmo(p, slot, z.startingRounds(p, slot))
 	return true
 }
+
 func (z *zombieCoop) shot(h *Hub, r *Room, p *Player, w Weapon, origin, dir Vec, limit float64, glass float64, tick uint32) (bool, bool) {
 	which := -1
 	zone := "torso"

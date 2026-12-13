@@ -100,3 +100,43 @@ func TestSceneWaitLimits(t *testing.T) {
 		})
 	}
 }
+
+type timedTestMode struct {
+	TeamDeathmatch
+	waits []float64
+}
+
+func (m *timedTestMode) onDeploymentReady(seconds float64) { m.waits = append(m.waits, seconds) }
+
+func TestDeploymentClockHook(t *testing.T) {
+	h := NewHub(floorWorld())
+	host, err := h.Join(Hello{Quick: true, SceneSync: true}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.Rooms[host.Room]
+	mode := &timedTestMode{}
+	r.Mode = mode
+	h.Now = r.deploy.started + 5
+	h.updateDeployment(r)
+	if len(mode.waits) != 0 {
+		t.Fatal("timer released before first frame")
+	}
+	h.sceneReady(r, r.Players[host.ID], r.Round)
+	h.updateDeployment(r)
+	h.updateDeployment(r)
+	if len(mode.waits) != 1 || mode.waits[0] != 5 {
+		t.Fatalf("expected one five-second delay: %v", mode.waits)
+	}
+}
+
+func TestModeClockOffsets(t *testing.T) {
+	hp := &hardpoint{hillEndsAt: 15}
+	z := &zombieCoop{deadline: 100, started: 1, missionStart: 2, notBefore: 3}
+	for _, clock := range []deploymentTimer{hp, z} {
+		clock.onDeploymentReady(4)
+	}
+	if hp.hillEndsAt != 19 || z.deadline != 104 || z.started != 5 || z.missionStart != 6 || z.notBefore != 7 {
+		t.Fatal("loading changed a mode's playable time")
+	}
+}

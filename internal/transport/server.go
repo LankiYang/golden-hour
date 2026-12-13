@@ -39,15 +39,16 @@ type Config struct {
 	ICEServers                                           []webrtc.ICEServer
 }
 type Server struct {
-	Hub           *game.Hub
-	config        Config
-	WT            *webtransport.Server
-	HTTP, TCP     *http.Server
-	sessions      atomic.Int32
-	rtc           *rtcServer
-	admission     *admissionControl
-	socketContext context.Context
-	closeSockets  context.CancelFunc
+	Hub              *game.Hub
+	config           Config
+	WT               *webtransport.Server
+	HTTP, TCP        *http.Server
+	sessions         atomic.Int32
+	wt, rtcState, ws snapshotStats
+	rtc              *rtcServer
+	admission        *admissionControl
+	socketContext    context.Context
+	closeSockets     context.CancelFunc
 }
 
 func New(hub *game.Hub, c Config) *Server {
@@ -67,7 +68,7 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/rtc/offer", s.originAPI(http.MethodPost, s.rtc.offer))
 	mux.HandleFunc("/api/config", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate,
+		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate, "compactSnapshots": true,
 			"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers}, "websocket": true})
 	}))
 	mux.HandleFunc("/api/health", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +77,8 @@ func New(hub *game.Hub, c Config) *Server {
 		s.json(w, info)
 	}))
 	mux.HandleFunc("/api/rooms", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
-		s.json(w, hub.PublicRooms())
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, hub.RoomsJSON()+"\n")
 	}))
 	mux.HandleFunc("/api/catalog", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=60")
@@ -105,6 +107,11 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/ban", s.admin(http.MethodPost, s.adminBan))
 	mux.HandleFunc("/api/admin/unban", s.admin(http.MethodPost, s.adminUnban))
 	mux.HandleFunc("/api/admin/bans", s.admin(http.MethodGet, s.adminBans))
+	mux.HandleFunc("/api/admin/performance", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		info := hub.Performance()
+		info["snapshots"] = game.Event{"webtransport": s.wt.report(), "webrtc": s.rtcState.report(), "websocket": s.ws.report()}
+		s.json(w, info)
+	}))
 	mux.HandleFunc("/api/admin/players", s.admin(http.MethodGet, s.adminPlayers))
 	mux.HandleFunc("/api/admin/evidence", s.admin(http.MethodPost, s.adminEvidence))
 	mux.HandleFunc("/api/admin/capabilities", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
@@ -433,12 +440,9 @@ func (s *Server) roomsEvents(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	write := func() bool {
-		payload, err := json.Marshal(s.Hub.PublicRooms())
-		if err != nil {
-			return false
-		}
+		payload := s.Hub.RoomsJSON()
 		controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if _, err = fmt.Fprintf(w, "event: rooms\ndata: %s\n\n", payload); err != nil {
+		if _, err := fmt.Fprintf(w, "event: rooms\ndata: %s\n\n", payload); err != nil {
 			return false
 		}
 		if err := controller.Flush(); err != nil {
@@ -491,6 +495,7 @@ type queuedEvent struct {
 }
 
 type peer struct {
+	stats             *snapshotStats
 	cosmeticDatagrams bool
 	sess              *webtransport.Session
 	stream            *webtransport.Stream
@@ -509,20 +514,7 @@ func (p *peer) Send(e game.Event) bool {
 	p.Close("接收速度过慢")
 	return false
 }
-func (p *peer) Snapshot(b []byte) {
-	select {
-	case p.snapshots <- b:
-	default:
-		select {
-		case <-p.snapshots:
-		default:
-		}
-		select {
-		case p.snapshots <- b:
-		default:
-		}
-	}
-}
+func (p *peer) Snapshot(data []byte) { p.stats.enqueue(p.snapshots, data) }
 func (p *peer) Close(message string) {
 	p.once.Do(func() { p.cancel(); go p.sess.CloseWithError(0, message) })
 }
@@ -656,7 +648,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	defer releaseAdmission()
 	ctx, cancel = context.WithCancel(sess.Context())
 	defer cancel()
-	p := &peer{sess: sess, stream: stream, cosmeticDatagrams: hello.CosmeticDatagrams, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), snapshots: make(chan []byte, 1), ctx: ctx, cancel: cancel}
+	p := &peer{sess: sess, stream: stream, cosmeticDatagrams: hello.CosmeticDatagrams, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), stats: &s.wt, snapshots: make(chan []byte, 1), ctx: ctx, cancel: cancel}
 	binding, err := s.Hub.Join(hello, p)
 	if err != nil {
 		stream.SetWriteDeadline(time.Now().Add(time.Second))

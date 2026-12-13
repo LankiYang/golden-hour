@@ -7,6 +7,7 @@
 // extinguishers/speaker/kitchen-ceiling/bell/piano, 4 UTC world clocks,
 // 2 pool floaties, fire pit & shower emitters, and live twilight skyline).
 import { fetchAsset } from '../packed-assets.js';
+import { readSceneBuffer } from './scene-download.js';
 import { limitSceneTextures } from './gltf-scene.js';
 
 const assetBase = new URL('../../', import.meta.url);
@@ -425,7 +426,7 @@ void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryP
 
 // Large GLBs can exceed the browser's per-entry HTTP cache limit. Keep
 // one verified hotel, independent of unrelated JS or Toy version changes.
-export async function hotelBuffer(manifest, download, cacheStore) {
+export async function hotelBuffer(manifest, download, cacheStore, { signal, onProgress } = {}) {
   const hash = manifest.sceneSHA256;
   const key = new URL('/.gh-cache/hotel', assetBase).href;
   const verify = async buffer => {
@@ -451,7 +452,11 @@ export async function hotelBuffer(manifest, download, cacheStore) {
   finally { clearTimeout(timer); }
   const response = await download();
   if (!response.ok) throw Error('Failed to download baked hotel');
-  const buffer = await response.arrayBuffer();
+  const buffer = onProgress
+    ? await readSceneBuffer(response, manifest.sceneBytes, signal,
+      (loaded, total) => onProgress({ stage: 'download', loaded, total }))
+    : await response.arrayBuffer();
+  onProgress?.({stage: 'verify'});
   if (!await verify(buffer)) throw Error('Hotel GLB checksum mismatch');
   // Storage pressure must never prevent entering the menu.
   if (cache) {
@@ -462,7 +467,7 @@ export async function hotelBuffer(manifest, download, cacheStore) {
   return buffer;
 }
 
-export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch) {
+export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch, progress) {
   const opts = { credentials: 'omit', priority: 'high' };
   // Warm up Meshopt WASM decoder in parallel with GLB download so parseAsync
   // starts immediately without waiting on module/WASM init.
@@ -485,7 +490,7 @@ export function preloadBakedHotel(base = assetBase, fetcher = globalThis.fetch) 
         if (!response.ok) throw Error('Failed to download hotel world');
         return response.json();
       }),
-      hotelBuffer(manifest, () => fetchAsset(new URL(manifest.sceneAsset, base), opts, fetcher)),
+      hotelBuffer(manifest, () => fetchAsset(new URL(manifest.sceneAsset, base), opts, fetcher), undefined, progress),
       decoderJob,
     ]);
     return { manifest, worldJson, glbBuffer, baseUrl: new URL(prefix, base).href, decoderMod };
@@ -838,6 +843,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   const resets = [];
   const qualityHooks = [];
   const hotel = {
+    staticRoot: gltf.scene,
     lights: {},
     shafts: meta.shafts || [],
     stairs: meta.stairs || [],

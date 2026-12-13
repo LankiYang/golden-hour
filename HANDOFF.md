@@ -2,7 +2,7 @@
 
 ## 当前交接 · 2026-12-13
 
-先读[本版发布说明](docs/releases/2026-12-13-field.md)。Toy 与襄阳正式服已同步。新环境需运行 `node tools/field-assets.mjs` 恢复运动场，再使用 `--cordon-field` 打包。部署使用 `GH_CORDON_FIELD=1`，详见[服务器运维](docs/server.md)。玩家历史记录沿用 `9d7b030`，数据留在服务器。
+先读[本版发布说明](docs/releases/2026-12-13-perf-save.md)。Toy 与襄阳正式服已同步。新环境需运行 `node tools/field-assets.mjs` 恢复运动场，再使用 `--cordon-field` 打包。部署使用 `GH_CORDON_FIELD=1`，详见[服务器运维](docs/server.md)。玩家历史记录沿用 `9d7b030`，数据留在服务器。
 
 ## 以下为 2026-11-14 历史交接，旧入口和发版步骤已停用
 

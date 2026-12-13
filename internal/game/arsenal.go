@@ -13,8 +13,6 @@ type WeaponBuild struct {
 }
 
 type extendedWeaponSpec struct {
-	index        int
-	id           string
 	optics       []string
 	muzzles      []string
 	underbarrels []string
@@ -38,7 +36,6 @@ type extendedWeaponSpec struct {
 
 var extendedSpecs = map[string]extendedWeaponSpec{
 	"acr": {
-		index: 6, id: "acr",
 		optics:       []string{"irons", "acrreflex", "acrholo", "acrprism"},
 		muzzles:      []string{"none", "acrbrake", "acrquiet"},
 		underbarrels: []string{"none", "acrvgrip", "acrangled"},
@@ -51,7 +48,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "acrquiet", quietRange: .92,
 	},
 	"vector": {
-		index: 7, id: "vector",
 		optics:       []string{"irons", "vecreflex", "vecholo"},
 		muzzles:      []string{"none", "veccomp", "vecquiet"},
 		underbarrels: []string{"vecvgrip", "vecangled", "veclaser"},
@@ -64,7 +60,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "vecquiet", quietRange: .90,
 	},
 	"scar": {
-		index: 8, id: "scar",
 		optics:       []string{"irons", "scarholo", "scarprism", "scarscope"},
 		muzzles:      []string{"none", "scarbrake", "scarquiet"},
 		underbarrels: []string{"none", "scarvgrip", "scarbipod"},
@@ -77,7 +72,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "scarquiet", quietRange: .92,
 	},
 	"mk14": {
-		index: 9, id: "mk14",
 		optics:       []string{"irons", "mk14prism", "mk14scope"},
 		muzzles:      []string{"none", "mk14brake", "mk14quiet"},
 		underbarrels: []string{"mk14bipod", "mk14vgrip", "mk14light"},
@@ -143,25 +137,6 @@ func equalExtendedBuilds(a, b map[string]WeaponBuild) bool {
 func isExtendedWeaponID(id string) bool {
 	_, ok := extendedSpecs[id]
 	return ok
-}
-
-func (h *Hub) updateExtendedBuilds(r *Room, p *Player, requested map[string]WeaponBuild) {
-	if len(requested) == 0 {
-		return
-	}
-	current := normalizeExtendedBuilds(p.WeaponBuilds)
-	next := mergeExtendedBuilds(current, requested)
-	if r.Phase == "lobby" || r.Phase == "over" {
-		p.WeaponBuilds, p.NextWeaponBuilds = next, nil
-		p.Peer.Send(Event{
-			"type": "loadout", "weapons": p.weapons(),
-			"m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds,
-		})
-	} else if !equalExtendedBuilds(next, current) {
-		p.NextWeaponBuilds = next
-	} else {
-		p.NextWeaponBuilds = nil
-	}
 }
 
 func (p *Player) extendedBuild(id string) WeaponBuild {

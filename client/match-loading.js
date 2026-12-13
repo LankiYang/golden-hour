@@ -64,6 +64,16 @@ export class MatchLoading {
     const mb = bytes => (bytes / 1024 / 1024).toFixed(1);
     this.update(15 + Math.min(1, loaded / total) * 55, '正在下载地图', `${mb(loaded)} / ${mb(total)} MB`);
   }
+  progress(progress) {
+    if (progress.stage === 'download') this.download(progress.loaded, progress.total);
+    else if (progress.stage === 'verify') this.update(72, '正在校验地图资源');
+    else if (progress.stage === 'parse') this.update(74, '正在解析地图场景');
+    else if (progress.stage === 'geometry') this.update(75 + progress.ratio * 7, '正在解码地图模型', progress.detail);
+    else if (progress.stage === 'lighting') this.update(86, '正在准备光照与阴影');
+    else if (progress.stage === 'mount') this.update(88, '正在构建场景与小地图');
+    else if (progress.stage === 'actors') this.update(89, '正在准备感染者模型与动作');
+    else if (progress.stage === 'textures') this.update(84, '正在准备材质与画面');
+  }
   // A mounted scene is not yet playable. Give the renderer two animation
   // frames to submit the actual spawn view before acknowledging this round.
   present(ready) {

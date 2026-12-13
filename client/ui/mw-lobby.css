@@ -581,6 +581,18 @@ body.compact-menu #ui #pg-online .mw-seg-btn {
 body.compact-menu #ui #pg-online #online-quick {
   grid-column: 1 / -1;
 }
+/* Keep space for the operator between the profile and dock on short phones. */
+@media (orientation: portrait) and (max-height: 640px) {
+  body.compact-menu #ui #pg-main.mw-lobby .mw-dock :is(.nv, .nv.primary, #loadcard) {
+    height: clamp(80px, 16vh, 96px);
+    min-height: 0;
+    padding-top: 4px;
+  }
+  body.compact-menu #ui #pg-main.mw-lobby .mw-dock :is(.mw-card-eyebrow, .sech) {
+    display: none;
+  }
+}
+
 @media (min-width: 740px) and (max-height: 360px) and (orientation: landscape) {
   body.compact-menu #ui #pg-online #online-quick {
     grid-column: auto;
@@ -1490,4 +1502,17 @@ body:not(.compact-menu) #pg-training #training-start b {
     left: 4.8rem;
     bottom: 2.3rem;
   }
+}
+
+#ui #pg-training #training-mode[hidden] { display: none; }
+#ui #pg-training .mw-seg-btn.is-active { color: #201304; background: var(--mw-accent); }
+@media (max-width: 760px) and (orientation: landscape) {
+  body.compact-menu #ui #pg-training .training-actions:has(#training-mode:not([hidden])) {
+    display: grid;
+    grid-template-columns: auto auto minmax(110px, 1fr);
+    gap: 6px;
+  }
+  body.compact-menu #ui #pg-training .training-actions:has(#training-mode:not([hidden])) .mw-seg-label,
+  body.compact-menu #ui #pg-training .training-actions:has(#training-mode:not([hidden])) .nv em { display: none; }
+  body.compact-menu #ui #pg-training .training-actions:has(#training-mode:not([hidden])) #training-start { min-width: 0; }
 }

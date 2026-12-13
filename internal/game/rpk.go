@@ -31,21 +31,6 @@ func (b RPKBuild) normalized() RPKBuild {
 	return b
 }
 
-func (h *Hub) updateRPKBuild(r *Room, p *Player, requested *RPKBuild) {
-	if requested == nil {
-		return
-	}
-	build := requested.normalized()
-	if r.Phase == "lobby" || r.Phase == "over" {
-		p.RPKBuild, p.NextRPKBuild = build, nil
-		p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild})
-	} else if build != p.RPKBuild {
-		p.NextRPKBuild = &build
-	} else {
-		p.NextRPKBuild = nil
-	}
-}
-
 func (p *Player) rpkWeapon(w Weapon) Weapon {
 	if w.ID != "rpk" {
 		return w
@@ -80,7 +65,7 @@ func (p *Player) rpkMovement() (float64, float64) {
 }
 
 func (p *Player) updateRPKAim(_ float64, buttons uint8) {
-	if p.Weapon != 5 {
+	if p.weaponBuildField() != "rpkBuild" {
 		p.RPKADS = 0
 		return
 	}

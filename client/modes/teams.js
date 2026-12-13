@@ -1,12 +1,12 @@
 // Team-mode presentation owns victory rules and labels. Map adapters only
 // supply scenery/minimap data; future round/objective modes register their own UI.
-export function prepareTeamHud({ engine, room }, { lobby = teamLobby, ruleLabel } = {}) {
+export function prepareTeamHud({ engine, room }, { lobby = teamLobby, ruleLabel, nativeTraining = false } = {}) {
   const hud = engine.ctx.hud;
   const start = hud.matchStart, board = hud.board;
   const modeName = room.modeName || room.modeId;
   const mapName = room.mapName || room.mapId;
   const menus = hud.menus;
-  const buildEnd = menus?.buildEnd;
+  const buildEnd = nativeTraining ? null : menus?.buildEnd;
   const pauseHeading = menus?.pages.pause?.querySelector('.kicker');
   const pauseRule = menus?.pages.pause?.querySelector('#p-board .sech span:last-child');
   const savedLabels = [pauseHeading, pauseRule].map(node => node?.textContent);

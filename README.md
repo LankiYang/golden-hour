@@ -1,6 +1,6 @@
 # 随时随地cod · Golden Hour
 
-[进入 B 站正式版](https://www.bilibili.com/toy/golden-hour/index.html) · [2026-12-13 发布与复现](docs/releases/2026-12-13-field.md) · [地图和模式](docs/maps-and-modes.md)
+[进入 B 站正式版](https://www.bilibili.com/toy/golden-hour/index.html) · [2026-12-13 发布与复现](docs/releases/2026-12-13-perf-save.md) · [地图和模式](docs/maps-and-modes.md)
 
 正式服提供五张对战地图和一张合作地图。核弹小镇支持团队死斗和热点争夺，运动场支持无尽尸潮和限时守点。联机由 Go 服务端裁决，支持 WebTransport、WebRTC 和 WebSocket。
 

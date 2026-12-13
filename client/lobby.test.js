@@ -223,10 +223,11 @@ test("entry creates public rooms and joins only the room selected in the hall", 
 
 test("online lobby UI avoids legacy certificate warnings and never sends loadout before net.writer is ready", () => {
   const pvp = fs.readFileSync(new URL("./pvp.js", import.meta.url), "utf8");
-  assert.doesNotMatch(pvp, /online-trust|online-directory-trust|信任证书|检查证书|证书错误|证书信任/);
+  const lobby = fs.readFileSync(new URL("./online-lobby.js", import.meta.url), "utf8");
+  assert.doesNotMatch(pvp + lobby, /online-trust|online-directory-trust|信任证书|检查证书|证书错误|证书信任/);
   assert.match(
     pvp,
-    /if\s*\(\s*engine\.active\s*&&\s*room\s*&&\s*net\.writer\s*&&\s*!busy\s*&&\s*engine\.loadoutKey\s*!==\s*loadoutKey\s*\)/,
+    /if\s*\(\s*engine\.active\s*&&\s*session\.room\s*&&\s*net\.writer\s*&&\s*!session\.busy\s*&&\s*engine\.loadoutKey\s*!==\s*loadoutKey\s*\)/,
     "updateLoadout must wait for room, net.writer, and !busy so join() never flashes '尚未连接服务器'",
   );
   assert.match(

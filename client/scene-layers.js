@@ -1,7 +1,7 @@
 // Asset ownership, independent of map IDs and gameplay modes. A map adapter
 // can replace scenery without changing the visibility of actors or effects.
 export class SceneLayers {
-  constructor(scene) { this.scene = scene; this.owners = new Map(); }
+  constructor(scene, suspend) { this.scene = scene; this.suspend = suspend; this.owners = new Map(); }
   share(...objects) {
     for (let object of objects) {
       if (!object) continue;
@@ -19,23 +19,31 @@ export class SceneLayers {
   hideMap() {
     const { scene } = this;
     const saved = [...this.owners].filter(([, owner]) => owner === 'map').map(([object]) => [object, object.visible]);
+    const suspended = this.suspend?.();
     const previous = scene.ghHiddenMapRoots;
     scene.ghHiddenMapRoots = new Set(saved.map(([object]) => object));
     const enforce = () => { for (const [object] of saved) object.visible = false; };
     const show = () => { for (const [object, visible] of saved) object.visible = visible; };
     enforce();
     let restored = false;
-    return { enforce, show, restore() {
+    return { enforce, show, afterCapture() {
+      if (restored) return;
+      enforce();
+      suspended?.afterCapture?.();
+    }, restore() {
       if (restored) return;
       restored = true;
-      show();
-      scene.ghHiddenMapRoots = previous;
+      try { suspended?.resume(); }
+      finally {
+        show();
+        scene.ghHiddenMapRoots = previous;
+      }
     } };
   }
 }
 
-export function nativeSceneLayers(debug) {
-  const layers = new SceneLayers(debug.gfx.scene), body = debug.fpbody, fx = debug.fx;
+export function nativeSceneLayers(debug, nativeScene) {
+  const layers = new SceneLayers(debug.gfx.scene, () => nativeScene?.suspend?.(debug)), body = debug.fpbody, fx = debug.fx;
   layers.share(debug.gfx.camera, body?.op?.root, body?.view, body?.rest, body?.pud,
     debug.vm?.laserDot, debug.glass?.shards,
     fx?.p?.mesh, fx?.distort?.mesh, fx?.decals?.mesh, ...(fx?.lights || []).map(entry => entry.l));

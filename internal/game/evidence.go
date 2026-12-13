@@ -143,6 +143,8 @@ func (h *Hub) evidenceFor(r *Room, p *Player, atMS int64) *combatHistory {
 
 func (h *Hub) recordCombatSample(r *Room, p *Player, now time.Time) {
 	atMS := now.UnixMilli()
+	h.evidenceMu.Lock()
+	defer h.evidenceMu.Unlock()
 	history := h.evidenceFor(r, p, atMS)
 	history.samples.add(combatSample{
 		AtMS: atMS, Round: r.Round, Tick: h.TickID, Position: p.Motion.Pos,
@@ -153,6 +155,8 @@ func (h *Hub) recordCombatSample(r *Room, p *Player, now time.Time) {
 
 func (h *Hub) recordCombatShot(r *Room, p *Player, shot combatShot) {
 	shot.AtMS = h.Started.Add(time.Duration(h.Now * float64(time.Second))).UnixMilli()
+	h.evidenceMu.Lock()
+	defer h.evidenceMu.Unlock()
 	history := h.evidenceFor(r, p, shot.AtMS)
 	history.shots.add(shot, combatShotLimit)
 }

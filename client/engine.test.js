@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { hotelScene } from "./maps/hotel-scene.js";
 import { Engine } from "./engine.js";
 import { STEP, SPRINT, CROUCH, SLIDE, JUMP } from "./simulation.js";
 import { World } from './simulation.js';
@@ -8,7 +9,7 @@ import { Vector3 } from 'three';
 function fixture() {
   const vector = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } });
   let time = 0;
-  const engine = new Engine({ id: 1, writer: {}, input() {} }, { now: () => time });
+  const engine = new Engine({ id: 1, writer: {}, input() {} }, { now: () => time, nativeScene: hotelScene });
   const update = engine.update.bind(engine);
   engine.update = (dt, arsenal) => { time += dt * 1000; return update(dt, arsenal); };
   engine.active = true;
@@ -355,14 +356,14 @@ test("combat events wait for the first snapshot to create remote actors", () => 
 
   engine.event({ type: "kill", killer: 1, victim: 2 });
   assert.deepEqual(order, []);
-  assert.equal(engine.initialEvents.length, 1);
+  assert.equal(engine.stream.initialEvents.length, 1);
 
   const me = { ...engine.predicted, id: 1, alive: true, hp: 100, team: 0, ack: 0, weapon: "ar", reload: 0, ammo: 30, reserve: 150 };
   const other = { ...me, id: 2, team: 1, x: 4 };
   engine.snapshot({ phase: "live", remaining: 1000, scores: [0, 0], players: [me, other] });
 
   assert.deepEqual(order, ["sync", "kill"]);
-  assert.equal(engine.hasInitialSnapshot, true);
+  assert.equal(engine.stream.ready, true);
 });
 
 test("initial combat event buffering is bounded and drops stale effects", () => {
@@ -370,13 +371,13 @@ test("initial combat event buffering is bounded and drops stale effects", () => 
   let applied = 0;
   engine.applyEvent = () => applied++;
   for (let i = 0; i < 70; i++) engine.event({ type: "shot", id: i });
-  assert.equal(engine.initialEvents.length, 64);
-  engine.initialEvents[0].received = performance.now() - 2000;
+  assert.equal(engine.stream.initialEvents.length, 64);
+  engine.stream.initialEvents[0].received = engine.now() - 2000;
 
-  engine.flushInitialEvents();
+  engine.stream.flush(engine.now(), event => engine.applyEvent(event));
 
   assert.equal(applied, 63);
-  assert.equal(engine.initialEvents.length, 0);
+  assert.equal(engine.stream.initialEvents.length, 0);
 });
 
 test("initial combat buffering preserves confirmations during a full-auto event burst", () => {
@@ -385,13 +386,13 @@ test("initial combat buffering preserves confirmations during a full-auto event 
   engine.event({ type: "damage", id: 2, attacker: 1, hp: 60 });
   engine.event({ type: "kill", killer: 1, victim: 2 });
 
-  assert.equal(engine.initialEvents.length, 64);
-  assert.equal(engine.initialEvents.filter(item => item.event.type === "shot").length, 62);
-  assert.deepEqual(engine.initialEvents.slice(-2).map(item => item.event.type), ["damage", "kill"]);
+  assert.equal(engine.stream.initialEvents.length, 64);
+  assert.equal(engine.stream.initialEvents.filter(item => item.event.type === "shot").length, 62);
+  assert.deepEqual(engine.stream.initialEvents.slice(-2).map(item => item.event.type), ["damage", "kill"]);
 
   for (let i = 0; i < 20; i++) engine.event({ type: "shot", id: i + 20 });
-  assert.equal(engine.initialEvents.some(item => item.event.type === "damage"), true);
-  assert.equal(engine.initialEvents.some(item => item.event.type === "kill"), true);
+  assert.equal(engine.stream.initialEvents.some(item => item.event.type === "damage"), true);
+  assert.equal(engine.stream.initialEvents.some(item => item.event.type === "kill"), true);
 });
 
 test("an online slide request stays latched until the server reports sliding", () => {
@@ -406,10 +407,9 @@ test("an online slide request stays latched until the server reports sliding", (
   engine.accumulator = 0;
   engine.error = { x: 0, y: 0, z: 0 };
   engine.pending = [];
-  engine.snapshots = [];
   engine.room = { players: [] };
   engine.remotes = new Map();
-  engine.hasInitialSnapshot = true;
+  engine.stream.ready = true;
   engine.roundStarted = true;
   engine.count = 0;
   engine.ctx = {
@@ -511,7 +511,7 @@ test("late snapshots cannot retain removed rigs and native disposal preserves sh
   let liveSkeletons = 0, disposed = 0;
   const shared = { dispose() { assert.fail("cached geometry and materials must stay alive"); } };
   engine.syncActors = () => {};
-  engine.hasInitialSnapshot = true;
+  engine.stream.ready = true;
   engine.createRemote = ({ id, team }) => {
     liveSkeletons++;
     engine.remotes.set(id, {
@@ -566,7 +566,7 @@ test("snapshot team changes replace and dispose the old team rig", () => {
   const { engine } = fixture();
   const order = [];
   engine.syncActors = () => {};
-  engine.hasInitialSnapshot = true;
+  engine.stream.ready = true;
   engine.remotes.set(2, { team: 0, rig: {
     dispose() { order.push("dispose"); },
     root: { removeFromParent() { order.push("remove"); } },
@@ -629,13 +629,13 @@ test("pausing sends neutral input immediately and clears pending action edges", 
 test("a delayed newer snapshot never rewinds remote rendering time", () => {
   const { engine } = fixture();
   const now = performance.now();
-  engine.snapshots = [{ time: 1000, received: now, players: [] }];
+  engine.stream.push({ time: 1000, players: [] }, now);
   engine.renderRemotes = Engine.prototype.renderRemotes;
   engine.renderRemotes(1 / 60);
-  const first = engine.remoteRenderTime;
-  engine.snapshots.push({ time: 1033, received: now + 200, players: [] });
+  const first = engine.stream.renderTime;
+  engine.stream.push({ time: 1033, players: [] }, now + 200);
   engine.renderRemotes(1 / 60);
-  assert.ok(engine.remoteRenderTime >= first);
+  assert.ok(engine.stream.renderTime >= first);
 });
 
 test("shot and melee rewind to the server tick currently shown to the player", () => {
@@ -649,7 +649,7 @@ test("shot and melee rewind to the server tick currently shown to the player", (
   engine.phase = "live";
   engine.gh = { G: { state: "playing" } };
   engine.player = { alive: true };
-  engine.snapshots = [{ tick: 120, time: 2000, received: now, players: [] }];
+  engine.stream.push({ tick: 120, time: 2000, players: [] }, now);
 
   assert.equal(engine.serverViewTick(), 114, "the 100 ms remote interpolation offset is included");
   engine.melee(engine.player, { x: 0, y: 0, z: -1 });
@@ -710,7 +710,7 @@ test("a local team change rebuilds unchanged remote teams with their new allegia
   const { engine } = fixture();
   const steps = [];
   engine.syncActors = () => {};
-  engine.hasInitialSnapshot = true;
+  engine.stream.ready = true;
   engine.remotes.set(2, { team: 0, visualTeam: 0, rig: {
     dispose() { steps.push("dispose"); }, root: { removeFromParent() {} },
   } });
@@ -757,7 +757,6 @@ test('online hotel shots and melee trigger prop physics and interactive shootabl
   p.pos = new Vector3();
   p.eye = new Vector3(0, 1.62, 0);
   engine.gh = { G: { state: 'playing' } };
-  engine.mapId = 'hotel';
   const calls = [];
   const chair = { mat: 'wood', breakable: null };
   const vase = { mat: 'ceramic', breakable: 'ceramic' };
@@ -775,6 +774,7 @@ test('online hotel shots and melee trigger prop physics and interactive shootabl
   engine.ctx.fx = { tracer: (_, end) => calls.push(['tracer', end.z]), impact: (surf) => calls.push(['fxImpact', surf]), smoke: () => calls.push(['smoke']) };
   engine.ctx.audio = { impact: (surf) => calls.push(['audioImpact', surf]), propHit: (pt, mat) => calls.push(['propHit', mat, pt.z]) };
 
+  engine.mapRuntime = hotelScene.createRuntime(engine);
   const bottle = { onShot: () => { bottle.off = true; calls.push(['onShot', 'bottle']); }, silent: true, off: false };
   engine.world = new World([{ min: [-1, 0, -6], max: [1, 3, -5], surf: 'glass', nativeCol: bottle }, { min: [-2, 0, -10], max: [2, 3, -9], surf: 'concrete' }]);
 
@@ -802,7 +802,7 @@ test('online hotel shots and melee trigger prop physics and interactive shootabl
 
   calls.length = 0;
   targetBody = chair;
-  engine.mapId = 'sublevel-07';
+  engine.mapRuntime = null;
   engine.shotFeedback(p, origin, dir, origin, 140, { weaponId: 'ar' });
   assert.equal(calls.some(c => c[0] === 'impulse'), false, 'GLTF maps must not hit hidden hotel props');
 });
@@ -819,12 +819,12 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
   engine.ctx.audio = { ...engine.ctx.audio, lounge: { kill: () => resets.push('loungeKill') } };
   engine.ctx.resetWorld = () => resets.push('resetWorld');
   engine.gh = { G: { state: 'playing' }, three: {} };
-  engine.mapId = 'hotel';
+  engine.mapRuntime = hotelScene.createRuntime(engine);
   engine.input.locked = true;
   engine.update(1 / 60, ars);
   assert.equal(pushes.length, 1, 'local player pushes hotel props while alive in live play');
 
-  engine.snapshots = [{ time: 1000, received: performance.now(), players: [{ id: 2, x: 1, y: 0, z: 2, vx: 3, vz: 0, yaw: 0, pitch: 0, alive: true, connected: true, weapon: 'ar', ground: true, reload: 0 }] }];
+  engine.stream.push({ time: 1000, players: [{ id: 2, x: 1, y: 0, z: 2, vx: 3, vz: 0, yaw: 0, pitch: 0, alive: true, connected: true, weapon: 'ar', ground: true, reload: 0 }] }, performance.now());
   engine.remotes.set(2, { weapon: 'ar', actor: { pos: new Vector3(), yaw: 0 }, rig: { root: { visible: true, removeFromParent() {} }, setWeapon() {}, update() {} }, state: { pos: new Vector3() } });
   Engine.prototype.renderRemotes.call(engine, 1 / 60);
   assert.equal(pushes.length, 2, 'remote actors push hotel props on hotel');
@@ -848,16 +848,25 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
     engine.ctx.arsenal = { slots: [{ def: { id: 'ar' } }], reset() {} };
     engine.ctx.audio = { ...engine.ctx.audio, music: { menu() {} } };
     engine.ctx.combat = {};
-    engine.original = { actors: [], bots: [], arsenal: {} };
+    engine.original = { actors: [], bots: [], arsenal: {}, scoreLimit: 40 };
+    engine.ctx.match.scoreLimit = 180;
     p.reset = () => {};
     engine.exit();
+    assert.equal(engine.ctx.match.scoreLimit, 40, 'online score limit must not leak into training');
     assert.equal(resets.includes('physics'), true);
     assert.equal(resets.includes('resetWorld'), true);
     assert.equal(resets.includes('loungeKill'), true);
 
     resets.length = 0;
+    const pages = [];
+    engine.ctx.hud.menus.go = page => pages.push(page);
     await engine.enter('ar');
     assert.deepEqual(resets, ['fx', 'glass', 'physics', 'resetWorld', 'loungeKill', 'glass'], 'entering online mode clears prior single-player destruction');
+    assert.deepEqual(pages, ['online']);
+    engine.exit();
+    pages.length = 0;
+    await engine.enter('ar', undefined, 'training');
+    assert.deepEqual(pages, ['training'], 'local simulation must never open the network directory');
   } finally {
     globalThis.document = oldDocument;
   }
@@ -876,4 +885,147 @@ test("CORDON waits for the objective result without the PvP final-kill banner", 
     assert.equal(engine.ending.modeState, summary);
     assert.equal(calls.filter(c => c[0] === "report").length, 1);
   }
+});
+
+test("joining reads each build once and preserves legacy and keyed loadout fields", () => {
+  const { engine } = fixture();
+  const calls = [];
+  const build = id => { calls.push(id); return { optic: id }; };
+  engine.gh = { debug: { m200Art: { build }, rpkArt: { build } } };
+  const extended = ["acr", "vector", "scar", "mk14"];
+  const weaponBuilds = Object.fromEntries(extended.map(id => [id, { optic: id }]));
+  for (const id of ["ar", "m200", "rpk", ...extended]) {
+    calls.length = 0;
+    const legacy = ["m200", "rpk"].includes(id) ? { [id + "Build"]: { optic: id } } : {};
+    assert.deepEqual(engine.joinBuilds(id), { ...legacy, weaponBuilds });
+    assert.deepEqual(calls, [...(Object.keys(legacy).length ? [id] : []), ...extended]);
+    const patch = extended.includes(id) ? { weaponBuilds: { [id]: weaponBuilds[id] } } : legacy;
+    assert.deepEqual(engine.equipCommand(id), { type: "equip", weapon: id, ...patch });
+  }
+  engine.specs = [{ id: "ar" }];
+  assert.deepEqual(engine.equipCommand("scar"), { type: "equip", weapon: "ar" });
+});
+
+test("partial legacy loadout updates preserve other channels until a new welcome", () => {
+  const { engine } = fixture();
+  const seen = [];
+  engine.gh = { debug: { rpkArt: { stats(id, build) { seen.push(id); return { id, build }; } } } };
+  engine.ctx.arsenal.slots = [{ def: { id: "rpk" } }, { def: { id: "acr" } }];
+  engine.applyEvent({ type: "welcome", rpkBuild: {}, weaponBuilds: { acr: {} } });
+  engine.applyEvent({ type: "loadout", m200Build: {} });
+  assert.deepEqual(seen, ["rpk", "acr", "rpk", "acr"]);
+  engine.applyEvent({ type: "welcome", weapons: [{ id: "ar" }] });
+  assert.equal(seen.length, 4);
+});
+
+test("a new round and a resumed welcome discard the previous interpolation history and delayed feedback", () => {
+  for (const type of ["round-start", "welcome"]) {
+    const { engine } = fixture();
+    engine.stream.push({ time: 3000, tick: 180, players: [] }, 30);
+    engine.stream.timeAt(40);
+    engine.event({ type: "kill", victim: 2, killer: 1 });
+    engine.event({ type });
+    assert.equal(engine.stream.ready, false);
+    assert.equal(engine.stream.history.length, 0);
+    assert.equal(engine.stream.initialEvents.length, 0);
+    assert.equal(engine.stream.renderTime, null);
+    assert.equal(engine.lastSnapshot, null);
+  }
+});
+
+test("new modes can suppress intermediate settlement and final-kill effects without an engine ID check", () => {
+  const { engine, timers } = endingFixture();
+  const mode = { roundHud: { matchFinished: room => room.done, finalKill: false } };
+  engine.setRoom({ phase: "live", modeId: "custom", players: [], done: false }, undefined, mode);
+  const me = { ...engine.predicted, id: 1, team: 0, alive: true, weapon: "ar", ack: 0, hp: 100 };
+  const over = { phase: "over", players: [me], remaining: 0, scores: [1, 1] };
+  engine.snapshot(over);
+  assert.equal(engine.ending, null);
+  engine.room.done = true;
+  engine.snapshot(over);
+  assert.equal(engine.ending.ready, true);
+  assert.equal(timers.size, 0);
+});
+
+test('co-op pickups during reload and missing weapon snapshots cannot freeze the reload pose', () => {
+  const { engine } = fixture();
+  const slot = { def: { id: 'vector' }, ammo: 0, reserve: 60 };
+  const arsenal = engine.ctx.arsenal = { slot, slots: [slot], state: 'ready' };
+  engine.ctx.vm = { release() {} };
+  engine.original = { reload() { this.state = 'reload'; } };
+  engine.net.send = async () => {};
+  engine.startReload();
+  engine.reconcileAmmo({ weapon: 'vector', alive: true, reload: 1200, ammo: 0, reserve: 90 });
+  engine.reconcileAmmo({ weapon: 'vector', alive: true, reload: 0, ammo: 25, reserve: 65 });
+  assert.equal(arsenal.state, 'ready');
+  assert.equal(engine.reloadRequest, null);
+  slot.ammo = 0;
+  engine.startReload();
+  engine.now = () => 4000;
+  engine.reconcileAmmo({ weapon: 'ar', alive: true, reload: 0, ammo: 30, reserve: 60 });
+  assert.equal(arsenal.state, 'ready');
+  assert.equal(slot.ammo, 0);
+});
+
+test('a coalesced headshot refreshes the marker even when native audio is throttled', () => {
+  const engine = new Engine({ id: 7 });
+  const played = [];
+  const hmHead = { currentTime: 91, playState: 'running', play() { played.push(this.currentTime); } };
+  engine.player = { pos: new Vector3() };
+  engine.ctx = { hud: { hitT: 100, a: {hmHead}, hit() {} }, fx:{}, audio:{} };
+  const hit = { type: 'damage', id: 8, attacker: 7, hp: 80, head: true };
+  engine.applyEvent(hit);
+  engine.applyEvent({...hit,attacker: 9});
+  assert.deepEqual(played, [0]);
+});
+
+test('infected hit confirmation survives missing rigs and broken effect callbacks', () => {
+  const engine = new Engine({id: 2});
+  engine.phase = 'live';
+  engine.roundStarted = true;
+  engine.player = { pos: new Vector3() };
+  const marks = [];
+  engine.ctx = {
+    hud: {hit: (...args) => marks.push(args)},
+    fx: {impact() { throw Error('discarded effect'); }},
+    audio: {impact() { throw Error('unavailable audio'); }},
+  };
+  const hit = {type:'zombie-hit',id:2147483650,attacker:'2',head:true,kill:true,point:[1,2,3],dir:[0,0,-1]};
+  engine.applyEvent(hit);
+  engine.applyEvent({...hit, attacker:3});
+  assert.deepEqual(marks, [[true,true,false]]);
+});
+
+test('reload rejection is scoped to one request and leaves its replacement intact', () => {
+  const {engine} = fixture(), sent = [];
+  const slot = {def:{id:'vector', mag:25}, ammo:0, reserve:65};
+  const a = engine.ctx.arsenal = {slot, slots:[slot], state:'ready'};
+  engine.ctx.vm = {release() {}};
+  engine.original = {reload() { this.state = 'reload'; }};
+  engine.net.send = async command => sent.push(command);
+  engine.startReload();
+  const reject = {type:'reload-rejected', nonce:sent[0].nonce};
+  assert.equal(sent[0].weapon, 'vector');
+  engine.applyEvent(reject);
+  assert.equal(a.state, 'ready');
+  engine.startReload();
+  engine.applyEvent(reject);
+  assert.equal(a.state, 'reload');
+  engine.reconcileAmmo({weapon:'vector', alive:false, ammo:0, reserve:65, reload:0});
+  assert.equal(a.state, 'ready');
+  assert.equal(a.slot.ammo, 0);
+});
+
+test('a refused primary after revival restores the locked seat without changing menu preferences', () => {
+  const {engine} = fixture();
+  const ctx = engine.ctx;
+  ctx.settings.primary = 'acr';
+  ctx.arsenal = {slots:[{def:{id:'acr'}}], reset(id) { this.slots = [{def:{id}}]; }};
+  const event = {type:'equip-rejected', requested:'acr', primary:'vector', weapon:'vector'};
+  engine.applyEvent(event);
+  assert.equal(engine.primary, 'vector');
+  assert.equal(ctx.arsenal.slots[0].def.id, 'vector');
+  assert.equal(ctx.settings.primary, 'acr');
+  engine.applyEvent({...event, primary:'ar'});
+  assert.equal(engine.primary, 'vector');
 });

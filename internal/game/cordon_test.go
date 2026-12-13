@@ -143,17 +143,6 @@ func TestCordonNativeRooms(t *testing.T) {
 		if a.hitAt != 0 || a.staggerUntil <= h.Now {
 			t.Fatal("stagger did not interrupt windup")
 		}
-		player.Reserve[seat.primary] = cordonReserveMax - 5
-		z.cordon.supplies = []cordonPickup{{[3]float64{pos.X, pos.Y, pos.Z}, "ammo"}}
-		z.collectCordon(room)
-		if player.Reserve[seat.primary] != cordonReserveMax || len(z.cordon.supplies) != 0 {
-			t.Fatal("reserve cap")
-		}
-		z.cordon.supplies = []cordonPickup{{[3]float64{pos.X, pos.Y, pos.Z}, "ammo"}}
-		z.collectCordon(room)
-		if len(z.cordon.supplies) != 1 {
-			t.Fatal("full reserve consumed pickup")
-		}
 		z.cordon.relay = true
 		z.cordon.setZone(id, 0)
 		room.EndAt = h.Now
@@ -230,7 +219,7 @@ func TestCordonFlightPhases(t *testing.T) {
 	for i := 1; i < 60*45 && c.flight != nil; i++ {
 		now := float64(i) * Step
 		phases[c.flight.Phase] = true
-		c.fly(r, now)
+		c.fly(r, w, now)
 		c.advanceFlight(now)
 		if c.flight != nil && c.flight.Phase == "patrol" && c.scanUntil-now > 25.001 {
 			t.Fatal("scan duration")
@@ -334,5 +323,61 @@ func TestFieldCatalogIsolated(t *testing.T) {
 	}
 	if h.Catalog.Supports("cordon-field", "tdm") || !h.Catalog.Supports("hotel", "tdm") {
 		t.Fatal("bad team queue")
+	}
+}
+
+// After ten randomized waves the native-room host may be dead. Exercise pickup
+// eligibility explicitly so the reserve assertions always cover a live player.
+func TestCordonReservePickup(t *testing.T) {
+	p := &Player{ID: 1, Peer: &testPeer{}}
+	room := &Room{Players: map[uint32]*Player{p.ID: p}}
+	z := &zombieCoop{cordon: &cordonState{}, seats: map[uint32]*coopSeat{p.ID: {primary: 0}}}
+	p.Reserve[0] = cordonReserveMax - 5
+	z.cordon.supplies = []cordonPickup{{Kind: "ammo"}}
+	z.collectCordon(room)
+	if len(z.cordon.supplies) != 1 || p.Reserve[0] != cordonReserveMax-5 {
+		t.Fatal("dead player collected pickup")
+	}
+	p.Alive, p.HP = true, 100
+	z.collectCordon(room)
+	if p.Reserve[0] != cordonReserveMax || len(z.cordon.supplies) != 0 {
+		t.Fatal("reserve cap")
+	}
+	z.cordon.supplies = []cordonPickup{{Kind: "ammo"}}
+	z.collectCordon(room)
+	if len(z.cordon.supplies) != 1 {
+		t.Fatal("full reserve consumed pickup")
+	}
+}
+
+func TestParallelStadiumRooms(t *testing.T) {
+	if _, err := os.Stat("../../.local/cordon/assets/maps/cordon-field/1/manifest.json"); os.IsNotExist(err) {
+		t.Skip("restore stadium assets first")
+	}
+	h, err := NewFieldHub("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worlds := map[*World]bool{}
+	for _, mode := range []string{"cordon", "cordon-relay", "cordon", "cordon-relay"} {
+		b, err := h.Join(Hello{Create: true, MapID: "cordon-field", ModeID: mode}, &benchPeer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Handle(b, Command{Type: "start"})
+		r := h.Rooms[b.Room]
+		w := h.world(r)
+		if w == r.Map.World || worlds[w] {
+			t.Fatal("shared collision scratch in co-op")
+		}
+		worlds[w] = true
+	}
+	for i := 1; i <= 480; i++ {
+		h.Tick(h.Started.Add(time.Duration(i) * time.Second / TickRate))
+	}
+	for _, r := range h.Rooms {
+		if r.Phase != "live" || len(r.Mode.(*zombieCoop).actors) == 0 {
+			t.Fatal("co-op room failed to deploy")
+		}
 	}
 }

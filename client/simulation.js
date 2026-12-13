@@ -44,6 +44,20 @@ export function colliderOverlaps(c, x, z, r) {
   return lx + r > c.min[0] + 0.001 && lx - r < c.max[0] - 0.001 &&
     lz + r > c.min[2] + 0.001 && lz - r < c.max[2] - 0.001;
 }
+// Project a blocked step onto the contacted face in the wall's own axes.
+// Keep the original axis solver for corners and for successful stair climbs.
+export function wallSlide(c, x, z, dx, dz, r) {
+  const [u, v] = localXZ(c, x, z);
+  const cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
+  let nx, nz;
+  if (u <= c.min[0]-r+.002 || u >= c.max[0]+r-.002) {
+    nx = cs; nz = -sn;
+  } else if (v <= c.min[2]-r+.002 || v >= c.max[2]+r-.002) {
+    nx = sn; nz = cs;
+  } else return null;
+  const inward = dx*nx + dz*nz;
+  return [dx-inward*nx, dz-inward*nz];
+}
 export function colliderBoundsXZ(c) {
   if (!c.yaw) return [c.min[0], c.max[0], c.min[2], c.max[2]];
   const cs = Math.abs(Math.cos(c.yaw)), sn = Math.abs(Math.sin(c.yaw));
@@ -121,7 +135,7 @@ export class World {
       if (!c.noMove && c.max[1] <= y + .002 && colliderOverlaps(c, x, z, .32)) return true;
     return false;
   }
-  blockedAt(x, y, z, h) {
+  blockerAt(x, y, z, h) {
     for (const c of this.nearby(x, z))
       if (
         !c.noMove &&
@@ -129,8 +143,11 @@ export class World {
         y + h > c.min[1] + 0.002 &&
         y < c.max[1] - 0.002
       )
-        return true;
-    return false;
+        return c;
+    return null;
+  }
+  blockedAt(x, y, z, h) {
+    return !!this.blockerAt(x, y, z, h);
   }
   blocked(p, h) {
     return this.blockedAt(p.x, p.y, p.z, h);
@@ -251,10 +268,14 @@ export class World {
     }
     m.jumpHeld = jump;
     m.vy -= 22 * STEP;
+    const startX = m.x, startZ = m.z, startY = m.y;
+    let wall;
     for (let axis = 0; axis < 2; axis++) {
       const x = m.x + (axis === 0 ? m.vx * STEP : 0);
       const z = m.z + (axis === 1 ? m.vz * STEP : 0);
-      if (!this.blockedAt(x, m.y, z, height)) {
+      const hit = this.blockerAt(x, m.y, z, height);
+      if (hit?.yaw) wall = hit;
+      if (!hit) {
         if (this.requireSupport && !this.hasLanding(x, m.y, z)) continue;
         m.x = x;
         m.z = z;
@@ -271,6 +292,15 @@ export class World {
           stepped += top - m.y;
           m.y = top;
           m.z = z;
+        }
+      }
+    }
+    if (wall && m.y === startY) {
+      const slide = wallSlide(wall, startX, startZ, m.vx*STEP, m.vz*STEP, .32);
+      if (slide && slide[0]**2+slide[1]**2 > (m.x-startX)**2+(m.z-startZ)**2 + 1e-9) {
+        const x = startX + slide[0], z = startZ + slide[1];
+        if (!this.blockedAt(x, m.y, z, height) && (!this.requireSupport || this.hasLanding(x, m.y, z))) {
+          m.x = x; m.z = z;
         }
       }
     }

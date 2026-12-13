@@ -1,11 +1,22 @@
 package game
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // The raised parking slab overlaps the character footprint before its centre crosses the edge.
 func cordonGround(w *World, p Vec) Vec {
 	if w.Bounds.MaxX > 30 {
 		p.Y = 0
+		if len(w.stands) > 0 && p.X < w.stands[0].Max[0]+.32 {
+			for _, c := range w.stands {
+				if !c.overlaps(p.X, p.Z, .32) {
+					break
+				}
+				p.Y = c.Max[1]
+			}
+		}
 		if p.X > -21.32 && p.X < 9.32 && p.Z < -31.18 {
 			p.Y = .15
 		}
@@ -13,7 +24,94 @@ func cordonGround(w *World, p Vec) Vec {
 	return p
 }
 
-func prepareCordonRoutes(w *World) {
+// Only the field has this nested bank of concrete slabs. Read the actual
+// tread depths and heights from its collision mesh, including the top deck.
+func (w *World) standTread(c Collider) bool {
+	if len(w.stands) == 0 || c.Yaw != 0 {
+		return false
+	}
+	base := w.stands[0]
+	return c.Min == base.Min && c.Max[2] == base.Max[2]
+}
+
+func addStandNodes(w *World) {
+	// Look for nested slabs with a common rear edge and a walkable first rise.
+	// Do this once at map load, never as part of an actor's route search.
+	for _, base := range w.Colliders {
+		if base.NoMove || base.Yaw != 0 || base.Min[1] != 0 || base.Max[1] <= 0 || base.Max[1] > .42 || base.Max[2]-base.Min[2] < 4 {
+			continue
+		}
+		var rows []Collider
+		for _, c := range w.Colliders {
+			if !c.NoMove && c.Yaw == 0 && c.Min == base.Min && c.Max[2] == base.Max[2] {
+				rows = append(rows, c)
+			}
+		}
+		if len(rows) < 3 {
+			continue
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Max[0] > rows[j].Max[0] })
+		valid := true
+		for i := 1; i < len(rows); i++ {
+			rise := rows[i].Max[1] - rows[i-1].Max[1]
+			if rise <= 0 || rise > .42 || rows[i-1].Max[0]-rows[i].Max[0] < .5 {
+				valid = false
+				break
+			}
+		}
+		if valid && rows[0].Max[1] <= .42 {
+			w.stands = rows
+			break
+		}
+	}
+	if len(w.stands) == 0 {
+		return
+	}
+	grid := map[[2]int][]int{}
+	for i, n := range w.Nodes {
+		k := coopCell(n.Vec())
+		grid[k] = append(grid[k], i)
+	}
+	for row, c := range w.stands {
+		back := c.Min[0]
+		if row+1 < len(w.stands) {
+			back = w.stands[row+1].Max[0]
+		}
+		// A step starts when the leading edge of the .32 m footprint touches it.
+		width := c.Max[0] - back
+		spacing := width / math.Ceil(width/1.01)
+		for x := c.Max[0] + .32 - spacing/2; x > back+.31; x -= spacing {
+			for z := c.Min[2] + 1; z < c.Max[2]-.32; z++ {
+				p := cordonGround(w, Vec{X: x, Z: z})
+				if w.blocked(p.Add(Vec{Y: .018}), 1.86) {
+					continue
+				}
+				n := NavNode{Pos: [3]float64{x, p.Y, z}, Links: []int{}}
+				k := coopCell(p)
+				for dx := -1; dx <= 1; dx++ {
+					for dz := -1; dz <= 1; dz++ {
+						for _, j := range grid[[2]int{k[0] + dx, k[1] + dz}] {
+							q := w.Nodes[j].Vec()
+							if flatDistance(p, q) > 1.55 || math.Abs(p.Y-q.Y) > .42 {
+								continue
+							}
+							n.Links = append(n.Links, j)
+							w.Nodes[j].Links = append(w.Nodes[j].Links, len(w.Nodes))
+						}
+					}
+				}
+				grid[k] = append(grid[k], len(w.Nodes))
+				w.Nodes = append(w.Nodes, n)
+			}
+		}
+	}
+}
+
+func prepareCordonRoutes(w *World, id string) {
+	if id == "cordon-field" {
+		w.Build()
+		addStandNodes(w)
+	}
 	w.Build()
 	for i := range w.Nodes {
 		p := cordonGround(w, w.Nodes[i].Vec())

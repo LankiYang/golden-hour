@@ -30,21 +30,6 @@ func (b M200Build) normalized() M200Build {
 	return b
 }
 
-func (h *Hub) updateM200Build(r *Room, p *Player, requested *M200Build) {
-	if requested == nil {
-		return
-	}
-	build := requested.normalized()
-	if r.Phase == "lobby" || r.Phase == "over" {
-		p.M200Build, p.NextM200Build = build, nil
-		p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build})
-	} else if build != p.M200Build {
-		p.NextM200Build = &build
-	} else {
-		p.NextM200Build = nil
-	}
-}
-
 func (p *Player) weapon(index int) Weapon {
 	w := Weapons[index]
 	if w.ID == "rpk" {
@@ -72,25 +57,30 @@ func (p *Player) weapon(index int) Weapon {
 }
 
 func (p *Player) weaponMovement() (float64, float64) {
-	if p.Weapon == 5 {
+	switch p.weaponBuildField() {
+	case "rpkBuild":
 		return p.rpkMovement()
-	}
-	if p.Weapon >= 6 && p.Weapon < len(Weapons) {
+	case "weaponBuilds":
 		return p.extendedMovement()
+	case "m200Build":
+		return p.m200Movement()
+	default:
+		return 1, 1
 	}
-	return p.m200Movement()
 }
 
 func (p *Player) weapons() []Weapon {
 	weapons := append([]Weapon(nil), Weapons...)
-	for i := 4; i < len(weapons); i++ {
-		weapons[i] = p.weapon(i)
+	for i, registration := range weaponCatalog {
+		if registration.buildField != "" {
+			weapons[i] = p.weapon(i)
+		}
 	}
 	return weapons
 }
 
 func (p *Player) m200Movement() (float64, float64) {
-	if p.Weapon != 4 {
+	if p.weaponBuildField() != "m200Build" {
 		return 1, 1
 	}
 	mobility, adsMove := .78, .62
@@ -111,7 +101,7 @@ func (p *Player) m200Movement() (float64, float64) {
 }
 
 func (p *Player) updateM200Aim(now float64, buttons uint8) {
-	if p.Weapon != 4 {
+	if p.weaponBuildField() != "m200Build" {
 		p.M200ADS = 0
 		return
 	}

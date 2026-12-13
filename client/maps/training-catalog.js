@@ -1,3 +1,4 @@
+import { nativeScene, mapSceneAdapter } from '../content-adapters.js';
 import { validSceneDescriptor, validateMapData } from '../catalog.js';
 
 const base = new URL('../../assets/maps/', import.meta.url);
@@ -18,14 +19,26 @@ export async function loadTrainingCatalog(fetcher = fetch) {
       !registry.maps.every(map => ID.test(map?.id) && VERSION.test(map.version)))
     throw Error('单人训练地图目录无效。');
   const maps = await Promise.all(registry.maps.map(async ({ id, version }) => {
+    const training = Object.values(registry.training ?? {}).find(profile => profile.maps.includes(id));
     const manifest = await readJSON(new URL(id + '/' + version + '/manifest.json', base), signal, fetcher);
     if (manifest.schema !== 1 || manifest.id !== id || manifest.version !== version || !manifest.name ||
         manifest.worldAsset !== 'world.json' || manifest.gameplayAsset !== 'gameplay.json' ||
         !validSceneDescriptor(manifest))
       throw Error('单人训练地图配置无效。');
+    if (training !== undefined) {
+      if (!Array.isArray(training.modes) || !training.modes.length ||
+          !training.modes.every(mode => ID.test(mode?.id) && mode.name) ||
+          !Array.isArray(training.difficulties) || !training.difficulties.includes(training.defaultDifficulty) ||
+          !training.difficulties.every(id => ID.test(id)) || !training.difficultyLabel)
+        throw Error('单人训练模式配置无效。');
+      manifest.training = training;
+    }
     return manifest;
   }));
-  const available = maps.filter(map => map.training !== false && ['hotel', 'gltf'].includes(map.clientScene));
+  const available = maps.filter(map => {
+    const adapter = mapSceneAdapter(map.clientScene);
+    return map.training !== false && (adapter === nativeScene || typeof adapter?.prepareTrainingWorld === 'function');
+  });
   if (!available.some(map => map.id === registry.defaultMap)) throw Error('缺少默认训练地图。');
   return { defaultMap: registry.defaultMap, maps: available };
 }
@@ -36,6 +49,14 @@ export async function loadTrainingMap(map, signal, fetcher = fetch) {
     readJSON(new URL('world.json', folder), signal, fetcher),
     readJSON(new URL('gameplay.json', folder), signal, fetcher),
   ]);
+  // Offline JSON can omit the false flags emitted by the Go map API.
+  if (Array.isArray(world.colliders)) {
+    for (const box of world.colliders) {
+      if (!box || typeof box !== 'object') continue;
+      if (!('noMove' in box)) box.noMove = false;
+      if (!('noRay' in box)) box.noRay = false;
+    }
+  }
   const data = validateMapData({ ...world, ...map, mapId: map.id }, map.id, map.version);
   const { minX, maxX, minZ, maxZ } = data.bounds;
   const spawns = gameplay.spawns;

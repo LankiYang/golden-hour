@@ -57,15 +57,13 @@ func (h *Hub) updateDeployment(r *Room) {
 	r.deploy = nil
 	// Mode timers were initialized alongside the spawn snapshot. Exclude the
 	// loading interval, including from the first hill and co-op setup stage.
-	elapsed := h.Now - d.started
-	switch mode := r.Mode.(type) {
-	case *hardpoint:
-		mode.hillEndsAt += elapsed
-	case *zombieCoop:
-		mode.deadline += elapsed
-		mode.started += elapsed
-		mode.missionStart += elapsed
-		mode.notBefore += elapsed
+	if mode, ok := r.Mode.(deploymentTimer); ok {
+		mode.onDeploymentReady(h.Now - d.started)
 	}
 	h.broadcastRoom(r)
+}
+
+// Only modes that start clocks before the scene is ready need this hook.
+type deploymentTimer interface {
+	onDeploymentReady(elapsed float64)
 }

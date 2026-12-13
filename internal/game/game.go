@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -22,6 +23,7 @@ type Peer interface {
 	Close(string)
 }
 type Hello struct {
+	Primary           string                 `json:"primary,omitempty"`
 	SceneSync         bool                   `json:"sceneSync"`
 	Type              string                 `json:"type"`
 	Name              string                 `json:"name"`
@@ -39,6 +41,7 @@ type Hello struct {
 	WeaponBuilds      map[string]WeaponBuild `json:"weaponBuilds,omitempty"`
 	CosmeticDatagrams bool                   `json:"cosmeticDatagrams"`
 	ShotAcks          bool                   `json:"shotAcks"`
+	CompactSnapshots  bool                   `json:"compactSnapshots,omitempty"`
 	// SourceIP is set by the transport, never by client JSON.
 	SourceIP string `json:"-"`
 }
@@ -93,9 +96,7 @@ func (w Weapon) damageAt(dist float64) float64 {
 	return damage
 }
 
-const numWeapons = 10
-
-var Weapons = []Weapon{
+var Weapons = registerWeapons([]Weapon{
 	{"ar", 30, 22, 22, 48, 1.68, 140, 60.0 / 700, 2.1, 30, 150, 1, 0},
 	{"smg", 27, 16, 13, 34, 1.45, 140, 60.0 / 780, 1.7, 32, 160, 1, 0},
 	{"shotgun", 22, 7, 7, 19, 1.20, 45, 60.0 / 75, 2.4, 6, 30, 8, .045},
@@ -106,7 +107,7 @@ var Weapons = []Weapon{
 	{"vector", 21, 12, 10, 28, 1.40, 140, 60.0 / 1140, 1.85, 25, 150, 1, 0},
 	{"scar", 36, 27, 24, 52, 1.55, 155, 60.0 / 520, 2.5, 20, 100, 1, 0},
 	{"mk14", 46, 37, 36, 68, 1.80, 175, 60.0 / 340, 2.6, 20, 100, 1, 0},
-}
+})
 
 type History struct {
 	Tick                   uint32
@@ -149,18 +150,23 @@ type Player struct {
 	SpawnAt, LastShotAt                                          float64
 	LastInput, Disconnected                                      time.Time
 	History                                                      []History
-	shotAcks                                                     bool
+	shotAcks, compactSnapshots                                   bool
 	shotReceived                                                 uint32
 	pendingShot                                                  *bufferedShot
+	fireBeforeReload                                             float64
 	participation                                                *matchParticipation
 }
 
 type bufferedShot struct {
 	command     Command
 	reloadAfter bool
+	reloadNonce float64
 }
 type Room struct {
+	mu               sync.Mutex
 	deploy           *deployment
+	resultUntil      float64
+	restartQueued    bool
 	world, baseWorld *World
 	ID               string
 	Map              *MapDefinition
@@ -187,23 +193,30 @@ type Binding struct {
 	UID        string
 }
 type Hub struct {
-	sync.Mutex
-	World       *World
-	Catalog     *Catalog
-	Rooms       map[string]*Room
-	nextID      uint32
-	TickID      uint32
-	Started     time.Time
-	Now         float64
-	MaxRooms    int
-	RequireUID  bool
-	lobby       map[string]RoomSummary
-	watchers    map[chan struct{}]struct{}
-	bans        map[string]BanEntry
-	ipBans      map[string]BanEntry
-	uidSessions map[string]int
-	banFile     string
-	evidence    map[evidenceSeat]*combatHistory
+	// Write ownership protects membership and the clock. Under a read
+	// lock, a room's state is accessible only with that room's mutex.
+	sync.RWMutex
+	tickMu        sync.Mutex
+	directoryMu   sync.Mutex
+	directoryJSON string
+	evidenceMu    sync.Mutex
+	simulation    simulationState
+	World         *World
+	Catalog       *Catalog
+	Rooms         map[string]*Room
+	nextID        atomic.Uint32
+	TickID        uint32
+	Started       time.Time
+	Now           float64
+	MaxRooms      int
+	RequireUID    bool
+	lobby         map[string]RoomSummary
+	watchers      map[chan struct{}]struct{}
+	bans          map[string]BanEntry
+	ipBans        map[string]BanEntry
+	uidSessions   map[string]int
+	banFile       string
+	evidence      map[evidenceSeat]*combatHistory
 
 	matchHistory *matchHistory
 }
@@ -231,11 +244,20 @@ func NewHubWithCatalog(catalog *Catalog) (*Hub, error) {
 }
 func (h *Hub) world(r *Room) *World {
 	base := h.baseWorld(r)
-	if r == nil || len(base.Glass) == 0 {
+	if r == nil || base == nil {
 		return base
 	}
-	if r.world == nil || r.baseWorld != base {
+	if r.world == nil || r.baseWorld != base || r.world.revision != base.revision {
 		r.baseWorld = base
+		if len(base.Glass) == 0 {
+			// Share read-only geometry, navigation and the collision grid.
+			local := *base
+			local.seen = make([]uint32, len(base.Colliders))
+			local.queryID = 0
+			local.routes = routeSearch{}
+			r.world = &local
+			return r.world
+		}
 		r.world = base.withGlass(func(change Event) {
 			change["type"], change["round"] = "glass", r.Round
 			h.broadcast(r, change)
@@ -353,7 +375,8 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				}
 				p.Generation++
 				p.Peer = peer
-				p.shotAcks, p.shotReceived, p.pendingShot = hello.ShotAcks, 0, nil
+				p.setSnapshotOptions(hello)
+				p.shotReceived, p.pendingShot = 0, nil
 				p.WeaponProtocol = hello.WeaponProtocol
 				p.sceneSync = hello.SceneSync
 				if room.deploy != nil && !p.sceneSync {
@@ -459,12 +482,18 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 		delete(room.Players, seat.ID)
 	}
-	h.nextID++
-	p := &Player{ID: h.nextID, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, WeaponProtocol: hello.WeaponProtocol, HP: 100, LastInput: time.Now()}
+	idNumber := h.nextID.Add(1)
+	p := &Player{ID: idNumber, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, WeaponProtocol: hello.WeaponProtocol, HP: 100, LastInput: time.Now()}
+	// Automatic rooms can start before the first equip message arrives.
+	if slot, ok := weaponSlots[hello.Primary]; ok && coopPrimary(slot) {
+		if _, coop := room.Mode.(*zombieCoop); coop {
+			p.Weapon = slot
+		}
+	}
 	p.M200Build = hello.M200Build.normalized()
 	p.RPKBuild = hello.RPKBuild.normalized()
 	p.WeaponBuilds = normalizeExtendedBuilds(hello.WeaponBuilds)
-	p.shotAcks = hello.ShotAcks
+	p.setSnapshotOptions(hello)
 	p.sceneSync = hello.SceneSync
 	room.Players[p.ID] = p
 	h.recordHistoryEvent(room, p, "join", 0, nil, p.LastInput)
@@ -493,7 +522,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
-	p.Peer.Send(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID, "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
+	p.sendWithLoadout(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID})
 	p.Peer.Send(h.roomForTeam(r, p.Team))
 }
 func (h *Hub) roomEvent(r *Room) Event {
@@ -612,8 +641,14 @@ func (h *Hub) ApplyInput(b Binding, in Input) {
 	if in.Type != "input" || !finite(in.Forward) || !finite(in.Right) || !finite(in.Yaw) || !finite(in.Pitch) || in.Seq == 0 {
 		return
 	}
-	h.Lock()
-	defer h.Unlock()
+	h.RLock()
+	defer h.RUnlock()
+	room := h.Rooms[b.Room]
+	if room == nil {
+		return
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
 	r, p := h.bound(b)
 	if p == nil || in.Seq <= p.Ack || in.Seq-p.Ack > 1024 {
 		return
@@ -635,8 +670,14 @@ func (h *Hub) ApplyInput(b Binding, in Input) {
 	p.Pitch = in.Pitch
 }
 func (h *Hub) Handle(b Binding, c Command) {
-	h.Lock()
-	defer h.Unlock()
+	h.RLock()
+	defer h.RUnlock()
+	room := h.Rooms[b.Room]
+	if room == nil {
+		return
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
 	r, p := h.bound(b)
 	if p == nil {
 		return
@@ -693,31 +734,31 @@ func (h *Hub) Handle(b Binding, c Command) {
 		h.startRound(r)
 		h.broadcastRoom(r)
 	case "equip":
-		h.updateM200Build(r, p, c.M200Build)
-		h.updateRPKBuild(r, p, c.RPKBuild)
-		h.updateExtendedBuilds(r, p, c.WeaponBuilds)
-		for i, w := range Weapons {
-			if w.ID == c.Weapon && i != p.Weapon {
-				if z, coop := r.Mode.(*zombieCoop); coop && !z.equip(h, p, i) {
-					return
+		p.updateLoadout(r.Phase, c)
+		if i, ok := weaponSlots[c.Weapon]; ok && i != p.Weapon {
+			if z, coop := r.Mode.(*zombieCoop); coop && !z.equip(r, p, i) {
+				if seat := z.seats[p.ID]; seat != nil {
+					p.Peer.Send(Event{"type": "equip-rejected", "requested": c.Weapon, "primary": Weapons[seat.primary].ID, "weapon": Weapons[p.Weapon].ID})
 				}
-				p.Weapon = i
-				p.pendingShot = nil
-				p.ReloadAt = 0
-				p.FireAt = math.Max(p.FireAt, h.Now+.35)
-				p.Peer.Send(Event{"type": "equipped", "weapon": w.ID})
 				return
 			}
+			p.Weapon = i
+			p.pendingShot = nil
+			p.interruptReload()
+			p.FireAt = math.Max(p.FireAt, h.Now+.35)
+			p.Peer.Send(Event{"type": "equipped", "weapon": c.Weapon})
+			return
 		}
 	case "loadout":
-		h.updateM200Build(r, p, c.M200Build)
-		h.updateRPKBuild(r, p, c.RPKBuild)
-		h.updateExtendedBuilds(r, p, c.WeaponBuilds)
+		p.updateLoadout(r.Phase, c)
 	case "reload":
-		if p.pendingShot != nil {
+		if c.Weapon != "" && c.Weapon != Weapons[p.Weapon].ID {
+			p.rejectReload(c.Nonce)
+		} else if p.pendingShot != nil {
 			p.pendingShot.reloadAfter = true
+			p.pendingShot.reloadNonce = c.Nonce
 		} else {
-			h.startReload(r, p)
+			h.startReload(r, p, c.Nonce)
 		}
 	case "shot":
 		h.shoot(r, p, c)
@@ -735,12 +776,21 @@ func (h *Hub) Handle(b Binding, c Command) {
 	}
 }
 func (h *Hub) startRound(r *Room) {
+	// A host request or a direct join into an automatic room may arrive
+	// while the last round is still being presented. Coalesce early starts.
+	if r.Phase == "over" && h.Now < r.resultUntil {
+		r.restartQueued = true
+		return
+	}
+	r.restartQueued, r.resultUntil = false, 0
 	h.fillBots(r)
 	d, defusalRound := r.Mode.(*defusal)
 	newMatch := defusalRound && d.matchFinished
 	r.Round++
 	// Recreate only this room's destructible state; map geometry is shared.
-	r.world = nil
+	if r.world != nil && r.world.glass != nil {
+		r.world = nil
+	}
 	h.world(r)
 	if !defusalRound || r.Round == 1 || newMatch {
 		r.Scores = [2]int{}
@@ -771,24 +821,7 @@ func (h *Hub) spawn(r *Room, p *Player) {
 	h.broadcastSpawn(r, p)
 }
 func (h *Hub) spawnState(r *Room, p *Player) {
-	if p.NextM200Build != nil {
-		p.M200Build, p.NextM200Build = *p.NextM200Build, nil
-		if p.Peer != nil {
-			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
-		}
-	}
-	if p.NextRPKBuild != nil {
-		p.RPKBuild, p.NextRPKBuild = *p.NextRPKBuild, nil
-		if p.Peer != nil {
-			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
-		}
-	}
-	if p.NextWeaponBuilds != nil {
-		p.WeaponBuilds, p.NextWeaponBuilds = p.NextWeaponBuilds, nil
-		if p.Peer != nil {
-			p.Peer.Send(Event{"type": "loadout", "weapons": p.weapons(), "m200Build": p.M200Build, "rpkBuild": p.RPKBuild, "weaponBuilds": p.WeaponBuilds})
-		}
-	}
+	p.applyPendingLoadout()
 	best, ok := h.mode(r).ChooseSpawn(h, r, p)
 	if !ok {
 		spawns := h.mapSpawns(r)
@@ -827,7 +860,10 @@ func (h *Hub) spawnState(r *Room, p *Player) {
 func (h *Hub) broadcastSpawn(r *Room, p *Player) {
 	h.broadcast(r, Event{"type": "spawn", "id": p.ID, "x": p.Motion.Pos.X, "y": p.Motion.Pos.Y, "z": p.Motion.Pos.Z, "yaw": p.Yaw})
 }
-func (h *Hub) Tick(now time.Time) {
+
+// prepareTick runs with exclusive membership access. Expiration can
+// remove rooms, revoke UID reservations and replace players with bots.
+func (h *Hub) prepareTick(now time.Time) bool {
 	h.Lock()
 	defer h.Unlock()
 	h.Now = now.Sub(h.Started).Seconds()
@@ -842,15 +878,16 @@ func (h *Hub) Tick(now time.Time) {
 		if coop {
 			grace = time.Duration(z.rules.Room.ReconnectGraceSeconds) * time.Second
 		}
-		changed := false
+		changed, connected := false, false
 		for pid, p := range r.Players {
+			connected = connected || p.Peer != nil
 			if !p.Bot && p.Peer == nil && now.Sub(p.Disconnected) > grace {
 				delete(r.Players, pid)
 				h.releaseUIDSessionLocked(p)
 				changed = true
 			}
 		}
-		if humanCount(r) == 0 {
+		if humanCount(r) == 0 || (coop && !connected && z.emptySince > 0 && h.Now-z.emptySince >= z.rules.Room.EmptyRoomGraceSeconds) {
 			delete(h.Rooms, id)
 			h.publishRoom(r)
 			continue
@@ -860,113 +897,121 @@ func (h *Hub) Tick(now time.Time) {
 			h.migrate(r)
 			h.broadcastRoom(r)
 		}
-		h.updateDeployment(r)
-		h.mode(r).Tick(h, r)
-		if coop && z.emptySince > 0 && h.Now-z.emptySince >= z.rules.Room.EmptyRoomGraceSeconds {
-			delete(h.Rooms, id)
-			h.publishRoom(r)
-			continue
-		}
-		if r.Phase == "countdown" && h.Now >= r.EndAt {
-			r.Phase = "live"
-			r.EndAt = h.Now + r.TimeLimit
-			started := time.Now()
-			for _, p := range r.Players {
-				p.ProtectedUntil = h.Now + 1
-				h.startParticipation(r, p, started)
-			}
-			h.broadcast(r, Event{"type": "live"})
-			h.broadcastRoom(r)
-		}
-		if h.mode(r).Active(r) {
-			for _, p := range r.Players {
-				if !p.Alive {
-					if p.RespawnAt > 0 && h.Now >= p.RespawnAt {
-						h.spawn(r, p)
-					}
-					continue
-				}
-				if coop && p.Peer == nil {
-					continue
-				}
-				if p.Bot || p.Peer == nil {
-					h.botInput(r, p)
-				}
-				in := p.Input
-				if !p.Bot && p.Peer != nil && now.Sub(p.LastInput) > 250*time.Millisecond {
-					in.Forward = 0
-					in.Right = 0
-					in.Buttons = 0
-				}
-				mobility, adsMove := p.weaponMovement()
-				h.world(r).moveWithSpeed(&p.Motion, in, mobility, adsMove)
-				p.updateM200Aim(h.Now, in.Buttons)
-				p.updateRPKAim(h.Now, in.Buttons)
-				p.updateExtendedAim(in.Buttons)
-				if sampleCombat && !coop && !p.Bot && p.Peer != nil {
-					h.recordCombatSample(r, p, now)
-				}
-				if p.Motion.Pos.Y < -7 {
-					h.kill(r, p, nil, false)
-					continue
-				}
-				if !coop && !inDefusal(r) && p.HP < 100 && h.Now-p.HurtAt > 5 {
-					p.HP = math.Min(100, p.HP+22*Step)
-				}
-				if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
-					w := p.weapon(p.Weapon)
-					if p.AI != nil && (p.Bot || p.Peer == nil) {
-						w.Mag = p.botWeapon().Mag
-					}
-					n := min(w.Mag-p.Ammo[p.Weapon], p.Reserve[p.Weapon])
-					p.Ammo[p.Weapon] += n
-					p.Reserve[p.Weapon] -= n
-					p.ReloadAt = 0
-				}
-				if shot := p.pendingShot; shot != nil && h.Now+1e-6 >= p.FireAt {
-					p.pendingShot = nil
-					if h.Now-p.FireAt <= shotBufferWindow {
-						w := p.weapon(p.Weapon)
-						if w.ID == "m200" {
-							w.Spread = p.m200Spread(h.Now)
-						} else if w.ID == "rpk" {
-							w.Spread = p.rpkSpread(h.Now)
-						} else if isExtendedWeaponID(w.ID) {
-							w.Spread = p.extendedSpread(h.Now)
-						}
-						h.shootWithRules(r, p, shot.command, w, nil, 0, 1)
-					}
-					if shot.reloadAfter {
-						h.startReload(r, p)
-					}
-				}
-			}
-			if h.Now >= r.EndAt || h.mode(r).ShouldEnd(r) {
-				h.end(r)
-			}
-		}
+
+	}
+	return sampleCombat
+}
+
+func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, coop := r.Mode.(*zombieCoop)
+	if r.restartQueued && h.Now >= r.resultUntil {
+		h.startRound(r)
+		h.broadcastRoom(r)
+	}
+	h.updateDeployment(r)
+	h.mode(r).Tick(h, r)
+	if r.Phase == "countdown" && h.Now >= r.EndAt {
+		r.Phase = "live"
+		r.EndAt = h.Now + r.TimeLimit
+		started := time.Now()
 		for _, p := range r.Players {
-			p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
+			p.ProtectedUntil = h.Now + 1
+			h.startParticipation(r, p, started)
 		}
-		if h.TickID%2 == 0 {
-			snapshot := h.snapshot(r)
-			var withAcks []byte
-			for _, p := range r.Players {
-				if p.Peer != nil {
-					packet := snapshot
-					if p.shotAcks {
-						if withAcks == nil {
-							withAcks = snapshotWithShotAcks(r, snapshot)
-						}
-						packet = withAcks
-					}
-					if p.WeaponProtocol < 2 {
-						packet = legacyWeaponSnapshotLimit(packet, 4)
-					} else if p.WeaponProtocol == 2 {
-						packet = legacyWeaponSnapshotLimit(packet, 6)
-					}
-					p.Peer.Snapshot(packet)
+		h.broadcast(r, Event{"type": "live"})
+		h.broadcastRoom(r)
+	}
+	if h.mode(r).Active(r) {
+		for _, p := range r.Players {
+			if !p.Alive {
+				if p.RespawnAt > 0 && h.Now >= p.RespawnAt {
+					h.spawn(r, p)
 				}
+				continue
+			}
+			if coop && p.Peer == nil {
+				continue
+			}
+			if p.Bot || p.Peer == nil {
+				h.botInput(r, p)
+			}
+			in := p.Input
+			if !p.Bot && p.Peer != nil && now.Sub(p.LastInput) > 250*time.Millisecond {
+				in.Forward = 0
+				in.Right = 0
+				in.Buttons = 0
+			}
+			mobility, adsMove := p.weaponMovement()
+			h.world(r).moveWithSpeed(&p.Motion, in, mobility, adsMove)
+			p.updateM200Aim(h.Now, in.Buttons)
+			p.updateRPKAim(h.Now, in.Buttons)
+			p.updateExtendedAim(in.Buttons)
+			if sampleCombat && !coop && !p.Bot && p.Peer != nil {
+				h.recordCombatSample(r, p, now)
+			}
+			if p.Motion.Pos.Y < -7 {
+				h.kill(r, p, nil, false)
+				continue
+			}
+			if !coop && !inDefusal(r) && p.HP < 100 && h.Now-p.HurtAt > 5 {
+				p.HP = math.Min(100, p.HP+22*Step)
+			}
+			if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
+				w := p.weapon(p.Weapon)
+				if p.AI != nil && (p.Bot || p.Peer == nil) {
+					w.Mag = p.botWeapon().Mag
+				}
+				n := min(w.Mag-p.Ammo[p.Weapon], p.Reserve[p.Weapon])
+				p.Ammo[p.Weapon] += n
+				p.Reserve[p.Weapon] -= n
+				p.ReloadAt = 0
+			}
+			if shot := p.pendingShot; shot != nil && h.Now+1e-6 >= p.FireAt {
+				p.pendingShot = nil
+				if h.Now-p.FireAt <= shotBufferWindow {
+					w := p.weapon(p.Weapon)
+					if w.ID == "m200" {
+						w.Spread = p.m200Spread(h.Now)
+					} else if w.ID == "rpk" {
+						w.Spread = p.rpkSpread(h.Now)
+					} else if isExtendedWeaponID(w.ID) {
+						w.Spread = p.extendedSpread(h.Now)
+					}
+					h.shootWithRules(r, p, shot.command, w, nil, 0, 1)
+				}
+				if shot.reloadAfter {
+					h.startReload(r, p, shot.reloadNonce)
+				}
+			}
+		}
+		if h.Now >= r.EndAt || h.mode(r).ShouldEnd(r) {
+			h.end(r)
+		}
+	}
+	for _, p := range r.Players {
+		p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
+	}
+	if h.TickID%2 == 0 {
+		snapshot := h.snapshot(r)
+		var withAcks, compact []byte
+		for _, p := range r.Players {
+			if p.Peer != nil {
+				packet := snapshot
+				if p.shotAcks {
+					if withAcks == nil {
+						withAcks = snapshotWithShotAcks(r, snapshot)
+					}
+					packet = withAcks
+					if p.compactSnapshots {
+						if compact == nil {
+							compact = compactSnapshot(withAcks)
+						}
+						packet = compact
+					}
+				}
+				p.Peer.Snapshot(snapshotForWeaponProtocol(packet, p.WeaponProtocol))
 			}
 		}
 	}
@@ -976,12 +1021,31 @@ func (h *Hub) Tick(now time.Time) {
 // bank firing time or carry a pending shot into another weapon or life.
 const shotBufferWindow = 5 * Step
 
-func (h *Hub) startReload(r *Room, p *Player) {
+// A cancelled reload must never outlive its animation. Retain independent
+// cooldowns, including a shot fired just before switching or going down.
+func (p *Player) interruptReload() {
+	if p.ReloadAt > 0 && p.FireAt == p.ReloadAt {
+		p.FireAt = p.fireBeforeReload
+	}
+	p.ReloadAt = 0
+}
+
+func (p *Player) rejectReload(nonce float64) {
+	if nonce > 0 && finite(nonce) && p.Peer != nil {
+		p.Peer.Send(Event{"type": "reload-rejected", "nonce": nonce})
+	}
+}
+
+func (h *Hub) startReload(r *Room, p *Player, nonce float64) {
 	w := p.weapon(p.Weapon)
 	if p.Alive && h.mode(r).Active(r) && p.ReloadAt == 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
+		p.fireBeforeReload = p.FireAt
 		p.ReloadAt = h.Now + w.Reload
 		p.FireAt = p.ReloadAt
 		h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": w.Reload})
+	} else if p.ReloadAt == 0 {
+		// A duplicate request while reloading is covered by the timer in snapshots.
+		p.rejectReload(nonce)
 	}
 }
 
@@ -1215,10 +1279,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 			}
 			killEvent["ads"] = ads
 			killEvent["multikill"] = false
-			for i, definition := range Weapons {
-				if definition.ID != weapon {
-					continue
-				}
+			if i, ok := weaponSlots[weapon]; ok {
 				if killer.WeaponKillStreak[i] > 0 && h.Now-killer.LastWeaponKillAt[i] <= 4 {
 					killer.WeaponKillStreak[i]++
 				} else {
@@ -1226,7 +1287,6 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 				}
 				killer.LastWeaponKillAt[i] = h.Now
 				killEvent["multikill"] = killer.WeaponKillStreak[i] >= 2
-				break
 			}
 		}
 	}
@@ -1242,6 +1302,7 @@ func (h *Hub) end(r *Room) {
 		return
 	}
 	r.Phase = "over"
+	r.resultUntil = h.Now + h.mode(r).Rules().ResultSeconds
 	if z, coop := r.Mode.(*zombieCoop); coop && z.result == "" {
 		z.result = "任务超时"
 	}

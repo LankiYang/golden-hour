@@ -1,6 +1,9 @@
 package game
 
-import "sort"
+import (
+	"encoding/json"
+	"sort"
+)
 
 // Room admission/start policy is independent of map content and mode rules.
 type RoomStartPolicy string
@@ -70,7 +73,7 @@ func (h *Hub) quickRoom(mapID, modeID, difficulty string) *Room {
 	bestHumans := 0
 	for _, r := range h.Rooms {
 		summary, visible := roomSummary(r)
-		if !visible || !summary.Joinable {
+		if !visible || !summary.Joinable || r.Phase == "over" && h.Now < r.resultUntil {
 			continue
 		}
 		// Quick matchmaking may join a running host-created match, but cannot
@@ -94,24 +97,42 @@ func (h *Hub) quickRoom(mapID, modeID, difficulty string) *Room {
 }
 
 func (h *Hub) PublicRooms() RoomsEvent {
-	h.Lock()
-	defer h.Unlock()
+	h.directoryMu.Lock()
+	defer h.directoryMu.Unlock()
+	return h.directoryLocked()
+}
+func (h *Hub) directoryLocked() RoomsEvent {
 	rooms := make([]RoomSummary, 0, len(h.lobby))
-	for _, r := range h.Rooms {
-		if summary, visible := roomSummary(r); visible {
-			rooms = append(rooms, summary)
-		}
+	for _, summary := range h.lobby {
+		rooms = append(rooms, summary)
 	}
 	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Room < rooms[j].Room })
 	return RoomsEvent{Type: "rooms", Rooms: rooms}
 }
 
+// RoomsJSON returns an immutable payload shared by all HTTP and SSE readers.
+// The cache holds only public summaries, never private room state.
+func (h *Hub) RoomsJSON() string {
+	h.directoryMu.Lock()
+	defer h.directoryMu.Unlock()
+	if h.directoryJSON == "" {
+		data, err := json.Marshal(h.directoryLocked())
+		if err != nil {
+			panic(err)
+		} // RoomSummary contains only strings, integers and booleans.
+		h.directoryJSON = string(data)
+	}
+	return h.directoryJSON
+}
+
 // publishRoom compares only visible fields, so ready/equip updates and 60 Hz
 // simulation ticks never allocate or broadcast lobby snapshots unnecessarily.
-// All callers hold the hub lock.
+// Callers own the room and have at least read access to the Hub.
 func (h *Hub) publishRoom(r *Room) {
 	summary, visible := roomSummary(r)
 	visible = visible && h.Rooms[r.ID] == r
+	h.directoryMu.Lock()
+	defer h.directoryMu.Unlock()
 	previous, existed := h.lobby[r.ID]
 	if visible {
 		if existed && previous == summary {
@@ -124,6 +145,7 @@ func (h *Hub) publishRoom(r *Room) {
 		}
 		delete(h.lobby, r.ID)
 	}
+	h.directoryJSON = ""
 	for watcher := range h.watchers {
 		select {
 		case watcher <- struct{}{}:
@@ -135,16 +157,16 @@ func (h *Hub) publishRoom(r *Room) {
 // WatchRooms coalesces changes for slow readers. Consumers fetch the current
 // PublicRooms snapshot after each signal and must cancel when their request ends.
 func (h *Hub) WatchRooms() (<-chan struct{}, func(), bool) {
-	h.Lock()
-	defer h.Unlock()
+	h.directoryMu.Lock()
+	defer h.directoryMu.Unlock()
 	if len(h.watchers) >= 128 {
 		return nil, nil, false
 	}
 	changes := make(chan struct{}, 1)
 	h.watchers[changes] = struct{}{}
 	cancel := func() {
-		h.Lock()
-		defer h.Unlock()
+		h.directoryMu.Lock()
+		defer h.directoryMu.Unlock()
 		delete(h.watchers, changes)
 	}
 	return changes, cancel, true

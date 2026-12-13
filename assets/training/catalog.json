@@ -1,0 +1,56 @@
+{
+  "field": {
+    "id": "cordon-field",
+    "version": "1"
+  },
+  "profiles": {
+    "survival": {
+      "maps": [
+        "cordon-field"
+      ],
+      "modes": [
+        {
+          "id": "cordon",
+          "name": "无尽尸潮"
+        },
+        {
+          "id": "cordon-relay",
+          "name": "限时守点"
+        }
+      ],
+      "difficulties": [
+        "recruit",
+        "normal",
+        "veteran"
+      ],
+      "cooperative": true,
+      "difficultyLabel": "尸潮难度",
+      "defaultDifficulty": "normal"
+    },
+    "team": {
+      "maps": [
+        "hotel",
+        "nuketown"
+      ],
+      "modes": [
+        {
+          "id": "tdm",
+          "name": "团队死斗",
+          "native": true
+        },
+        {
+          "id": "hardpoint",
+          "name": "热点争夺"
+        }
+      ],
+      "difficulties": [
+        "recruit",
+        "regular",
+        "hardened",
+        "veteran"
+      ],
+      "difficultyLabel": "人机难度",
+      "defaultDifficulty": "regular"
+    }
+  }
+}

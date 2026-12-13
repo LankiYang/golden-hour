@@ -102,7 +102,7 @@ func (s *rtcServer) offer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &rtcPeer{pc: pc, owner: s, remoteAddr: s.server.clientAddress(r), ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
+	p := &rtcPeer{pc: pc, owner: s, remoteAddr: s.server.clientAddress(r), ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), stats: &s.server.rtcState, snapshots: make(chan []byte, 1), messages: make(chan rtcMessage, 128), ready: make(chan struct{}), opened: make(map[string]bool)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -173,6 +173,7 @@ type rtcMessage struct {
 	state bool
 }
 type rtcPeer struct {
+	stats             *snapshotStats
 	cosmeticDatagrams bool
 	pc                *webrtc.PeerConnection
 	owner             *rtcServer
@@ -248,20 +249,7 @@ func (p *rtcPeer) Send(event game.Event) bool {
 	p.Close("slow client")
 	return false
 }
-func (p *rtcPeer) Snapshot(data []byte) {
-	select {
-	case p.snapshots <- data:
-	default:
-		select {
-		case <-p.snapshots:
-		default:
-		}
-		select {
-		case p.snapshots <- data:
-		default:
-		}
-	}
-}
+func (p *rtcPeer) Snapshot(data []byte) { p.stats.enqueue(p.snapshots, data) }
 func (p *rtcPeer) write() {
 	for {
 		event, data, ok := nextOutbound(p.ctx, p.events, p.snapshots, p.effects)
@@ -270,12 +258,12 @@ func (p *rtcPeer) write() {
 		}
 		switch {
 		case data != nil:
-			if !p.writeState(data, 8<<10) {
+			if !p.writeState(data, 8<<10, true) {
 				return
 			}
 		case cosmeticEvent(event.value) && p.cosmeticDatagrams:
 			// Leave room in SCTP's outgoing buffer for upcoming snapshots.
-			if !p.writeState(encodeCosmeticEvent(event.value), 2<<10) {
+			if !p.writeState(encodeCosmeticEvent(event.value), 2<<10, false) {
 				return
 			}
 		case cosmeticEvent(event.value) && p.reliable.BufferedAmount() > 2<<10:
@@ -305,8 +293,11 @@ func (p *rtcPeer) writeEvent(event queuedEvent) bool {
 	}
 	return true
 }
-func (p *rtcPeer) writeState(data []byte, maxBuffered uint64) bool {
+func (p *rtcPeer) writeState(data []byte, maxBuffered uint64, snapshot bool) bool {
 	if data == nil || p.state.BufferedAmount() > maxBuffered {
+		if snapshot {
+			p.stats.skipped.Add(1)
+		}
 		return true
 	}
 	if err := p.state.Send(data); err != nil {

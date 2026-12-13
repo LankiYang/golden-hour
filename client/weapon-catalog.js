@@ -2,60 +2,102 @@
 // unlock policies, and mastery groupings. Adding or tuning a weapon's UI
 // presentation or unlock policy only requires editing WEAPON_CATALOG below.
 
+// Wire slots are permanent. Presentation order may change without renumbering
+// snapshots, cosmetic events or ordered progression data.
+const m200Build = Object.freeze({ field: "m200Build", adapter: "m200Art" });
+const rpkBuild = Object.freeze({ field: "rpkBuild", adapter: "rpkArt" });
+const extendedBuild = Object.freeze({ field: "weaponBuilds", adapter: "rpkArt" });
+const model = (file, installer = "custom", key = null) => Object.freeze({ file, installer, key });
+
 export const WEAPON_CATALOG = Object.freeze([
   Object.freeze({
+    wireId: 0, impulse: 7, model: model("hotel-carbine.glb", "carbine", "carbine"),
     id: "ar", short: "KR-7", name: "KR-7 CARBINE", label: "KR-7 突击步枪",
     slot: "primary", legacy: true, isNew: false, role: "rifle", killScale: 1, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
+    wireId: 1, impulse: 5,
     id: "smg", short: "VESPER 9", name: "VESPER 9", label: "VESPER 9 冲锋枪",
     slot: "primary", legacy: true, isNew: false, role: "cqb", killScale: .95, camoChallenges: false,
     unlock: Object.freeze({ social: true, growth: null }),
   }),
   Object.freeze({
+    wireId: 2, impulse: 6,
     id: "shotgun", short: "M12", name: "M12 BREACHER", label: "M12 霰弹枪",
     slot: "primary", legacy: true, isNew: false, role: "cqb", killScale: .85, camoChallenges: false,
     unlock: Object.freeze({ social: true, growth: null }),
   }),
   Object.freeze({
+    wireId: 3, impulse: 6,
     id: "pistol", short: "STRIX 9", name: "STRIX 9", label: "STRIX 9 手枪",
     slot: "secondary", legacy: true, isNew: false, role: "cqb", killScale: .7, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
+    wireId: 4, impulse: 9, build: m200Build, model: model("m200.glb", "m200"),
     id: "m200", short: "M200", name: "M200 INTERVENTION", label: "M200 狙击枪",
     slot: "primary", legacy: true, isNew: false, role: "precision", killScale: .6, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
+    wireId: 5, impulse: 6, build: rpkBuild, model: model("rpk.glb"),
     id: "rpk", short: "RPK", name: "RPK LIGHT MACHINE GUN", label: "RPK 轻机枪",
     slot: "primary", legacy: true, isNew: false, role: "heavy", killScale: 1.05, camoChallenges: true,
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
+    wireId: 6, impulse: 7, build: extendedBuild, model: model("acr.glb"),
     id: "acr", short: "ACR 6.8", name: "ACR 6.8", label: "ACR 6.8",
     slot: "primary", legacy: false, isNew: true, role: "rifle", killScale: 1, camoChallenges: true,
     unlock: Object.freeze({ social: true, growth: Object.freeze({ rank: 4, kills: 50 }) }),
   }),
   Object.freeze({
+    wireId: 7, impulse: 5, build: extendedBuild, model: model("vector.glb"),
     id: "vector", short: "Vector .45", name: "KRISS VECTOR .45", label: "KRISS Vector .45",
     slot: "primary", legacy: false, isNew: true, role: "cqb", killScale: .95, camoChallenges: true,
     unlock: Object.freeze({ social: true, growth: Object.freeze({ rank: 6, kills: 120 }) }),
   }),
   Object.freeze({
+    wireId: 8, impulse: 8, build: extendedBuild, model: model("scar.glb"),
     id: "scar", short: "SCAR-H", name: "FN SCAR-H", label: "FN SCAR-H",
     slot: "primary", legacy: false, isNew: true, role: "heavy", killScale: .9, camoChallenges: true,
     unlock: Object.freeze({ social: true, growth: Object.freeze({ rank: 9, kills: 220, headshots: 35 }) }),
   }),
   Object.freeze({
+    wireId: 9, impulse: 8, build: extendedBuild, model: model("mk14.glb"),
     id: "mk14", short: "Mk 14", name: "MK 14 EBR", label: "Mk 14 EBR",
     slot: "primary", legacy: false, isNew: true, role: "precision", killScale: .8, camoChallenges: true,
     unlock: Object.freeze({ social: true, growth: Object.freeze({ rank: 12, kills: 360, headshots: 65 }) }),
   }),
 ]);
 
-export const WEAPON_IDS = Object.freeze(WEAPON_CATALOG.map(w => w.id));
+export function indexWeaponCatalog(entries) {
+  const ids = new Set(), keys = new Set(["operator"]), files = new Set();
+  const slots = new Array(entries.length);
+  for (const { id, wireId, model } of entries) {
+    if (typeof id !== "string" || !/^[a-z][a-z0-9_]*$/.test(id) || ids.has(id)) throw Error("Invalid or duplicate weapon ID: " + id);
+    if (!Number.isInteger(wireId) || wireId < 0 || wireId > 255 || wireId >= slots.length || slots[wireId])
+      throw Error("Invalid or duplicate weapon slot: " + wireId);
+    ids.add(id);
+    slots[wireId] = id;
+    if (!model) continue;
+    const key = model.key ?? id;
+    if (!/^[a-z0-9_-]+\.glb$/.test(model.file) || files.has(model.file) || keys.has(key))
+      throw Error("Invalid or duplicate model: " + id);
+    files.add(model.file);
+    keys.add(key);
+  }
+  return Object.freeze(slots);
+}
+
+export const WEAPON_IDS = indexWeaponCatalog(WEAPON_CATALOG);
+// Each published revision freezes the supported prefix of the wire table.
+export const WEAPON_PROTOCOL_LIMITS = Object.freeze([4, 6, 10]);
+if (WEAPON_PROTOCOL_LIMITS[WEAPON_PROTOCOL_LIMITS.length - 1] !== WEAPON_IDS.length)
+  throw Error("Append a weapon protocol revision for the new slots");
+export const MODEL_WEAPONS = Object.freeze(WEAPON_CATALOG.filter(w => w.model));
+export const EXTENDED_WEAPON_IDS = Object.freeze(WEAPON_CATALOG.filter(w => w.build === extendedBuild).map(w => w.id));
 export const WEAPON_ID_SET = new Set(WEAPON_IDS);
 export const PRIMARY_WEAPON_IDS = Object.freeze(WEAPON_CATALOG.filter(w => w.slot === "primary").map(w => w.id));
 export const WEAPON_BY_ID = Object.freeze(Object.fromEntries(WEAPON_CATALOG.map(w => [w.id, w])));

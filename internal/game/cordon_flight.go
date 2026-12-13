@@ -54,7 +54,7 @@ func (c *cordonState) launch(w *World, p *Player, now float64) bool {
 	return false
 }
 
-func (c *cordonState) fly(r *Room, now float64) {
+func (c *cordonState) fly(r *Room, w *World, now float64) {
 	f := c.flight
 	if f == nil || f.Job != "scan" {
 		return
@@ -69,7 +69,7 @@ func (c *cordonState) fly(r *Room, now float64) {
 			c.scanUntil = now + 25
 		}
 	case "patrol":
-		b := r.Map.World.Bounds
+		b := w.Bounds
 		a := patrolPoint(b, f.u)
 		if flatDistance(a, f.pos) < 1.2 {
 			speed = 4.4
@@ -85,7 +85,7 @@ func (c *cordonState) fly(r *Room, now float64) {
 		dest = Vec{f.Target[0], f.level, f.Target[2]}
 		if p := r.Players[f.owner]; p != nil && p.Alive {
 			at := p.Motion.Pos.Add(Vec{Y: 1.3})
-			if openShaft(r.Map.World, at, f.level+1) {
+			if openShaft(w, at, f.level+1) {
 				dest.X, dest.Z = at.X, at.Z
 			}
 		}

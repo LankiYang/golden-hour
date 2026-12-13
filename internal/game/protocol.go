@@ -30,15 +30,22 @@ func snapshotWithShotAcks(r *Room, snapshot []byte) []byte {
 }
 
 func legacyWeaponSnapshot(snapshot []byte) []byte {
-	return legacyWeaponSnapshotLimit(snapshot, 4)
+	return snapshotForWeaponProtocol(snapshot, 1)
 }
 
-func legacyWeaponSnapshotLimit(snapshot []byte, maxWeapons byte) []byte {
+func snapshotForWeaponProtocol(snapshot []byte, version int) []byte {
+	if version >= len(weaponProtocolLimits) {
+		return snapshot
+	}
+	return legacyWeaponSnapshotLimit(snapshot, weaponProtocolLimits[max(version, 1)-1])
+}
+
+func legacyWeaponSnapshotLimit(snapshot []byte, maxWeapons int) []byte {
 	count := int(snapshot[13])
 	var compatible []byte
 	for i := 0; i < count; i++ {
 		offset := SnapshotHeader + i*SnapshotPlayer + 58
-		if snapshot[offset] >= maxWeapons {
+		if int(snapshot[offset]) >= maxWeapons {
 			if compatible == nil {
 				compatible = append([]byte(nil), snapshot...)
 			}
@@ -144,4 +151,38 @@ func (h *Hub) snapshot(r *Room) []byte {
 		}
 	}
 	return b
+}
+
+// Negotiate again on resume. Peers requiring legacy slot remapping
+// must receive it on the uncompressed layout.
+func (p *Player) setSnapshotOptions(hello Hello) {
+	p.shotAcks = hello.ShotAcks
+	p.compactSnapshots = hello.CompactSnapshots && hello.ShotAcks && hello.WeaponProtocol >= len(weaponProtocolLimits)
+}
+
+// compactSnapshot is called once per room per tick for all eligible peers.
+// Group masks are low bit first. Retain the complete kind 4 frame if the
+// representation would not be shorter, including for dense co-op scenes.
+func compactSnapshot(raw []byte) []byte {
+	out := make([]byte, SnapshotHeader, len(raw))
+	copy(out, raw[:SnapshotHeader])
+	out[3] = 5
+	for i := SnapshotHeader; i < len(raw); {
+		if len(out)+1 >= len(raw) {
+			return raw
+		}
+		at := len(out)
+		out = append(out, 0)
+		for bit := byte(1); bit != 0 && i < len(raw); bit <<= 1 {
+			if raw[i] != 0 {
+				if len(out)+1 >= len(raw) {
+					return raw
+				}
+				out[at] |= bit
+				out = append(out, raw[i])
+			}
+			i++
+		}
+	}
+	return out
 }

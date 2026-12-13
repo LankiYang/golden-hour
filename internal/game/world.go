@@ -28,8 +28,20 @@ type Collider struct {
 	// Min/Max stay in the box's own frame, so rotated walls, floors and
 	// vehicles collide exactly instead of being approximated by stair-stepped
 	// axis-aligned boxes.
-	Yaw  float64 `json:"yaw,omitempty"`
-	pane *glassPane
+	Yaw      float64 `json:"yaw,omitempty"`
+	pane     *glassPane
+	rotation *boxRotation
+}
+
+// Only rotated colliders need a transform. Raw colliders in import tools
+// and tests may not have been through World.Build yet.
+type boxRotation struct{ yaw, cos, sin float64 }
+
+func (c Collider) axes() (float64, float64) {
+	if a := c.rotation; a != nil && a.yaw == c.Yaw {
+		return a.cos, a.sin
+	}
+	return math.Cos(c.Yaw), math.Sin(c.Yaw)
 }
 
 // worldBounds returns the axis-aligned XZ envelope used by the broadphase grid.
@@ -50,7 +62,7 @@ func (c Collider) local(x, z float64) (float64, float64) {
 	if c.Yaw == 0 {
 		return x, z
 	}
-	cs, sn := math.Cos(c.Yaw), math.Sin(c.Yaw)
+	cs, sn := c.axes()
 	cx, cz := (c.Min[0]+c.Max[0])/2, (c.Min[2]+c.Max[2])/2
 	dx, dz := x-cx, z-cz
 	return cx + dx*cs - dz*sn, cz + dx*sn + dz*cs
@@ -78,6 +90,8 @@ type WorldBounds struct {
 func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
+	stands         []Collider
+	revision       uint64 // invalidates room-local query buffers on rebuild
 	requireSupport bool
 	Nodes          []NavNode         `json:"nodes"`
 	Colliders      []Collider        `json:"colliders"`
@@ -88,9 +102,10 @@ type World struct {
 	seen           []uint32
 	queryID        uint32
 	routes         routeSearch
+	navOrder       []int
 }
 
-// Queries reuse scratch stamps. World access is serialized by the Hub mutex;
+// Queries reuse scratch stamps. Each live room owns these buffers;
 // callbacks passed to each must not issue a nested World query.
 
 func Hotel() *World {
@@ -111,9 +126,20 @@ func (w *World) defaultBounds() {
 	}
 }
 func (w *World) Build() {
+	w.revision++
 	w.defaultBounds()
+	w.indexNavigation()
+	w.buildGrid()
+}
+
+func (w *World) buildGrid() {
 	w.grid = make(map[[2]int][]int)
 	for i, c := range w.Colliders {
+		w.Colliders[i].rotation = nil
+		if c.Yaw != 0 {
+			cs, sn := c.axes()
+			w.Colliders[i].rotation = &boxRotation{c.Yaw, cs, sn}
+		}
 		x0, x1, z0, z1 := c.worldBounds()
 		for x := int(math.Floor(x0 / 4)); x <= int(math.Floor(x1/4)); x++ {
 			for z := int(math.Floor(z0 / 4)); z <= int(math.Floor(z1/4)); z++ {
@@ -144,9 +170,15 @@ func (w *World) each(x, z, r float64, fn func(Collider)) {
 	}
 }
 func (w *World) blocked(p Vec, h float64) bool {
+	return w.blocker(p, h, nil)
+}
+func (w *World) blocker(p Vec, h float64, wall *Collider) bool {
 	hit := false
 	w.each(p.X, p.Z, .33, func(c Collider) {
 		if !c.NoMove && (c.pane == nil || !c.pane.broken) && c.overlaps(p.X, p.Z, .32) && p.Y+h > c.Min[1]+.002 && p.Y < c.Max[1]-.002 {
+			if !hit && wall != nil && c.Yaw != 0 {
+				*wall = c
+			}
 			hit = true
 		}
 	})
@@ -265,6 +297,8 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 	}
 	m.JumpHeld = jump
 	m.Vel.Y -= 22 * Step
+	start := m.Pos
+	var wall Collider
 	for axis := 0; axis < 2; axis++ {
 		n := m.Pos
 		if axis == 0 {
@@ -273,7 +307,7 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 			n.Z += m.Vel.Z * Step
 		}
 		w.bodyGlass(n, h, m)
-		if !w.blocked(n, h) {
+		if !w.blocker(n, h, &wall) {
 			if !w.requireSupport || w.hasLanding(n) {
 				m.Pos = n
 			}
@@ -289,6 +323,29 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 			n.Y = top
 			if top > m.Pos.Y && !w.blocked(n, h) {
 				m.Pos = n
+			}
+		}
+	}
+	// Match client wallSlide. Resolve in wall space only when this makes
+	// more progress and the whole footprint is clear at the destination.
+	if wall.Yaw != 0 && start.Y == m.Pos.Y {
+		u, v := wall.local(start.X, start.Z)
+		cs, sn := wall.axes()
+		nx, nz := 0., 0.
+		if u <= wall.Min[0]-.318 || u >= wall.Max[0]+.318 {
+			nx, nz = cs, -sn
+		} else if v <= wall.Min[2]-.318 || v >= wall.Max[2]+.318 {
+			nx, nz = sn, cs
+		}
+		if nx != 0 || nz != 0 {
+			dx, dz := m.Vel.X*Step, m.Vel.Z*Step
+			inward := dx*nx + dz*nz
+			dx -= inward * nx
+			dz -= inward * nz
+			delta := m.Pos.Sub(start)
+			next := start.Add(Vec{X: dx, Z: dz})
+			if dx*dx+dz*dz > delta.Dot(delta)+1e-9 && !w.blocked(next, h) && (!w.requireSupport || w.hasLanding(next)) {
+				m.Pos = next
 			}
 		}
 	}
@@ -417,7 +474,7 @@ func (w *World) rayCell(x, z int, o, d Vec, limit float64) float64 {
 func rayCollider(o, d Vec, c Collider, limit float64) float64 {
 	lo, ld := o, d
 	if c.Yaw != 0 {
-		cs, sn := math.Cos(c.Yaw), math.Sin(c.Yaw)
+		cs, sn := c.axes()
 		lx, lz := c.local(o.X, o.Z)
 		lo, ld = Vec{lx, o.Y, lz}, Vec{d.X*cs - d.Z*sn, d.Y, d.X*sn + d.Z*cs}
 	}

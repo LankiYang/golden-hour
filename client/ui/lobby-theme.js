@@ -1,7 +1,7 @@
 // Modern Warfare II Hardcore Tactical Lobby Enhancer (V2).
 // Desktop:
 //   - Top command bar: concise brand lockup + utility nav (Mastery drawer, Ranks, Settings) + compact Operator Calling Card.
-//   - Open 3D center stage showcasing the twilight Solstice Hotel lobby.
+//   - Open 3D center stage with the selected operator and loadout.
 //   - Bottom 3-card play dock: Featured Online Hero Card + Solo Training Card + Enlarged Armory Loadout Card (#loadcard).
 // Mobile / Compact viewports:
 //   - Preserves proven touch grids via CSS display:contents with zero missing buttons.

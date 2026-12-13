@@ -13,6 +13,7 @@ import (
 const socketProtocol = "gh-pvp-v1"
 
 type socketPeer struct {
+	stats     *snapshotStats
 	ctx       context.Context
 	cancel    context.CancelFunc
 	events    chan queuedEvent
@@ -28,21 +29,7 @@ func (p *socketPeer) Send(event game.Event) bool {
 	return false
 }
 
-func (p *socketPeer) Snapshot(data []byte) {
-	select {
-	case p.snapshots <- data:
-		return
-	default:
-	}
-	select {
-	case <-p.snapshots:
-	default:
-	}
-	select {
-	case p.snapshots <- data:
-	default:
-	}
-}
+func (p *socketPeer) Snapshot(data []byte) { p.stats.enqueue(p.snapshots, data) }
 
 func (p *socketPeer) Close(_ string) { p.cancel() }
 
@@ -121,7 +108,7 @@ func (s *Server) connectSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseAdmission()
 
-	p := &socketPeer{ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), snapshots: make(chan []byte, 1)}
+	p := &socketPeer{ctx: ctx, cancel: cancel, events: make(chan queuedEvent, 128), effects: make(chan queuedEvent, cosmeticEventQueueSize), stats: &s.ws, snapshots: make(chan []byte, 1)}
 	binding, err := s.Hub.Join(hello, p)
 	if err != nil {
 		reject, release := context.WithTimeout(ctx, time.Second)

@@ -1,3 +1,6 @@
+import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
+import { MODEL_WEAPONS } from '../client/weapon-catalog.js';
+import { previewFile } from '../client/maps/map-profiles.js';
 import { gzipSync } from 'node:zlib';
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -11,15 +14,17 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "https://111.170.156.109:8008";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
-  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js",
-  "assets/models/hotel-carbine.glb", "assets/models/m200.glb", "assets/models/rpk.glb", "assets/models/acr.glb", "assets/models/vector.glb", "assets/models/scar.glb", "assets/models/mk14.glb", "client/combat-models.js", "client/m200-handling.js",
-  "client/api-config.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
+  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js",
+  ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file), "client/combat-models.js", "client/operator-gloves.js", "client/m200-handling.js",
+  "client/api-config.js", "client/audio-bake.js", "client/audio-bake-worker.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
-  "client/maps/previews/hotel.webp", "client/maps/previews/sublevel-07.webp", "client/maps/previews/shipment.webp", "client/maps/previews/terminal.webp", "client/maps/previews/nuketown.webp",
+  "client/maps/map-profiles.js",
   "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/hardpoint.js", "client/modes/defusal.js", "client/modes/defusal-view.js", "client/modes/zombies.js", "client/modes/cordon-radar.js", "client/modes/cordon-motion.js", "client/modes/cordon-surface.js", "client/modes/cordon-hud.js", "client/maps/cordon-water.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
-  "client/engine.js", "client/lobby.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
+  "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
+  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/online-lobby.js",
+  "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
   "client/input-devices.js", "client/input-settings.js", "client/aim-input.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
@@ -54,8 +59,7 @@ async function canonicalDestination(destination) {
   }
 }
 
-// The cooperative map is advertised by the room server, never by the
-// training catalog. Only these client assets may leave the local bake.
+// Share the cooperative scene and ship the offline simulation only with the field.
 async function fieldAssets(root) {
   const prefix = 'assets/maps/cordon-field/1/';
   const assets = new Map();
@@ -69,6 +73,9 @@ async function fieldAssets(root) {
   const scene = JSON.parse(await read('manifest.json'));
   if (scene.id !== 'cordon-field' || scene.version !== '1' || scene.sceneAsset !== prefix + 'scene.glb')
     throw Error('Wrong cooperative map');
+  assets.set(prefix + 'manifest.json', Buffer.from(JSON.stringify(scene)));
+  for (const name of ['assets/training/solo.bin','assets/training/wasm_exec.js','assets/training/GO-LICENSE.txt','client/solo-worker.js'])
+    assets.set(name, await fs.readFile(path.join(root, name)));
   const actors = await read('actors.json');
   const meta = JSON.parse(actors);
   assets.set(prefix + 'actors.json', actors);
@@ -89,6 +96,7 @@ async function fieldAssets(root) {
 export async function packageToy({
   root = projectRoot, field = false, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, preferredTransport,
 } = {}) {
+  await checkWeaponCatalog();
   root = await fs.realpath(root);
   const origin = configuredOrigin === "" ? "" : apiOrigin(configuredOrigin, "https://www.bilibilitoy.com/");
   if (preferredTransport !== undefined && preferredTransport !== "webrtc")
@@ -111,14 +119,27 @@ export async function packageToy({
 
   // Validate every input before touching an existing output.
   const files = [...publicFiles, ...await mapPublicFiles(root)];
-  if (field) files.push("client/maps/previews/cordon-field.webp");
+  const extras = field ? await fieldAssets(root) : new Map();
+  // Include cards only for maps actually shipped, never every local preview.
+  for (const file of [...files, ...extras.keys()]) {
+    const match = /^assets\/maps\/([^/]+)\/[^/]+\/scene\.glb$/.exec(file);
+    const preview = match && previewFile(match[1]);
+    if (preview) files.push('client/maps/' + preview);
+  }
   for (const name of files) {
     const source = path.join(root, name);
     if (!(await fs.lstat(source)).isFile() || path.relative(source, await fs.realpath(source)) !== "")
       throw Error(`Public input must be a regular, non-symlink file: ${name}`);
   }
-  const extras = field ? await fieldAssets(root) : new Map();
   files.push(...extras.keys());
+  if (field) {
+    const name = 'assets/maps/catalog.json';
+    const registry = JSON.parse(await fs.readFile(path.join(root, name)));
+    const solo = JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json')));
+    registry.maps.push(solo.field);
+    registry.training = solo.profiles;
+    extras.set(name, Buffer.from(JSON.stringify(registry)));
+  }
   const bundle = await fs.readFile(path.join(root, "dist/game.js"));
   const bundleHash = createHash("sha256").update(bundle).digest("hex");
   let html = await fs.readFile(path.join(root, "index.html"), "utf8");
@@ -164,7 +185,7 @@ export async function packageToy({
 const help = `Build the public-only Golden Hour Toy package (no upload or review submission).
 Usage: node tools/package-toy.mjs [--cordon-field] [--api-origin ORIGIN] [--preferred-transport webrtc] [--out DIRECTORY]
 
---cordon-field  Include the stadium for cooperative rooms, without local-only maps.
+--cordon-field  Build the solo simulator and include the stadium for offline and cooperative play.
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
               Default: ${defaultApiOrigin}; pass an empty string to disable.
 --preferred-transport webrtc
@@ -186,9 +207,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       "cordon-field": { type: "boolean" }, help: { type: "boolean" },
     }, allowPositionals: false });
     if (values.help) console.log(help);
-    else console.log(JSON.stringify(await packageToy({
-      field: values["cordon-field"], out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
-    }), null, 2));
+    else {
+      if (values["cordon-field"]) await import("./build-solo.mjs");
+      console.log(JSON.stringify(await packageToy({
+        field: values["cordon-field"], out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
+      }), null, 2));
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

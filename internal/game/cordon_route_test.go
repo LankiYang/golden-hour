@@ -108,3 +108,59 @@ func TestCordonRoutes(t *testing.T) {
 		h.Leave(host)
 	}
 }
+
+func TestFieldStandPursuit(t *testing.T) {
+	if _, err := os.Stat("../../.local/cordon/poses.json"); os.IsNotExist(err) {
+		t.Skip("requires field assets")
+	}
+	h, err := NewFieldHub("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"cordon", "cordon-relay"} {
+		host, err := h.Join(Hello{Create: true, MapID: "cordon-field", ModeID: mode}, &testPeer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Handle(host, Command{Type: "start"})
+		r := h.Rooms[host.Room]
+		w := h.world(r)
+		z := r.Mode.(*zombieCoop)
+		p := r.Players[host.ID]
+		p.ProtectedUntil = 1e8
+		r.Phase = "live"
+		if len(w.stands) != 10 {
+			t.Fatalf("missing treads: %d", len(w.stands))
+		}
+		for _, lane := range []float64{-15, -11, 0, 11, 15} {
+			for _, reverse := range []bool{false, true} {
+				start, goal := Vec{-22, 0, 0}, Vec{-34.5, 4, lane}
+				if reverse {
+					start, goal = goal, start
+				}
+				p.Motion.Pos = goal
+				z.actors = []zombieActor{{ID: 99, kind: 1, speedScale: 1, node: -1, pos: start, hp: 100, blockedAt: h.Now}}
+				reached := false
+				for tick := 0; tick < 500; tick++ {
+					h.Now += .05
+					before := z.actors[0].pos
+					z.moveActors(h, r, .05)
+					if len(z.actors) == 0 {
+						t.Fatal("actor reclaimed")
+					}
+					a := z.actors[0]
+					if math.Abs(a.pos.Y-before.Y) > .42 || w.blocked(a.pos.Add(Vec{Y: .018}), 1.86) {
+						t.Fatalf("invalid step %v to %v", before, a.pos)
+					}
+					if a.hitAt > 0 && flatDistance(a.pos, goal) < 1.85 {
+						reached = true
+						break
+					}
+				}
+				if !reached {
+					t.Errorf("%s %v -> %v stuck at %v node %d", mode, start, goal, z.actors[0].pos, z.actors[0].node)
+				}
+			}
+		}
+	}
+}

@@ -5,7 +5,7 @@ import { updateLocomotion } from "./locomotion.js";
 function fixture() {
   const feet = [], lands = [];
   const p = {
-    ctx: { hotel: { inPool: () => false, pool: { water: 0 } }, audio: { jump() {} } },
+    ctx: { audio: { jump() {} } },
     e: { x: 0, y: 0, z: 0, onGround: true },
     vel: { x: 0, y: 0, z: -6.9 }, yaw: 0, stance: "stand", adsK: 0,
     sprinting: false, sprintTime: 0, airTime: 0, landVel: 0, kickPitch: 0,
@@ -15,7 +15,7 @@ function fixture() {
   };
   const ars = { blocksSprint: () => false };
   const update = (dt, sprint = true, wasGrounded = true, previousVY = 0) =>
-    updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY });
+    updateLocomotion(p, dt, ars, { sprint, wasGrounded, previousVY, inWater: p.submerged });
   return { p, ars, feet, lands, update };
 }
 
@@ -53,7 +53,7 @@ test("ADS, firing/reloading sprint blocks, crouch, water and stopping release sp
     if (block === "ads") p.adsK = 0.5;
     if (block === "weapon") ars.blocksSprint = () => true;
     if (block === "crouch") p.stance = "crouch";
-    if (block === "water") { p.ctx.hotel.inPool = () => true; p.e.y = -1; }
+    if (block === "water") p.submerged = true;
     if (block === "stop") p.vel.z = 0;
     for (let i = 0; i < 5; i++) update(1 / 60);
     assert.equal(p.sprinting, false, block);

@@ -156,3 +156,31 @@ func TestHardpointHillsUsePerMapMetadata(t *testing.T) {
 		t.Fatalf("expected %d maps with Hardpoint metadata, found %d", len(want), seen)
 	}
 }
+
+func TestHardpointResultsSurviveEarlyRestart(t *testing.T) {
+	h := NewHub(Hotel())
+	host, err := h.Join(Hello{Quick: true, MapID: "terminal", ModeID: "hardpoint"}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.Rooms[host.Room]
+	r.Phase = "live"
+	r.Scores = [2]int{180, 73}
+	h.end(r)
+	if candidate := h.quickRoom("terminal", "hardpoint", r.Difficulty); candidate == r {
+		t.Fatal("quick join can restart a room during its replay")
+	}
+	for range 2 {
+		h.Handle(host, Command{Type: "start"})
+	}
+	h.Now += 3
+	h.tickRoom(r, time.Now(), false)
+	if r.Phase != "over" || r.Scores[0] != 180 {
+		t.Fatal("results lost before scoreboard opens")
+	}
+	h.Now += 2
+	h.tickRoom(r, time.Now(), false)
+	if r.Phase != "countdown" || r.Round != 2 || r.Scores[0] != 0 || r.restartQueued {
+		t.Fatalf("expected exactly one restart, got %s round %d", r.Phase, r.Round)
+	}
+}

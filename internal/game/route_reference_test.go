@@ -4,7 +4,7 @@ import "math"
 
 // Frozen scan implementation for exact path and tie-breaking parity.
 func (w *World) scanRouteReference(from, to Vec) []int {
-	start, goal := w.nearestNode(from), w.nearestNode(to)
+	start, goal := w.scanNearestReference(from), w.scanNearestReference(to)
 	if start < 0 || goal < 0 {
 		return nil
 	}
@@ -49,4 +49,16 @@ func (w *World) scanRouteReference(from, to Vec) []int {
 		path[i], path[j] = path[j], path[i]
 	}
 	return path
+}
+
+func (w *World) scanNearestReference(pos Vec) int {
+	best, distance := -1, math.MaxFloat64
+	for i, n := range w.Nodes {
+		d := n.Vec().Sub(pos)
+		cost := d.Dot(d)
+		if cost < distance && math.Abs(d.Y) < 1.2 && w.visible(pos.Add(Vec{0, .8, 0}), n.Vec().Add(Vec{0, .8, 0})) {
+			best, distance = i, cost
+		}
+	}
+	return best
 }

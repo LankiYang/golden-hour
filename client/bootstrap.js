@@ -1,5 +1,7 @@
 import "./touch-controls.js";
-import { preloadBakedHotel, loadBakedHotel } from "./maps/hotel-baked.js";
+import { installOperatorGloves } from "./operator-gloves.js";
+import { installOperatorLobby } from "./maps/operator-lobby.js";
+import { nativeScene } from "./maps/scene-registry.js";
 import { installCombatModels } from "./combat-models.js";
 import { installMenuLayout } from "./menu-layout.js";
 import { installDesktopInput } from "./desktop-input.js";
@@ -24,7 +26,6 @@ const base = new URL("../", import.meta.url);
 const version = document.documentElement.dataset.bundle || "development";
 const startupOptions = new URLSearchParams(location.search);
 const baking = startupOptions.has("bake");
-const proceduralHotel = baking || startupOptions.has("procedural-hotel");
 const benchMode = startupOptions.has("bench");
 const clearCacheMode = startupOptions.has("clear-cache");
 const connection = navigator.connection;
@@ -55,7 +56,9 @@ const stats = {
   shaderErrors: 0,
 };
 const start = performance.now();
+import { bakeAudio } from './audio-bake.js';
 const boot = (globalThis.GHBoot = {
+  bakeAudio,
   stats,
   createWebGLContext,
   policy,
@@ -431,20 +434,11 @@ const boot = (globalThis.GHBoot = {
 // Browser HTTP cache can fetch/parse the stable, versioned bundle while local
 // material data and pre-baked icons load in parallel.
 const game = new URL("dist/game.js", base);
-// Fetch while the renderer builds the hotel; only join at the operator stage.
+// Fetch while the renderer builds the renderer; only join at the operator stage.
 // On constrained connections, use the procedural fallback and reserve
 // bandwidth for the script needed to reach the home screen.
 const usePrebakedAssets = !baking && !lowData;
-const useBakedHotel = !proceduralHotel;
-if (useBakedHotel) {
-  const hotelPreloadJob = preloadBakedHotel(base).catch(() => null);
-  boot.loadBakedHotel = env => {
-    // The active scene owns its textures. Release the download promise and
-    // its original GLB as soon as the one-shot loader takes ownership.
-    delete boot.loadBakedHotel;
-    return loadBakedHotel(env, hotelPreloadJob);
-  };
-}
+const useBakedScene = nativeScene.preload(boot, base, startupOptions);
 import { packedBuild } from './packed-assets.js';
 const startupPackJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("assets/startup-pack.bin", base), {
   signal: AbortSignal.timeout(15000),
@@ -484,7 +478,7 @@ if (clearCacheMode && globalThis.indexedDB?.deleteDatabase) {
 }
 // Baked scenes do not need the icon atlas or grips until prepareOperators.
 const iconJob = baking ? Promise.resolve() : Promise.allSettled([
-    (!useBakedHotel && policy.cacheMaterials ? readCache(key, policy.materialCacheBytes, { signal: AbortSignal.timeout(1200) })
+    (!useBakedScene && policy.cacheMaterials ? readCache(key, policy.materialCacheBytes, { signal: AbortSignal.timeout(1200) })
       : Promise.resolve(null)).then((value) => {
       boot.materials = value || null;
     }),
@@ -515,11 +509,11 @@ const iconJob = baking ? Promise.resolve() : Promise.allSettled([
         if (pack.schema === 1 && pack.source === version && Array.isArray(pack.grips)) boot.grips = pack.grips;
       }),
 ]).then(() => { stats.cacheReadMs = Math.round(performance.now() - start); });
-if (!useBakedHotel) await iconJob;
+if (!useBakedScene) await iconJob;
 else if (usePrebakedAssets) {
   // The renderer needs noise3D during construction. Starting a little too
   // early forces synchronous procedural synthesis on the main thread.
-  // Bound the wait on slow networks while the hotel downloads in parallel.
+  // Bound the wait on slow networks while the renderer downloads in parallel.
   await Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, policy.mobile ? 700 : 350))]);
 }
 const script = document.createElement("script");
@@ -536,9 +530,12 @@ const ghReadyMs = performance.now();
 // consume the first tap, or expose the unbound native deploy button.
 document.getElementById("loading")?.classList.add("menu-ready");
 installNativeRaycast(globalThis.GH.debug.world);
-if (!baking) installCombatModels(globalThis.GH);
-const { installHotelWood } = await import("./maps/hotel-wood.js");
-installHotelWood(globalThis.GH);
+if (!baking) {
+  installOperatorGloves(globalThis.GH.debug);
+  installCombatModels(globalThis.GH, { schedule: callback => requestAnimationFrame(callback) });
+}
+await nativeScene.install(globalThis.GH);
+if (!baking && !benchMode && !startupOptions.has("autostart")) installOperatorLobby(globalThis.GH);
 const desktop = installDesktopInput(globalThis.GH);
 globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
 installWebGLRecovery(globalThis.GH, desktop.suspend);
@@ -555,12 +552,11 @@ if (boot.startup) {
   boot.startup.minimap = null;
 }
 if (benchMode) {
-  import("./bench.js")
-    .then(mod => mod.runHotelBenchmark({
-      mode: useBakedHotel ? "baked" : "procedural",
-      clearCache: clearCacheMode,
-      bootReadyMs: ghReadyMs,
-    }))
+  nativeScene.benchmark({
+    mode: useBakedScene ? "baked" : "procedural",
+    clearCache: clearCacheMode,
+    bootReadyMs: ghReadyMs,
+  })
     .catch(err => {
       const out = document.createElement("pre");
       out.id = "gh-bench-result";

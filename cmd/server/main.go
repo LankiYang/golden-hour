@@ -39,6 +39,7 @@ func main() {
 	banFile := flag.String("ban-file", "", "JSON file used to persist UID and exact-IP bans")
 	combatEvidence := flag.Bool("combat-evidence", true, "keep a bounded combat history for the authenticated admin API")
 	matchHistory := flag.Bool("match-history", true, "keep private player and match history next to the persistent ban file")
+	roomWorkers := flag.Int("room-workers", 0, "maximum parallel room simulations (0 auto, 1 serial)")
 	requireUID := flag.Bool("require-uid", true, "require a UID read from the Toy SDK for online joins")
 	playerURL := flag.String("player-url", "", "redirect the standalone production page to this Bilibili Toy URL")
 	trustedProxyFlag := flag.String("trusted-proxies", "", "comma-separated trusted reverse proxy IPs or CIDRs for client IP admission")
@@ -132,6 +133,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if *roomWorkers < 0 {
+		log.Fatal("-room-workers must be nonnegative")
+	}
+	hub.SetRoomWorkers(*roomWorkers)
 	hub.RequireUID = *requireUID
 	if *combatEvidence && *adminToken != "" {
 		hub.EnableCombatEvidence()

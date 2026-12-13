@@ -1,0 +1,69 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {gunzipSync} from 'node:zlib';
+import {decodeSnapshot} from '../client/net.js';
+import { WEAPON_PROTOCOL_LIMITS } from '../client/weapon-catalog.js';
+import '../assets/training/wasm_exec.js';
+
+// Exercise the actual compressed browser binary without network or a GPU.
+test('solo mode catalog matches the browser binary, team size and infected settlement', async () => {
+  const asset = name => readFile(new URL('../assets/training/'+name, import.meta.url));
+  const module = await WebAssembly.compile(gunzipSync(await asset('solo.bin')));
+  const {field,profiles} = JSON.parse(await asset('catalog.json'));
+  const registry = JSON.parse(await readFile(new URL('../assets/maps/catalog.json',import.meta.url)));
+  for (const training of Object.values(profiles)) for (const id of training.maps) {
+    const {version} = [...registry.maps, field].find(m => m.id === id);
+    globalThis.soloMap = id;
+    globalThis.soloVersion = version;
+    for (const mode of training.modes.filter(m => !m.native)) {
+      const go = new Go();
+      let ready, room, last, infected = false, ended = false;
+      globalThis.postMessage = message => {
+        if (message instanceof Uint8Array) {
+          last = decodeSnapshot(message);
+          infected ||= !!last.zombies?.length;
+          return;
+        }
+        const event = JSON.parse(message);
+        if (event.type === 'failed' || event.type === 'error') throw Error(event.message);
+        if (event.type === 'ready') ready = event;
+        if (event.type === 'room') room = event;
+        if (event.type === 'round-end') ended = true;
+      };
+      void go.run(await WebAssembly.instantiate(module,go.importObject));
+      assert.equal(ready.map.mapId,id);
+      assert.equal(ready.map.version,version);
+      assert.deepEqual(ready.catalog.modes.map(m=>m.id),training.modes.map(m=>m.id).sort());
+      const send = (kind,value) => globalThis.soloCommand(kind,JSON.stringify(value));
+      send('join',{quick:true,name:'solo',modeId:mode.id,mapId:id,sceneSync:true,primary:'vector',
+        weaponProtocol:WEAPON_PROTOCOL_LIMITS.length,shotAcks:true});
+      assert.equal(room.modeName,mode.name);
+      assert.equal(room.players.length,training.cooperative ? 1 : 10);
+      send('command',{type:'scene-ready',round:room.round});
+      for (let i=0; i<600; i++) globalThis.soloStep();
+      assert.equal(last.phase,'live');
+      if (!training.cooperative) {
+        assert.equal(last.players.length,10);
+        assert.equal(room.scoreLimit,180);
+        assert.equal(infected,false);
+        continue;
+      }
+      assert.equal(last.players.length,1);
+      assert.equal(last.players[0].weapon,'vector');
+      assert.ok(infected);
+      const start = last.players[0];
+      for (let i=1; i<=18; i++) {
+        send('input',{seq:i,forward:1,yaw:start.yaw});
+        globalThis.soloStep();
+      }
+      assert.ok(last.players[0].ack>0);
+      for (let i=0; i<12000 && !ended; i++) globalThis.soloStep();
+      assert.ok(ended);
+      assert.equal(room.phase,'over');
+    }
+    delete globalThis.postMessage;
+    delete globalThis.soloCommand;
+    delete globalThis.soloStep;
+  }
+});

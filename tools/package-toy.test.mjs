@@ -85,6 +85,13 @@ test("Toy package serves complete public resources below a versioned path with a
   const { fetchAsset, packedBuild } = await import(pathToFileURL(path.join(out, 'client/packed-assets.js')));
   assert.equal(packedBuild, true);
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  // Import the built entry so a missing transitive engine module fails packaging tests.
+  const { Engine } = await import(new URL("client/engine.js", base));
+  assert.equal(typeof Engine, "function");
+  const { RoomSession } = await import(new URL("client/room-session.js", base));
+  const { createOnlineLobby } = await import(new URL("client/online-lobby.js", base));
+  assert.equal(typeof RoomSession, "function");
+  assert.equal(typeof createOnlineLobby, "function");
   const decode = async name => {
     const result = await fetchAsset(new URL(name, base), {}, url => {
       assert.match(url.href, /\.[0-9a-f]{16}\.bin$/);
@@ -186,6 +193,15 @@ test('field candidate serves hashed actor URLs without exposing the second map',
   assert.ok(names.includes('client/maps/previews/cordon-field.webp'));
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
   const { fetchAsset } = await import(new URL('client/packed-assets.js', base));
+  const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
+  const read = async url => new Response(await fs.readFile(url));
+  const catalog = await loadTrainingCatalog(read);
+  const field = catalog.maps.find(map => map.id === 'cordon-field');
+  assert.ok(field);
+  assert.deepEqual(field.training.modes.map(mode => mode.id), ['cordon','cordon-relay']);
+  assert.ok(names.includes('assets/training/solo.bin'));
+  assert.ok(names.includes('client/solo-worker.js'));
+  assert.ok(!names.includes('assets/maps/cordon-field/1/gameplay.json'));
   const prefix = 'assets/maps/cordon-field/1/';
   const actors = JSON.parse(await fs.readFile(path.join(out, prefix, 'actors.json')));
   const manifest = JSON.parse(await fs.readFile(path.join(root, '.local/cordon', prefix, 'manifest.json')));

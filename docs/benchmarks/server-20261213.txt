@@ -1,0 +1,59 @@
+before internal/game non-test Go sources SHA-256 acd29d126d2d9626b8c24bc3bb71077578ee3226dd09d2d1a8a7a3a9694a67e0
+after internal/game non-test Go sources SHA-256 416f96c0c1179b6ffe81ded412dca6980212cd280e77780b375277bdcafe3d94
+
+base-scale-paired
+=== RUN   TestHubScale
+stagger=false rooms=1 humansPer=1 ticks=1800 p50=0.023 p95=0.155 p99=0.378 max=0.738 over=0 inputP99ms=0.000
+stagger=false rooms=8 humansPer=1 ticks=1800 p50=0.231 p95=0.784 p99=2.409 max=4.418 over=0 inputP99ms=0.001
+stagger=false rooms=32 humansPer=1 ticks=1800 p50=1.179 p95=2.308 p99=9.682 max=16.825 over=1 inputP99ms=0.005
+stagger=false rooms=64 humansPer=1 ticks=1800 p50=2.485 p95=4.313 p99=18.394 max=36.384 over=21 inputP99ms=0.011
+stagger=false rooms=16 humansPer=10 ticks=1800 p50=0.085 p95=0.103 p99=0.160 max=0.223 over=0 inputP99ms=0.022
+stagger=true rooms=32 humansPer=1 ticks=1800 p50=1.342 p95=2.535 p99=3.242 max=5.428 over=0 inputP99ms=0.005
+stagger=true rooms=64 humansPer=1 ticks=1800 p50=2.758 p95=4.198 p99=5.039 max=6.332 over=0 inputP99ms=0.013
+--- PASS: TestHubScale (19.11s)
+PASS
+=== RUN   TestHubScale
+stagger=false rooms=1 humansPer=1 ticks=1800 p50=0.020 p95=0.099 p99=0.331 max=0.988 over=0 inputP99ms=0.000
+stagger=false rooms=8 humansPer=1 ticks=1800 p50=0.233 p95=0.828 p99=2.621 max=4.641 over=0 inputP99ms=0.001
+stagger=false rooms=32 humansPer=1 ticks=1800 p50=1.193 p95=2.218 p99=10.719 max=19.434 over=1 inputP99ms=0.004
+stagger=false rooms=64 humansPer=1 ticks=1800 p50=2.528 p95=4.267 p99=17.157 max=37.241 over=19 inputP99ms=0.012
+stagger=false rooms=16 humansPer=10 ticks=1800 p50=0.086 p95=0.100 p99=0.146 max=0.238 over=0 inputP99ms=0.021
+stagger=true rooms=32 humansPer=1 ticks=1800 p50=1.305 p95=2.371 p99=2.923 max=4.072 over=0 inputP99ms=0.005
+stagger=true rooms=64 humansPer=1 ticks=1800 p50=2.677 p95=3.988 p99=4.724 max=5.629 over=0 inputP99ms=0.010
+--- PASS: TestHubScale (18.88s)
+PASS
+
+final-scale-paired
+=== RUN   TestHubScale
+stagger=false rooms=1 humansPer=1 ticks=1800 p50=0.018 p95=0.061 p99=0.130 max=0.466 over=0 inputP99ms=0.000
+stagger=false rooms=8 humansPer=1 ticks=1800 p50=0.100 p95=0.170 p99=0.236 max=0.754 over=0 inputP99ms=0.001
+stagger=false rooms=32 humansPer=1 ticks=1800 p50=0.409 p95=0.666 p99=1.136 max=1.621 over=0 inputP99ms=0.006
+stagger=false rooms=64 humansPer=1 ticks=1800 p50=0.805 p95=1.173 p99=2.093 max=3.018 over=0 inputP99ms=0.011
+stagger=false rooms=16 humansPer=10 ticks=1800 p50=0.054 p95=0.062 p99=0.094 max=0.162 over=0 inputP99ms=0.020
+stagger=true rooms=32 humansPer=1 ticks=1800 p50=0.421 p95=0.546 p99=0.651 max=1.070 over=0 inputP99ms=0.006
+stagger=true rooms=64 humansPer=1 ticks=1800 p50=0.828 p95=1.027 p99=1.175 max=1.546 over=0 inputP99ms=0.011
+--- PASS: TestHubScale (6.10s)
+PASS
+=== RUN   TestHubScale
+stagger=false rooms=1 humansPer=1 ticks=1800 p50=0.017 p95=0.049 p99=0.085 max=0.325 over=0 inputP99ms=0.000
+stagger=false rooms=8 humansPer=1 ticks=1800 p50=0.106 p95=0.178 p99=0.276 max=0.760 over=0 inputP99ms=0.001
+stagger=false rooms=32 humansPer=1 ticks=1800 p50=0.405 p95=0.628 p99=1.055 max=1.848 over=0 inputP99ms=0.006
+stagger=false rooms=64 humansPer=1 ticks=1800 p50=0.790 p95=1.175 p99=2.106 max=3.056 over=0 inputP99ms=0.011
+stagger=false rooms=16 humansPer=10 ticks=1800 p50=0.055 p95=0.063 p99=0.103 max=0.175 over=0 inputP99ms=0.019
+stagger=true rooms=32 humansPer=1 ticks=1800 p50=0.419 p95=0.556 p99=0.718 max=1.249 over=0 inputP99ms=0.006
+stagger=true rooms=64 humansPer=1 ticks=1800 p50=0.825 p95=1.029 p99=1.222 max=1.818 over=0 inputP99ms=0.013
+--- PASS: TestHubScale (6.02s)
+PASS
+
+lobby
+goos: darwin
+goarch: arm64
+pkg: github.com/LankiYang/golden-hour/internal/game
+cpu: Apple M6
+BenchmarkLobbyFanout/scan-2         	     100	   3313193 ns/op	 3759375 B/op	     913 allocs/op
+BenchmarkLobbyFanout/scan-2         	     100	   3301848 ns/op	 3741008 B/op	     907 allocs/op
+BenchmarkLobbyFanout/scan-2         	     100	   3295267 ns/op	 3746718 B/op	     909 allocs/op
+BenchmarkLobbyFanout/shared-2       	     100	     22011 ns/op	   46038 B/op	       8 allocs/op
+BenchmarkLobbyFanout/shared-2       	     100	     22847 ns/op	   45405 B/op	       8 allocs/op
+BenchmarkLobbyFanout/shared-2       	     100	     21384 ns/op	   46040 B/op	       8 allocs/op
+PASS

@@ -65,7 +65,10 @@ try {
  await host.locator('#online-next:not([disabled])').click({timeout:25000}); await live(host);
  const room=(await getRoom(host)).room;
  assert.equal(await host.evaluate(()=>GH.debug.network.transport),'webtransport');
- await hall(guest); await guest.locator('#online-list button[data-joinable="true"]').click({timeout:25000}); await live(guest);
+ await hall(guest);
+ await guest.locator(`#online-list button[data-act="online-room:${room}"][data-joinable="true"]`).click({timeout:25000});
+ await live(guest);
+ assert.equal((await getRoom(guest)).room,room);
  assert.equal(await guest.evaluate(()=>GH.debug.network.transport),'webrtc');
  const [aid,bid]=await Promise.all([host.evaluate(()=>hitQA.net.id),guest.evaluate(()=>hitQA.net.id)]);
  const spots=await control({Room:room,Host:aid,Guest:bid,Ammo:20,Weapon:0});
@@ -73,7 +76,7 @@ try {
    const {player,input,ctx}=GH.debug;
    // Keep native arsenal timing and cooldowns. Only fix aim at the
    // stationary second player and keep the browser's trigger held.
-   hitQA.sent=0;hitQA.snapshots=0;hitQA.dropped=0;hitQA.damageStart=performance.now();
+   hitQA.anim.length=0;hitQA.bodies.length=0;hitQA.sent=0;hitQA.snapshots=0;hitQA.dropped=0;hitQA.damageStart=performance.now();
    const oldDispatch=hitQA.net.dispatchEvent;
    hitQA.net.dispatchEvent=function(event){
      if(event.type==='snapshot'&&++hitQA.snapshots%4===0){hitQA.dropped++;return true;}
@@ -105,7 +108,10 @@ try {
    hitQA.fire=false;
    return {sent:hitQA.sent,hits:hits.length,dropped:hitQA.dropped,ammo:arsenal.slot.ammo,transport:GH.debug.network.transport};
  },{aid,bid},{timeout:12000}).then(handle=>handle.jsonValue());
- console.log(JSON.stringify(result));
+ const feedback=await host.evaluate(()=>({markers:hitQA.anim.filter(a=>a.visible).length,impacts:hitQA.bodies.length}));
+ assert.equal(feedback.markers,result.hits);
+ assert.equal(feedback.impacts,result.hits);
+ console.log(JSON.stringify({...result,...feedback}));
  assert.equal(result.sent,20);assert.equal(result.hits,20);assert.ok(result.dropped>0);assert.equal(result.ammo,0);
  await host.waitForFunction(()=>GH.debug.ctx.arsenal.state==='ready'&&GH.debug.ctx.arsenal.slot.ammo===30,null,{timeout:6000});
  await host.evaluate(()=>{hitQA.fire=true;const net=hitQA.net, send=net.send;net.send=function(e){const p=send.call(this,e);if(e.type==='shot')hitQA.fire=false;return p;};});
@@ -138,6 +144,7 @@ try {
  await host.evaluate(()=>{hitQA.damageStart=performance.now();hitQA.fire=true;});
  await host.waitForFunction(({aid,bid})=>hitQA.events.filter(e=>e.observed>=hitQA.damageStart&&e.type==='damage'&&e.attacker===aid&&e.id===bid).length===1&&GH.debug.ctx.arsenal.slot.ammo===27,{aid,bid},{timeout:5000});
  assert.equal(await host.evaluate(()=>hitQA.sent),23);
+ assert.equal(await host.evaluate(()=>hitQA.anim.filter(a=>a.visible).length),23);
  console.log(JSON.stringify({resumedSamePlayer:true,firstShotAfterReconnect:'confirmed',remaining:27}));
  for(const page of [host,guest]){
   await page.evaluate(()=>GH.debug.ctx.hud.menus._act('online-leave'));
