@@ -135,6 +135,7 @@ export class TouchControls {
     addEventListener("orientationchange", () => this.resize());
     globalThis.screen?.orientation?.addEventListener?.("change", () => this.resize());
     document.addEventListener("fullscreenchange", () => this.resize());
+    addEventListener("gh-container-change", () => this.resize());
     addEventListener("blur", () => this.suspend());
     addEventListener("pagehide", () => this.suspend());
     document.addEventListener("visibilitychange", () => {

@@ -66,6 +66,34 @@ test("viewport observer handles browser bars, coalesces updates and leaves zoom/
   assert.equal(frames.size, 0);
 });
 
+test("gh-container-change reads --toy-safe-* even when --menu-safe-* is a CSS max() expression", () => {
+  const win = new EventTarget(), viewport = new EventTarget(), pointer = new EventTarget();
+  Object.assign(viewport, { width: 390, height: 700, scale: 1 });
+  pointer.matches = true;
+  const frames = new Map(), classes = new Set(), properties = new Map();
+  let serial = 0;
+  const toySafe = { "--menu-safe-top": "max(0px, 88px)", "--toy-safe-top": "88px", "--toy-safe-bottom": "34px" };
+  Object.assign(win, { innerWidth: 390, innerHeight: 700, visualViewport: viewport,
+    navigator: { userAgent: "iPhone", platform: "iPhone", maxTouchPoints: 5 },
+    matchMedia: () => pointer,
+    getComputedStyle: () => ({ getPropertyValue: key => toySafe[key] || "0px" }),
+    requestAnimationFrame: fn => { frames.set(++serial, fn); return serial; },
+    cancelAnimationFrame: id => frames.delete(id) });
+  const doc = { documentElement: {}, body: { dataset: {},
+    classList: { toggle: (key, on) => on ? classes.add(key) : classes.delete(key) },
+    style: { setProperty: (key, value) => properties.set(key, value) } } };
+  const flush = () => { const jobs = [...frames.values()]; frames.clear(); jobs.forEach(fn => fn()); };
+  const stop = installMenuLayout(win, doc);
+  // 700 - 88 - 34 = 578 -> tight density
+  assert.equal(doc.body.dataset.menuDensity, "tight");
+  toySafe["--toy-safe-top"] = "180px";
+  win.dispatchEvent(new Event("gh-container-change"));
+  flush();
+  // 700 - 180 - 34 = 486 -> short density
+  assert.equal(doc.body.dataset.menuDensity, "short");
+  stop();
+});
+
 test("menu overlays and mobile panels do not blur the live game behind them", async () => {
   const { readFile } = await import("node:fs/promises");
   for (const path of ["../index.html", "ui/mw-lobby.css", "pvp.css", "touch-controls.css", "menu-layout.css"]) {

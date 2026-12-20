@@ -77,8 +77,31 @@ export async function requestLandscape({
   doc = globalThis.document,
   screen: scr = globalThis.screen,
   navigator: nav = globalThis.navigator,
+  toyContainer = globalThis.GHToyContainer,
   interactive = true,
 } = {}) {
+  if (toyContainer?.canSetMode) {
+    const requested = await toyContainer.setMode({ orientation: "landscape", immersive: true });
+    if (requested && (toyContainer.state?.orientation === "landscape" || isLandscapeViewport(win))) {
+      return {
+        ok: true,
+        locked: true,
+        fullscreen: true,
+        reason: "toy-container",
+        message: "",
+      };
+    }
+    if (!interactive) {
+      return {
+        ok: false,
+        locked: false,
+        fullscreen: !!(doc?.fullscreenElement || doc?.webkitFullscreenElement),
+        reason: requested ? "passive-requested" : "passive-blocked",
+        message: "",
+      };
+    }
+  }
+
   if (!interactive) {
     const locked = await lockLandscapeOrientation(scr);
     return {

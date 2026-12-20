@@ -114,3 +114,27 @@ test("returns OS-tailored guidance when iOS or browser blocks auto-rotation", as
   assert.equal((await lockLandscapeOrientation(null)).locked, false);
   assert.equal((await requestFullscreenElement(null)).entered, false);
 });
+
+test("requestLandscape delegates to Toy container setMode with immersive landscape when supported", async () => {
+  const calls = [];
+  const toyContainer = {
+    canSetMode: true,
+    state: { orientation: "portrait" },
+    async setMode(req) {
+      calls.push(req);
+      this.state = { orientation: "landscape", immersive: true };
+      return true;
+    },
+  };
+  const result = await requestLandscape({
+    win: { innerWidth: 390, innerHeight: 844 },
+    doc: { documentElement: {} },
+    screen: {},
+    navigator: { userAgent: "iPhone" },
+    toyContainer,
+    interactive: true,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.reason, "toy-container");
+  assert.deepEqual(calls, [{ orientation: "landscape", immersive: true }]);
+});

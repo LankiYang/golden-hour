@@ -30,7 +30,7 @@ body.online-session[data-team-view] #score .b.lead .n { color: var(--gh-lead-1);
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  padding: max(20px, var(--gh-safe-top, env(safe-area-inset-top, 0px))) max(24px, var(--gh-safe-right, env(safe-area-inset-right, 0px))) max(20px, var(--gh-safe-bottom, env(safe-area-inset-bottom, 0px))) max(24px, var(--gh-safe-left, env(safe-area-inset-left, 0px)));
   overflow: auto;
   color: #fff;
   background: radial-gradient(ellipse at 80% 15%, rgba(187, 92, 36, .12), transparent 65%), #101214;
@@ -50,7 +50,7 @@ body.online-session[data-team-view] #score .b.lead .n { color: var(--gh-lead-1);
 #match-loading .btn { min-height: 44px; padding: 10px 18px; font-size: 13px; letter-spacing: .08em; }
 body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { visibility: hidden; }
 @media (max-height: 480px) {
-  #match-loading { padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  #match-loading { padding-top: max(16px, var(--gh-safe-top, env(safe-area-inset-top, 0px))); padding-bottom: max(16px, var(--gh-safe-bottom, env(safe-area-inset-bottom, 0px))); }
   #match-loading h1 { margin-top: 12px; }
   .match-loading-map { margin-bottom: 20px; }
   .match-loading-tip { margin: 18px 0 12px; }
@@ -620,7 +620,7 @@ body.compact-menu #ui #pg-training .training-actions .nv { width: min(100%, 240p
 .coop-hud {
   position: absolute;
   left: 50%;
-  top: max(20px, env(safe-area-inset-top));
+  top: max(20px, calc(var(--gh-safe-top, env(safe-area-inset-top, 0px)) + 8px));
   transform: translateX(-50%);
   display: grid;
   gap: 3px;
@@ -655,7 +655,7 @@ body.compact-menu #ui #pg-training .training-actions .nv { width: min(100%, 240p
   position: fixed;
   z-index: 25;
   left: 50%;
-  bottom: calc(17% + env(safe-area-inset-bottom));
+  bottom: calc(17% + var(--gh-safe-bottom, env(safe-area-inset-bottom, 0px)));
   transform: translateX(-50%);
   padding: 8px 14px;
   min-height: 40px;
@@ -666,10 +666,10 @@ body.compact-menu #ui #pg-training .training-actions .nv { width: min(100%, 240p
   border-radius: 3px;
   touch-action: manipulation;
 }
-body.touch-playing .coop-hud { top: max(4px, env(safe-area-inset-top)); min-width: 128px; padding: 4px 7px; }
+body.touch-playing .coop-hud { top: calc(var(--gh-safe-top, env(safe-area-inset-top, 0px)) + 4px); min-width: 128px; padding: 4px 7px; }
 body.touch-playing .coop-hud strong { font-size: 12px; }
 body.touch-playing .coop-hud small { font-size: 10px; }
-body.touch-playing .coop-interact { min-height: 44px; bottom: calc(19% + env(safe-area-inset-bottom)); }
+body.touch-playing .coop-interact { min-height: 44px; bottom: calc(19% + var(--gh-safe-bottom, env(safe-area-inset-bottom, 0px))); }
 body.touch-portrait .coop-interact, body:has(#hud.is-board) .coop-interact { display: none; }
 body.coop-session #score { visibility: hidden; }
 .coop-end-summary { margin: .8rem auto 0; color: #d9e8e9; font-size: clamp(12px, 1.6rem, 17px); }
@@ -679,7 +679,7 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
   body.compact-menu #ui #online-connect.coop-connect .online-connect-hint { grid-row: auto; }
 }
 .gh-modal-overlay,
-.bilibili-login-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: max(20px, 3rem); pointer-events: auto; background: rgba(5, 4, 3, .91); }
+.bilibili-login-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: max(20px, calc(var(--gh-safe-top, 0px) + 12px)) max(20px, calc(var(--gh-safe-right, 0px) + 12px)) max(20px, calc(var(--gh-safe-bottom, 0px) + 12px)) max(20px, calc(var(--gh-safe-left, 0px) + 12px)); pointer-events: auto; background: rgba(5, 4, 3, .91); }
 .gh-modal-dialog,
 .bilibili-login-dialog { width: min(46rem, 100%); padding: 3.2rem; background: #15110e; border: 1px solid rgba(255, 255, 255, .24); border-left: .4rem solid var(--or); box-shadow: 0 2rem 7rem rgba(0, 0, 0, .65); text-align: left; }
 .gh-modal-dialog h2,
@@ -737,7 +737,7 @@ body.gh-spectating :is(#vitals,#weapon,#dmg,#cross,#touch-stick,#touch-controls 
 #gh-hardpoint {
   position: fixed;
   z-index: 40;
-  top: max(70px, calc(env(safe-area-inset-top) + 54px));
+  top: max(70px, calc(var(--gh-safe-top, env(safe-area-inset-top, 0px)) + 54px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;

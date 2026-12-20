@@ -24,10 +24,10 @@ function toyURL(value) {
       ((url.hostname === "bilibili.com" || url.hostname.endsWith(".bilibili.com")) && /^\/toy(?:\/|$)/.test(url.pathname)));
   } catch { return false; }
 }
-function inToy(window, document) {
+export function inToy(window, document) {
   return [window?.location?.href, document?.referrer, ...Array.from(window?.location?.ancestorOrigins ?? [])].some(toyURL);
 }
-function loadSDK(window, document) {
+export function loadSDK(window, document) {
   if (window?.toy) return Promise.resolve(window.toy);
   if (!document?.createElement) return Promise.reject(Error("document unavailable"));
   if (loaders.has(document)) return loaders.get(document);

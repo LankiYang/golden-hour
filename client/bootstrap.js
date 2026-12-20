@@ -6,6 +6,7 @@ import { installOperatorLobby } from "./maps/operator-lobby.js";
 import { nativeScene } from "./maps/scene-registry.js";
 import { installCombatModels } from "./combat-models.js";
 import { installMenuLayout } from "./menu-layout.js";
+import { installToyContainer } from "./toy-container.js";
 import { installDesktopInput } from "./desktop-input.js";
 import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
 import {
@@ -34,6 +35,7 @@ const connection = navigator.connection;
 const lowData = startupOptions.get("lowdata") === "1" || connection?.saveData === true ||
   ["slow-2g", "2g", "3g"].includes(connection?.effectiveType);
 installMenuLayout();
+globalThis.GHToyContainer = installToyContainer();
 const policy = startupPolicy({
   coarse: matchMedia("(pointer: coarse)").matches,
   mobile: navigator.userAgentData?.mobile,

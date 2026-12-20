@@ -6,10 +6,10 @@ body:not(.touch-device) .touch-utility {
 }
 
 body.touch-device {
-  --touch-safe-top: env(safe-area-inset-top, 0px);
-  --touch-safe-right: env(safe-area-inset-right, 0px);
-  --touch-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --touch-safe-left: env(safe-area-inset-left, 0px);
+  --touch-safe-top: var(--gh-safe-top, env(safe-area-inset-top, 0px));
+  --touch-safe-right: var(--gh-safe-right, env(safe-area-inset-right, 0px));
+  --touch-safe-bottom: var(--gh-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --touch-safe-left: var(--gh-safe-left, env(safe-area-inset-left, 0px));
   --f0: 11px;
   --f1: 12px;
   --f2: 13px;
@@ -191,7 +191,7 @@ body.touch-device .touch-utility :is([data-action="score"], [data-action="pause"
 /* Combat and preview share normalized centers inside the device safe area. */
 .touch-safe-bounds {
   position: fixed;
-  inset: var(--touch-safe-top, 0px) var(--touch-safe-right, 0px) var(--touch-safe-bottom, 0px) var(--touch-safe-left, 0px);
+  inset: var(--touch-safe-top, var(--gh-safe-top, 0px)) var(--touch-safe-right, var(--gh-safe-right, 0px)) var(--touch-safe-bottom, var(--gh-safe-bottom, 0px)) var(--touch-safe-left, var(--gh-safe-left, 0px));
   pointer-events: none;
   visibility: hidden;
 }

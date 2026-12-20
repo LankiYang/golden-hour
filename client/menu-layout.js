@@ -29,7 +29,10 @@ export function installMenuLayout(win = window, doc = document) {
     const width = Math.round(Math.min(win.innerWidth, viewport?.width || win.innerWidth));
     const height = Math.round(Math.min(win.innerHeight, viewport?.height || win.innerHeight));
     const safeStyle = win.getComputedStyle?.(doc.documentElement);
-    const safe = side => parseFloat(safeStyle?.getPropertyValue("--menu-safe-" + side)) || 0;
+    const safe = side => Math.max(
+      parseFloat(safeStyle?.getPropertyValue("--menu-safe-" + side)) || 0,
+      parseFloat(safeStyle?.getPropertyValue("--toy-safe-" + side)) || 0,
+    );
     const result = menuLayout({ width: width - safe("left") - safe("right"), height: height - safe("top") - safe("bottom"), coarse: pointer.matches,
       mobile: win.navigator.userAgentData?.mobile, userAgent: win.navigator.userAgent,
       platform: win.navigator.platform, maxTouchPoints: win.navigator.maxTouchPoints });
@@ -43,7 +46,7 @@ export function installMenuLayout(win = window, doc = document) {
   };
   const schedule = () => { if (!pending) pending = win.requestAnimationFrame(update); };
   const events = new AbortController();
-  for (const type of ["resize", "orientationchange", "pageshow"])
+  for (const type of ["resize", "orientationchange", "pageshow", "gh-container-change"])
     win.addEventListener(type, schedule, { signal: events.signal });
   viewport?.addEventListener("resize", schedule, { signal: events.signal });
   pointer.addEventListener("change", schedule, { signal: events.signal });

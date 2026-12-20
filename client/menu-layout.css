@@ -1,10 +1,18 @@
 /* Reflow the native home instead of scaling a desktop canvas or scrolling it.
    Other menus keep their own scrolling regions for genuinely long content. */
 :root {
-  --menu-safe-top: env(safe-area-inset-top, 0px);
-  --menu-safe-right: env(safe-area-inset-right, 0px);
-  --menu-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --menu-safe-left: env(safe-area-inset-left, 0px);
+  --toy-safe-top: 0px;
+  --toy-safe-right: 0px;
+  --toy-safe-bottom: 0px;
+  --toy-safe-left: 0px;
+  --gh-safe-top: max(env(safe-area-inset-top, 0px), var(--toy-safe-top, 0px));
+  --gh-safe-right: max(env(safe-area-inset-right, 0px), var(--toy-safe-right, 0px));
+  --gh-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--toy-safe-bottom, 0px));
+  --gh-safe-left: max(env(safe-area-inset-left, 0px), var(--toy-safe-left, 0px));
+  --menu-safe-top: var(--gh-safe-top);
+  --menu-safe-right: var(--gh-safe-right);
+  --menu-safe-bottom: var(--gh-safe-bottom);
+  --menu-safe-left: var(--gh-safe-left);
 }
 body.compact-menu {
   --touch-safe-top: var(--menu-safe-top);
@@ -549,3 +557,83 @@ body:not(.compact-menu) #pg-end .e-btns { flex-shrink: 0; }
 body:not(.compact-menu) #pg-end .legend { left: 3rem; bottom: 2rem; }
 #pg-end .e-camo .cn b { white-space: normal; overflow-wrap: anywhere; letter-spacing: .04em; }
 body:not(.compact-menu) #pg-end { padding-bottom: 2rem; box-sizing: border-box; }
+
+/* Respect BiliApp Toy SDK / notch safe-area insets on desktop & non-touch HUDs.
+   #safe itself stays full-height so centered reticle/crosshair never shifts off-ray. */
+body:not(.compact-menu) #ui .topbar {
+  top: calc(3.6rem + var(--gh-safe-top));
+  left: calc(4.8rem + var(--gh-safe-left));
+  right: calc(4.8rem + var(--gh-safe-right));
+}
+body:not(.compact-menu) #ui .st-body {
+  top: calc(12.4rem + var(--gh-safe-top));
+  bottom: calc(12rem + var(--gh-safe-bottom));
+  left: calc(4.8rem + var(--gh-safe-left));
+  right: calc(4.8rem + var(--gh-safe-right));
+}
+body:not(.compact-menu) #ui #pg-gunsmith .gs-left {
+  top: calc(12rem + var(--gh-safe-top));
+  bottom: calc(9.6rem + var(--gh-safe-bottom));
+  left: calc(4.8rem + var(--gh-safe-left));
+}
+body:not(.compact-menu) #ui #pg-gunsmith .gs-right {
+  top: calc(12rem + var(--gh-safe-top));
+  right: calc(4.8rem + var(--gh-safe-right));
+}
+body:not(.compact-menu) #ui #pg-gunsmith > .gs-actions {
+  right: calc(4.8rem + var(--gh-safe-right));
+  bottom: calc(9.6rem + var(--gh-safe-bottom));
+}
+body:not(.compact-menu) #ui #pg-gunsmith .gs-stage {
+  top: calc(11.4rem + var(--gh-safe-top));
+  bottom: calc(9.6rem + var(--gh-safe-bottom));
+}
+body:not(.compact-menu) #ui #pg-pause .pause-rail {
+  top: calc(8rem + var(--gh-safe-top));
+  bottom: calc(9.6rem + var(--gh-safe-bottom));
+  left: calc(9.6rem + var(--gh-safe-left));
+}
+body:not(.compact-menu) #ui #p-board {
+  top: calc(8rem + var(--gh-safe-top));
+  right: calc(4.8rem + var(--gh-safe-right));
+}
+body:not(.compact-menu) #ui #pg-end {
+  padding-top: var(--gh-safe-top);
+  padding-bottom: calc(2rem + var(--gh-safe-bottom));
+}
+body:not(.compact-menu) #ui #pg-end .legend {
+  left: calc(3rem + var(--gh-safe-left));
+  bottom: calc(2rem + var(--gh-safe-bottom));
+}
+body:not(.touch-device) #score {
+  top: calc(2.6rem + var(--gh-safe-top));
+}
+body:not(.touch-device) #mm {
+  left: calc(3.6rem + var(--gh-safe-left));
+  top: calc(2.8rem + var(--gh-safe-top));
+}
+body:not(.touch-device) #feed {
+  top: calc(2.8rem + var(--gh-safe-top));
+  right: calc(3.6rem + var(--gh-safe-right));
+}
+body:not(.touch-device) #vitals {
+  left: calc(3.6rem + var(--gh-safe-left));
+  bottom: calc(3.2rem + var(--gh-safe-bottom));
+}
+body:not(.touch-device) #weapon {
+  right: calc(3.6rem + var(--gh-safe-right));
+  bottom: calc(3rem + var(--gh-safe-bottom));
+}
+body:not(.touch-device) #banner {
+  top: calc(11.6rem + var(--gh-safe-top));
+}
+body:not(.touch-device) #banner.threat {
+  top: calc(12.4rem + var(--gh-safe-top));
+}
+body:not(.touch-device) #loading .in {
+  padding: var(--gh-safe-top) var(--gh-safe-right) calc(9rem + var(--gh-safe-bottom)) calc(9.6rem + var(--gh-safe-left));
+}
+body:not(.touch-device) #ltip {
+  right: calc(9.6rem + var(--gh-safe-right));
+  bottom: calc(9rem + var(--gh-safe-bottom));
+}

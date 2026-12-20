@@ -236,6 +236,15 @@ WebTransport 不可用或建链失败时客户端会尝试 WebRTC；房间不存
 
 Toy 云档和训练击杀都由客户端提交；即使联机击杀来自权威服务端，本累计榜也不等于防作弊账号体系，不用于奖励结算。真实昵称、云档写入和上榜的验收仍须在具备平台上下文的真实账号中完成，并记录实际结果。
 
+## 6.5 2026-12-16 新版详情页与容器安全区适配
+
+- **新增模块**：`client/toy-container.js`（由 `client/bootstrap.js` 在启动早期挂载到 `globalThis.GHToyContainer`，与 `client/toy-account.js` 复用同一个 `loaders` `WeakMap` 加载官方 `toy-sdk.js`）。
+- **容器能力调用**：仅在 Toy 环境且 `isSupport` 返回 `true` 时接入：
+  - `onContainerChange`：实时监听 `deviceType` / `viewport` / `orientation` / `immersive` / `safeArea`，退出/关页时在 `pagehide` 自动退订；
+  - `getContainerState`：在尚未收到首次推送时主动补拉一次初始容器状态（不覆盖已到达的新推送）；
+  - `setContainerMode`：在 `client/screen-orientation.js` 的 `requestLandscape()` 中优先调用 `{ orientation: "landscape", immersive: true }`（手机端横屏须同时开启沉浸态）。
+- **Web 降级与 CSS 统一变量**：Web 端 / 独立页 / 旧客户端安全降级为零值。所有安全区统一收口至 `--gh-safe-{top,right,bottom,left} = max(env(safe-area-inset-*, 0px), var(--toy-safe-*, 0px))`（`--menu-safe-*` 与 `--touch-safe-*` 均指向它），覆盖大厅、二级菜单、枪匠、暂停、结算、触屏按键、键位编辑器、加载页、弹窗及非触屏边缘 HUD；`#safe` 本身保持全高以确保准星始终居中对齐射击射线。
+
 ## 7. 历史记录 · 2026-11-14 成长云档与互动解锁
 
 本机已安装官方 `bilibili/toy` 的 Toy skill 和 CLI v0.6.6，并完成创作者 OAuth 登录。CLI 登录用于查作品和视频，不等于网页玩家已授权 SDK。只读查询确认本作品已绑定视频 [《B站点开就能玩，随时随地 COD，使命在召唤！5V5射击实机》](https://www.bilibili.com/video/BV1drWB6wEyr)，BV `BV1drWB6wEyr`、aid `117609609626997`、作者 UID `49800433`；没有新增绑定或重新提审。
