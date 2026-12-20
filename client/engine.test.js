@@ -892,9 +892,9 @@ test("joining reads each build once and preserves legacy and keyed loadout field
   const calls = [];
   const build = id => { calls.push(id); return { optic: id }; };
   engine.gh = { debug: { m200Art: { build }, rpkArt: { build } } };
-  const extended = ["acr", "vector", "scar", "mk14"];
+  const extended = ["ar", "smg", "shotgun", "pistol", "acr", "vector", "scar", "mk14"];
   const weaponBuilds = Object.fromEntries(extended.map(id => [id, { optic: id }]));
-  for (const id of ["ar", "m200", "rpk", ...extended]) {
+  for (const id of ["m200", "rpk", ...extended]) {
     calls.length = 0;
     const legacy = ["m200", "rpk"].includes(id) ? { [id + "Build"]: { optic: id } } : {};
     assert.deepEqual(engine.joinBuilds(id), { ...legacy, weaponBuilds });
@@ -903,7 +903,7 @@ test("joining reads each build once and preserves legacy and keyed loadout field
     assert.deepEqual(engine.equipCommand(id), { type: "equip", weapon: id, ...patch });
   }
   engine.specs = [{ id: "ar" }];
-  assert.deepEqual(engine.equipCommand("scar"), { type: "equip", weapon: "ar" });
+  assert.deepEqual(engine.equipCommand("scar"), { type: "equip", weapon: "ar", weaponBuilds: { ar: weaponBuilds.ar } });
 });
 
 test("partial legacy loadout updates preserve other channels until a new welcome", () => {

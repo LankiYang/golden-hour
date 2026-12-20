@@ -2,8 +2,10 @@ import { isKnownWeapon } from "./weapon-catalog.js";
 
 // Only ordered server kill events earn credit. Unreliable snapshots are render
 // state, and resumed seats can include kills made by the temporary server AI.
-export class OnlineKills {
-  constructor(account) {
+export class MatchProgress {
+  constructor(account, channel, progression) {
+    this.channel = channel;
+    this.progression = progression;
     this.account = account;
     this.reset();
   }
@@ -68,7 +70,7 @@ export class OnlineKills {
       // Current authoritative PvP awards 100 score per confirmed kill. Keep
       // resume/AI baselines out of XP as well as out of the kill leaderboard.
       this.earnedScore += delta * 100;
-      this.account.record("online", delta);
+      this.account.record(this.channel, delta);
       const challenge = isKnownWeapon(event.weapon) &&
         typeof event.ads === "boolean" && Number.isFinite(event.range)
         ? { ads: event.ads, hipfire: !event.ads, longshot: event.range >= 35, multikill: event.multikill === true }
@@ -79,5 +81,11 @@ export class OnlineKills {
       this.ending = event;
       if (!this.progression) this.account.flush();
     }
+  }
+}
+
+export class OnlineKills extends MatchProgress {
+  constructor(account) {
+    super(account, "online");
   }
 }

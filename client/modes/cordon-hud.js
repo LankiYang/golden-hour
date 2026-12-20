@@ -1,3 +1,5 @@
+import { prepareTeamSpectator } from './team-spectator.js';
+
 // Borrow the native team strip and field-upgrade slot for the duration of this match.
 export function prepareCordonHud(engine, onInteract) {
   const byId = (id) => document.getElementById(id);
@@ -33,9 +35,14 @@ export function prepareCordonHud(engine, onInteract) {
   icon.innerHTML =
     '<svg viewBox="0 0 48 48" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="24" cy="24" r="3" fill="currentColor"/><path d="M16 16a11 11 0 0 0 0 16M32 16a11 11 0 0 1 0 16"/><path d="M11 11a18 18 0 0 0 0 26M37 11a18 18 0 0 1 0 26"/></svg>';
   const scanIcon = icon.firstChild;
-  let current,
+  let current, standingState,
     canAct = false,
     lastWave = 0;
+  const disposeSpectator = prepareTeamSpectator(engine, () =>
+    // Wait for a post-death coop-state so a stale standing update cannot
+    // hide the rescue prompt at the moment the player is knocked down.
+    current?.self && (current.self.spectator || (current !== standingState && current.self.down === 0)),
+  );
   const use = (event) => {
     if (!canAct || !onInteract()) return;
     event.preventDefault();
@@ -82,16 +89,15 @@ export function prepareCordonHud(engine, onInteract) {
           : '第 ' + wave + ' 波',
     );
     clock.classList.toggle('low', !!relay && seconds <= 30);
-    const message = self.spectator
-      ? '下轮入场'
-      : self.down > 0
-        ? '倒地 · ' + Math.ceil(Math.max(0, self.down - elapsed)) + 's'
-        : self.roof
-          ? '上方遮挡 · 请移至开阔处'
-          : objective ||
-            (self.chain > 1
-              ? self.chain + ' 连杀 · +' + Math.min(250, (self.chain - 1) * 25)
-              : (self.score || 0) + ' 分');
+    const standing = self.roof
+      ? '上方遮挡 · 请移至开阔处'
+      : objective || (self.chain > 1
+          ? self.chain + ' 连杀 · +' + Math.min(250, (self.chain - 1) * 25)
+          : (self.score || 0) + ' 分');
+    const fallen = self.spectator ? '等待下一波入场' : self.down > 0
+      ? '倒地 · ' + Math.ceil(Math.max(0, self.down - elapsed)) + 's'
+      : '等待下一波复活';
+    const message = engine.player.alive ? standing : fallen;
     text(byId('slim'), message);
     const ready = !!action && !self.acting;
     ability.classList.remove('hidden');
@@ -133,6 +139,7 @@ export function prepareCordonHud(engine, onInteract) {
     marker,
     render(state) {
       current = engine.gh.G.state === 'playing' && engine.phase === 'live' ? state : null;
+      if (current && engine.player.alive) standingState = current;
       canAct = !!current?.self?.interaction && !current.self.acting;
       if (!current) {
         marker.hidden = true;
@@ -150,6 +157,7 @@ export function prepareCordonHud(engine, onInteract) {
     },
     dispose() {
       events.abort();
+      disposeSpectator();
       engine.modeHud = null;
       marker.remove();
       document.body.classList.remove('cordon-session');

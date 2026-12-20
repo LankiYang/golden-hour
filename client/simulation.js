@@ -1,4 +1,5 @@
-export const STEP = 1 / 60;
+import { STEP } from './session-timing.js';
+export { STEP };
 export const JUMP = 1,
   SPRINT = 2,
   CROUCH = 4,

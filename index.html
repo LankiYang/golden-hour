@@ -43,7 +43,7 @@
   #hud.is-board #events, #hud.is-board #cue, #hud.is-board #cross, #hud.is-board #death, #hud.is-board #hint, #hud.is-dead #events { opacity: 0 !important; }
   #events, #cue { transition: opacity .18s; }
   #weapon > *, #vitals { transition: opacity .3s; } #hud.is-dead #weapon > :not(#fu), #hud.is-dead #vitals { opacity: .3; }
-  #hud.is-k9 #hint { opacity: 0 !important; }
+  #hint[data-aiming].on, #hud.is-k9 #hint { opacity: 0 !important; }
 
   /* --- crosshair --- */
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .07s linear; --xc: #fff; --tw: max(2px, .2rem); --tl: 1rem; }
@@ -53,15 +53,18 @@
   #m200-scope[hidden], body:has(#ui:not(.hidden)) #m200-scope { display: none; }
   #m200-scope::before, #m200-scope::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--scope-scale, 1)); will-change: transform; }
   #m200-scope::before { width: var(--scope-size); height: var(--scope-size); border-radius: 50%;
-    box-shadow: 0 0 0 2px #919396, 0 0 0 8px #131519, 0 0 0 160vmax #08090bdc, inset 0 0 26px 12px #0e1319dc;
-    background: radial-gradient(circle, #8ea4ab10 42%, #233a4518 69%, #08090b80); }
+    box-shadow: 0 0 0 2px #919396, 0 0 0 8px #131519, 0 0 0 160vmax #08090bdc;
+    background: radial-gradient(circle closest-side, transparent 67%, #233a4518 84%, #08090bc0 100%); }
   #m200-scope::after { width: calc(var(--scope-size) * .69); height: calc(var(--scope-size) * .69);
-    background: radial-gradient(circle at center, #e9b298 0 1.25px, transparent 2px),
-      linear-gradient(#121722, #121722) center / 100% 1px no-repeat,
-      linear-gradient(#121722, #121722) center / 1px 100% no-repeat; }
-  #m200-scope[data-optic="m200long"]::after { background: radial-gradient(circle at center, #e9b298 0 1.25px, transparent 2px),
-      linear-gradient(#121722, #121722) center / 100% 1px no-repeat,
-      linear-gradient(#121722, #121722) center / 1px 100% no-repeat,
+    --axis: #121722 calc(50% - 5px), transparent calc(50% - 4px) calc(50% + 4px), #121722 calc(50% + 5px);
+    --edge: #ffffff65 calc(50% - 5px), transparent calc(50% - 4px) calc(50% + 4px), #ffffff65 calc(50% + 5px);
+    --lines: radial-gradient(circle at center, #ff6633 0 1.5px, #15191e 1.6px 2.5px, transparent 3px),
+      linear-gradient(to right, var(--axis)) center / 100% 1px no-repeat,
+      linear-gradient(var(--axis)) center / 1px 100% no-repeat,
+      linear-gradient(to right, var(--edge)) center / 100% 3px no-repeat,
+      linear-gradient(var(--edge)) center / 3px 100% no-repeat;
+    background: var(--lines); }
+  #m200-scope[data-optic="m200long"]::after { background: var(--lines),
       repeating-linear-gradient(to bottom, transparent 0 15px, #121722 15px 16px, transparent 16px 24px) center 76% / 18px 46% no-repeat; }
   #cross.foe { --xc: #ff4a2e; }
   #cross i { position: absolute; background: var(--xc); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); will-change: transform; }

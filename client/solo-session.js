@@ -1,3 +1,5 @@
+import { MatchProgress } from './online-kills.js';
+import { SOLO_TIMING } from './session-timing.js';
 import { decodeSnapshot } from './net.js';
 import { RoomSession } from './room-session.js';
 import { WEAPON_PROTOCOL_LIMITS } from './weapon-catalog.js';
@@ -6,6 +8,7 @@ import { WEAPON_PROTOCOL_LIMITS } from './weapon-catalog.js';
 // worker with a single local player, including on retry after a match.
 class SoloConnection extends EventTarget {
   constructor(map) { super(); this.map = map; }
+  timing = SOLO_TIMING;
   latestTick = 0;
   checkSupport() {
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.DecompressionStream)
@@ -65,12 +68,13 @@ class SoloConnection extends EventTarget {
 }
 
 const noop = () => {};
-export function createSoloSession({engine, account, loading, map, mode, difficulty, onExit}) {
+export function createSoloSession({engine, account, progression, loading, map, mode, difficulty, onExit}) {
   const net = new SoloConnection(map);
   const previous = engine.net;
   const session = new RoomSession({
     net, engine, loading, account, authorize:noop, config:noop,
-    onlineKills:{reset:noop, event:noop},
+    // RoomSession excludes cooperative rounds from team progression.
+    onlineKills: new MatchProgress(account, 'training', progression),
     async getMap(id,version) {
       const data = (await net.load()).map;
       if (id !== map.id || version !== map.version || data.sceneSHA256 !== map.sceneSHA256)
@@ -85,11 +89,12 @@ export function createSoloSession({engine, account, loading, map, mode, difficul
       busy:noop, render:noop, status:noop, clearError:noop, refreshRoster:noop,
       isCoop:()=>!!map.training.cooperative, joined:noop, error:message=>session.fail(Error(message)),
       left(message) {
-        engine.net = previous;
+        if (engine.net !== net) return;
+        engine.setConnection(previous);
         onExit(message);
       },
     }),
   });
-  engine.net = net;
+  engine.setConnection(net);
   return session;
 }

@@ -188,6 +188,7 @@ function createActors(engine, assets) {
     lastTick = -1;
   }
 
+  const seen = new Set();
   function snapshot(s) {
     if (s.tick === lastTick) return;
     lastTick = s.tick;
@@ -195,7 +196,7 @@ function createActors(engine, assets) {
       if (active.size || killed.size) reset();
       return;
     }
-    const seen = new Set();
+    seen.clear();
     for (const state of s.zombies || []) {
       if (killed.has(state.id)) continue;
       seen.add(state.id);
@@ -292,7 +293,10 @@ function createActors(engine, assets) {
         offset.set(state.x, state.y, state.z);
         if (cordon) {
           // Server motion advances at 10 Hz even when packets arrive at a higher rate.
-          const t = offset.distanceToSquared(actor.from)>20 ? 1 : Math.min(1,(time-actor.changeAt+.008)*10);
+          // Local updates have a stable cadence. Use the whole interval
+          // instead of reaching the target early and holding for a frame.
+          const lead = engine.timing.actorLeadSeconds;
+          const t = offset.distanceToSquared(actor.from)>20 ? 1 : Math.min(1,(time-actor.changeAt+lead)*10);
           position.lerpVectors(actor.from,offset,t);
           actor.yaw = actor.fromYaw + angleDelta(state.yaw,actor.fromYaw)*t;
         } else {
@@ -486,13 +490,15 @@ function prepareHud({ engine, room }, onInteract) {
 export async function prepareZombies(context) {
   const { engine, mapData } = context;
   const assets = await loadRigs(context, !!globalThis.GHBoot?.policy?.mobile);
+  const previousFrame = engine.modeFrame;
   let actors, hud, state, cue, supplies;
   const events = new AbortController();
   const cleanup = () => {
     events.abort();
-    supplies?.dispose();
-    engine.modeFrame = null;
-    try { hud?.dispose(); } finally { try { actors?.dispose(); } finally { assets.dispose(); } }
+    engine.modeFrame = previousFrame;
+    try { hud?.dispose(); } finally {
+      try { supplies?.dispose(); } finally { try { actors?.dispose(); } finally { assets.dispose(); } }
+    }
   };
   try {
     actors = createActors(engine, assets);
@@ -536,7 +542,7 @@ export async function prepareZombies(context) {
       const camera = engine.ctx.gfx.camera;
       markerPosition.set(coords[0], coords[1] + 1.5, coords[2]);
       projected.copy(markerPosition).project(camera);
-      const delta = angleDelta(Math.atan2(camera.position.x - coords[0], camera.position.z - coords[2]), engine.player.yaw);
+      const delta = angleDelta(Math.atan2(camera.position.x - coords[0], camera.position.z - coords[2]), camera.rotation.y);
       const onScreen = projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < .9 && Math.abs(projected.y) < .68;
       const x = onScreen ? (projected.x + 1) * 50 : 50 + 39 * Math.sin(delta);
       const y = onScreen ? 50 - projected.y * 50 : 18;

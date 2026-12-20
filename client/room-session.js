@@ -87,7 +87,7 @@ export class RoomSession {
       signal.throwIfAborted();
       clearTimeout(timer);
       if (listed && engine.deploymentRequested && !this.inMatch) engine.cancelDeployment();
-      const initial = engine.equipCommand(engine.primary ?? primary);
+      const initial = engine.loadoutCommand(engine.primary ?? primary);
       await net.send(initial);
       signal.throwIfAborted();
       engine.loadoutKey = JSON.stringify(initial);

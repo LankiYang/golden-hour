@@ -1,7 +1,8 @@
+import { ONLINE_TIMING } from './session-timing.js';
 import { STEP, clamp } from "./simulation.js";
 
 const HISTORY_SIZE = 12;
-const INTERPOLATION_MS = 100;
+
 const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
 const INITIAL_EVENT_MAX_AGE = 1500;
@@ -9,7 +10,8 @@ const INITIAL_EVENT_MAX_AGE = 1500;
 // Reliable events may precede the first usable datagram. One stream belongs
 // to one round on one connection, including its interpolation clock.
 export class SnapshotStream {
-  constructor() {
+  constructor(delay = ONLINE_TIMING.interpolationMs) {
+    this.delay = delay;
     this.history = [];
     this.initialEvents = [];
     this.reset();
@@ -56,7 +58,7 @@ export class SnapshotStream {
   timeAt(now) {
     const latest = this.history.at(-1);
     if (!latest) return null;
-    const desired = latest.time + (now - latest.received) - INTERPOLATION_MS;
+    const desired = latest.time + (now - latest.received) - this.delay;
     // Delayed packets must not rewind an actor already shown to the viewer.
     this.renderTime = Math.max(this.renderTime ?? -Infinity, Math.min(latest.time, desired));
     return this.renderTime;

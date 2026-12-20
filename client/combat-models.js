@@ -391,8 +391,8 @@ const CUSTOM_WEAPON_SPECS = {
     defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'rpkbipod', magazine: 'rpk40', stock: 'rpkwood', camo: 'factory' },
     sights: {
       irons: { line: [0, .135, .155], eye: [0, .135, .265], adsDist: .110 },
-      rpkprism: { line: [0, .148, -.012], eye: [0, .148, .163], adsDist: .175 },
-      rpkscope: { line: [0, .156, -.022], eye: [0, .156, .188], adsDist: .210 },
+      rpkprism: { line: [0, .148, -.012], eye: [0, .148, .163], adsDist: .175, portalZ: .025, portalR: .0218, reticle: 'prism' },
+      rpkscope: { line: [0, .156, -.022], eye: [0, .156, .188], adsDist: .210, portalZ: .045, portalR: .0235, reticle: 'scope' },
     },
     muzzleY: .041,
     muzzleEnds: { none: -.977, rpkbrake: -.948, rpkquiet: -1.073 },
@@ -407,9 +407,9 @@ const CUSTOM_WEAPON_SPECS = {
     defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'acr30', stock: 'acrstd', camo: 'factory' },
     sights: {
       irons: { line: [0, .135, .106], eye: [0, .135, .214], adsDist: .108 },
-      acrreflex: { line: [0, .138, -.015], eye: [0, .138, .089], adsDist: .104, portalZ: .010, portalR: .0180 },
-      acrholo: { line: [0, .141, -.018], eye: [0, .141, .078], adsDist: .096 },
-      acrprism: { line: [0, .145, -.018], eye: [0, .145, .112], adsDist: .130, portalZ: .021, portalR: .0224 },
+      acrreflex: { line: [0, .138, -.015], eye: [0, .138, .089], adsDist: .104, portalZ: .010, portalR: .0180, reticle: 'dot' },
+      acrholo: { line: [0, .141, -.018], eye: [0, .141, .078], adsDist: .096, portalZ: .005, portalR: .0133, reticle: 'ring', openFrame: true },
+      acrprism: { line: [0, .145, -.018], eye: [0, .145, .112], adsDist: .130, portalZ: .021, portalR: .0224, reticle: 'prism' },
     },
     muzzleY: .050,
     muzzleEnds: { none: -.742, acrbrake: -.752, acrquiet: -.860 },
@@ -424,8 +424,8 @@ const CUSTOM_WEAPON_SPECS = {
     defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'vecvgrip', magazine: 'vec25', stock: 'vecfold', camo: 'factory' },
     sights: {
       irons: { line: [0, .126, .098], eye: [0, .126, .206], adsDist: .108 },
-      vecreflex: { line: [0, .125, -.020], eye: [0, .125, .066], adsDist: .086 },
-      vecholo: { line: [0, .135, -.018], eye: [0, .135, .080], adsDist: .098 },
+      vecreflex: { line: [0, .125, -.020], eye: [0, .125, .066], adsDist: .086, portalZ: -.021, portalR: .0108, reticle: 'dot', openFrame: true },
+      vecholo: { line: [0, .135, -.018], eye: [0, .135, .080], adsDist: .098, portalZ: .008, portalR: .0133, reticle: 'ring', openFrame: true },
     },
     muzzleY: .014,
     muzzleEnds: { none: -.412, veccomp: -.468, vecquiet: -.572 },
@@ -440,9 +440,9 @@ const CUSTOM_WEAPON_SPECS = {
     defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'scar20', stock: 'scarboot', camo: 'factory' },
     sights: {
       irons: { line: [0, .136, .102], eye: [0, .136, .214], adsDist: .112 },
-      scarholo: { line: [0, .141, -.020], eye: [0, .141, .078], adsDist: .098 },
-      scarprism: { line: [0, .146, -.024], eye: [0, .146, .140], adsDist: .164, portalZ: .052, portalR: .0244 },
-      scarscope: { line: [0, .152, -.026], eye: [0, .152, .166], adsDist: .192, portalZ: .074, portalR: .0244 },
+      scarholo: { line: [0, .141, -.020], eye: [0, .141, .078], adsDist: .098, portalZ: .003, portalR: .0133, reticle: 'ring', openFrame: true },
+      scarprism: { line: [0, .146, -.024], eye: [0, .146, .140], adsDist: .164, portalZ: .052, portalR: .0244, reticle: 'prism' },
+      scarscope: { line: [0, .152, -.026], eye: [0, .152, .166], adsDist: .192, portalZ: .074, portalR: .0244, reticle: 'scope' },
     },
     muzzleY: .052,
     muzzleEnds: { none: -.752, scarbrake: -.760, scarquiet: -.878 },
@@ -457,14 +457,140 @@ const CUSTOM_WEAPON_SPECS = {
     defaults: { optic: 'irons', muzzle: 'none', underbarrel: 'mk14bipod', magazine: 'mk1420', stock: 'mk14ebr', camo: 'factory' },
     sights: {
       irons: { line: [0, .125, .055], eye: [0, .125, .173], adsDist: .118 },
-      mk14prism: { line: [0, .148, -.042], eye: [0, .148, .116], adsDist: .158, portalZ: .026, portalR: .0226 },
-      mk14scope: { line: [0, .156, -.052], eye: [0, .156, .190], adsDist: .242, portalZ: .101, portalR: .0254 },
+      mk14prism: { line: [0, .148, -.042], eye: [0, .148, .116], adsDist: .158, portalZ: .026, portalR: .0226, reticle: 'prism' },
+      mk14scope: { line: [0, .156, -.052], eye: [0, .156, .190], adsDist: .242, portalZ: .101, portalR: .0254, reticle: 'scope' },
     },
     muzzleY: .054,
     muzzleEnds: { none: -.798, mk14brake: -.808, mk14quiet: -.928 },
     gripR: [.014, -.048, .125], gripL: [-.022, -.002, -.290], hip: [.080, -.140, -.38],
   },
 };
+
+// One shared unit aperture per renderer. The opaque pass masks the interior
+// of the model, then a transparent pass draws the markings on the same lens.
+// No second camera, scene render, or full-screen post-processing pass.
+const lensResources = new WeakMap();
+function lensKit(T) {
+  if (lensResources.has(T)) return lensResources.get(T);
+  const disc = new T.CircleGeometry(1, 64);
+  disc.clearGroups();
+  disc.addGroup(0, Infinity, 1);
+  // The native velocity pass checks the first material even for grouped meshes.
+  const mask = [
+    new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }),
+    new T.MeshBasicMaterial({ colorWrite: false, depthWrite: true }),
+  ];
+  const materials = new Map();
+  const kit = { disc, mask, materials };
+  lensResources.set(T, kit);
+  return kit;
+}
+
+function lensMaterial(T, kit, style) {
+  if (kit.materials.has(style)) return kit.materials.get(style);
+  const material = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: { style: { value: ['dot', 'ring', 'prism', 'scope'].indexOf(style) } },
+    vertexShader: `
+      varying vec2 lens;
+      void main() {
+        lens = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 lens;
+      uniform int style;
+      void main() {
+        float radius = length(lens);
+        float px = max(fwidth(lens.x), fwidth(lens.y));
+        vec2 a = abs(lens);
+        float dotSize = max(.010, 1.65 * px);
+        float line = 2.;
+        float width = max(.003, .75 * px);
+        if (style == 1) {
+          line = abs(radius - .155);
+        } else if (style == 2) {
+          line = max(abs(lens.y + a.x + .038) * .707, a.x - .078);
+          width *= 1.45;
+        } else if (style == 3) {
+          float along = max(a.x, a.y);
+          float crossLine = min(a.x, a.y);
+          line = max(crossLine, max(.045 - along, along - .72));
+          float ticks = abs(mod(along + .07, .14) - .07);
+          if (along > .08 && along < .62)
+            line = min(line, max(ticks, crossLine - .023));
+        }
+        float distanceToMark = min(radius - dotSize, line - width);
+        float mark = 1. - smoothstep(-.6 * px, .6 * px, distanceToMark);
+        float outline = 1. - smoothstep(.25 * px, 1.35 * px, distanceToMark);
+        float rim = style >= 2 ? .28 * smoothstep(.76, 1., radius) : 0.;
+        vec3 ink = vec3(.008, .014, .021);
+        vec3 light = style == 3 && radius > .035 ? vec3(.21, .24, .25) : vec3(1., .105, .022);
+        gl_FragColor = vec4(mix(ink, light, mark), max(rim, max(.84 * outline, mark)));
+        // A narrow satin bevel follows the circular edge, independent of the scene lights.
+        if (style >= 2 && radius > .945) {
+          float bevel = smoothstep(.945, .958, radius);
+          float edge = smoothstep(.963, .974, radius) * (1. - smoothstep(.974, .988, radius));
+          float bounce = .5 + dot(lens, vec2(-.32, .36));
+          gl_FragColor = mix(gl_FragColor, vec4(ink + vec3(.19, .21, .23) * edge * bounce, 1.), bevel);
+        }
+        #include <colorspace_fragment>
+      }`,
+  });
+  kit.materials.set(style, material);
+  return material;
+}
+
+export function attachOpticPortal(T, group, sight) {
+  if (!group || !sight?.reticle || !T?.ShaderMaterial) return null;
+  const kit = lensKit(T);
+  const apertureMask = sight.openFrame ? new T.Group() : new T.Mesh(kit.disc, kit.mask);
+  apertureMask.name = 'CustomOpticOcularPortal';
+  apertureMask.position.set(0, sight.line[1], sight.portalZ);
+  apertureMask.scale.setScalar(sight.portalR);
+  apertureMask.renderOrder = -10;
+  apertureMask.visible = false;
+  const markings = new T.Mesh(kit.disc, lensMaterial(T, kit, sight.reticle));
+  markings.position.z = .012;
+  markings.renderOrder = 12;
+  apertureMask.add(markings);
+  const original = [];
+  group.traverse(node => {
+    if (node.isMesh && /Optic (green )?reticle/i.test(node.material?.name))
+      original.push([node, node.visible]);
+  });
+  group.add(apertureMask);
+  return {
+    apertureMask,
+    apply(adsK) {
+      const open = Number.isFinite(adsK) && adsK > .35;
+      if (apertureMask.visible === open) return;
+      apertureMask.visible = open;
+      for (const [node, visible] of original) node.visible = visible && !open;
+    },
+  };
+}
+
+function installOpticUpdates(vm) {
+  if (!vm?.update || vm._customOpticPortalHooked) return;
+  vm._customOpticPortalHooked = true;
+  const update = vm.update.bind(vm);
+  const hint = globalThis.document?.getElementById?.("hint");
+  let previous, aiming = false;
+  vm.update = (dt, player, arsenal) => {
+    const result = update(dt, player, arsenal);
+    const current = vm.gun?.customOpticPortal;
+    if (previous && previous !== current) previous.apply(0);
+    const ads = player?.alive && Number.isFinite(player.adsK) ? player.adsK : 0;
+    current?.apply(ads);
+    if (aiming !== (ads > .35)) {
+      aiming = ads > .35;
+      hint?.toggleAttribute?.('data-aiming', aiming);
+    }
+    previous = current;
+    return result;
+  };
+}
 
 function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
   const { vm, ctx, rpkArt, m200Art } = GH.debug;
@@ -497,39 +623,6 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
   }
   const menus = ctx?.hud?.menus;
   const studio = menus?.studio;
-  function attachOpticPortal(opticGroup, sight) {
-    if (!opticGroup || sight?.portalZ === undefined || !sight?.portalR) return null;
-    const T = GH?.three;
-    if (!T?.CircleGeometry || !T?.Mesh || !T?.MeshBasicMaterial) return null;
-    const maskGeo = new T.CircleGeometry(sight.portalR, 40);
-    maskGeo.clearGroups();
-    maskGeo.addGroup(0, Infinity, 1);
-    const skipBlurMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-    const depthPunchMat = new T.MeshBasicMaterial({ transparent: false, colorWrite: false, depthWrite: true, depthTest: true });
-    const apertureMask = new T.Mesh(maskGeo, [skipBlurMat, depthPunchMat]);
-    apertureMask.name = 'CustomOpticOcularPortal';
-    apertureMask.position.set(0, sight.line[1], sight.portalZ);
-    apertureMask.renderOrder = -10;
-    apertureMask.frustumCulled = false;
-    apertureMask.visible = false;
-    opticGroup.add(apertureMask);
-    return {
-      apertureMask,
-      apply(adsK) {
-        apertureMask.visible = Number.isFinite(adsK) && adsK > 0.35;
-      },
-    };
-  }
-  if (vm.update && !vm._customOpticPortalHooked) {
-    vm._customOpticPortalHooked = true;
-    const baseUpdate = vm.update.bind(vm);
-    vm.update = (dt, player, arsenal) => {
-      const res = baseUpdate(dt, player, arsenal);
-      const portal = vm.gun?.customOpticPortal;
-      if (portal) portal.apply(player?.alive ? (player.adsK || 0) : 0);
-      return res;
-    };
-  }
   function apply(gun, build = {}, isViewModel = false) {
     if (gun.root.name === spec.gunRootName) return gun;
     for (const child of [...gun.root.children]) {
@@ -579,7 +672,7 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
     gun.anchors.gripL?.position.set(...(isViewModel ? spec.gripL : spec.worldGripL ?? spec.gripL));
     gun.hip?.pos.set(...spec.hip);
     gun.adsDist = sight.adsDist;
-    gun.customOpticPortal = isViewModel ? attachOpticPortal(opticGroup, sight) : null;
+    gun.customOpticPortal = isViewModel ? attachOpticPortal(GH.three, opticGroup, sight) : null;
     return gun;
   }
   function patchBuilder(owner, key) {
@@ -608,6 +701,7 @@ export function installCombatModels(GH, injected = {}) {
     if (!response.ok) throw Error('Model HTTP ' + response.status);
     return value.parseAsync(await response.arrayBuffer(), models.href);
   }));
+  installOpticUpdates(GH.debug.vm);
   const refresh = studioRefresh(GH.debug.ctx);
   const ready = GH.readyWorldModels = new Set();
   const warm = injected.schedule && scheduleWorldModels(GH, injected.schedule);

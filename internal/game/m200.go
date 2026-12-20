@@ -3,31 +3,10 @@ package game
 import "math"
 
 // Only attachment IDs cross the network. Their effects are owned by the server.
-type M200Build struct {
-	Optic       string `json:"optic"`
-	Muzzle      string `json:"muzzle"`
-	Underbarrel string `json:"underbarrel"`
-	Magazine    string `json:"magazine"`
-	Stock       string `json:"stock"`
-}
+type M200Build WeaponBuild
 
 func (b M200Build) normalized() M200Build {
-	if b.Optic != "m200prism" && b.Optic != "m200long" {
-		b.Optic = "m200scope"
-	}
-	if b.Muzzle != "m200quiet" && b.Muzzle != "m200brake" {
-		b.Muzzle = "none"
-	}
-	if b.Underbarrel != "m200fold" && b.Underbarrel != "m200light" {
-		b.Underbarrel = "m200bipod"
-	}
-	if b.Magazine != "m200ext" && b.Magazine != "m200fast" {
-		b.Magazine = "std"
-	}
-	if b.Stock != "m200stocklight" && b.Stock != "m200padded" {
-		b.Stock = "std"
-	}
-	return b
+	return M200Build(buildChoices["m200"].normalize(WeaponBuild(b)))
 }
 
 func (p *Player) weapon(index int) Weapon {
@@ -39,7 +18,7 @@ func (p *Player) weapon(index int) Weapon {
 		return p.extendedWeapon(w)
 	}
 	if w.ID != "m200" {
-		return w
+		return p.standardWeapon(w)
 	}
 	if p.M200Build.Muzzle == "m200quiet" {
 		w.FalloffStart *= .92

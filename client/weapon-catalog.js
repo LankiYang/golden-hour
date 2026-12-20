@@ -7,29 +7,30 @@
 const m200Build = Object.freeze({ field: "m200Build", adapter: "m200Art" });
 const rpkBuild = Object.freeze({ field: "rpkBuild", adapter: "rpkArt" });
 const extendedBuild = Object.freeze({ field: "weaponBuilds", adapter: "rpkArt" });
+const standardBuild = Object.freeze({ ...extendedBuild, stockMovementOnly: true });
 const model = (file, installer = "custom", key = null) => Object.freeze({ file, installer, key });
 
 export const WEAPON_CATALOG = Object.freeze([
   Object.freeze({
-    wireId: 0, impulse: 7, model: model("hotel-carbine.glb", "carbine", "carbine"),
+    wireId: 0, build: standardBuild, impulse: 7, model: model("hotel-carbine.glb", "carbine", "carbine"),
     id: "ar", short: "KR-7", name: "KR-7 CARBINE", label: "KR-7 突击步枪",
     slot: "primary", legacy: true, isNew: false, role: "rifle", killScale: 1, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
-    wireId: 1, impulse: 5,
+    wireId: 1, build: standardBuild, impulse: 5,
     id: "smg", short: "VESPER 9", name: "VESPER 9", label: "VESPER 9 冲锋枪",
     slot: "primary", legacy: true, isNew: false, role: "cqb", killScale: .95, camoChallenges: false,
     unlock: Object.freeze({ social: true, growth: null }),
   }),
   Object.freeze({
-    wireId: 2, impulse: 6,
+    wireId: 2, build: standardBuild, impulse: 6,
     id: "shotgun", short: "M12", name: "M12 BREACHER", label: "M12 霰弹枪",
     slot: "primary", legacy: true, isNew: false, role: "cqb", killScale: .85, camoChallenges: false,
     unlock: Object.freeze({ social: true, growth: null }),
   }),
   Object.freeze({
-    wireId: 3, impulse: 6,
+    wireId: 3, build: standardBuild, impulse: 6,
     id: "pistol", short: "STRIX 9", name: "STRIX 9", label: "STRIX 9 手枪",
     slot: "secondary", legacy: true, isNew: false, role: "cqb", killScale: .7, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
@@ -97,7 +98,7 @@ export const WEAPON_PROTOCOL_LIMITS = Object.freeze([4, 6, 10]);
 if (WEAPON_PROTOCOL_LIMITS[WEAPON_PROTOCOL_LIMITS.length - 1] !== WEAPON_IDS.length)
   throw Error("Append a weapon protocol revision for the new slots");
 export const MODEL_WEAPONS = Object.freeze(WEAPON_CATALOG.filter(w => w.model));
-export const EXTENDED_WEAPON_IDS = Object.freeze(WEAPON_CATALOG.filter(w => w.build === extendedBuild).map(w => w.id));
+export const EXTENDED_WEAPON_IDS = Object.freeze(WEAPON_CATALOG.filter(w => w.build?.field === "weaponBuilds").map(w => w.id));
 export const WEAPON_ID_SET = new Set(WEAPON_IDS);
 export const PRIMARY_WEAPON_IDS = Object.freeze(WEAPON_CATALOG.filter(w => w.slot === "primary").map(w => w.id));
 export const WEAPON_BY_ID = Object.freeze(Object.fromEntries(WEAPON_CATALOG.map(w => [w.id, w])));

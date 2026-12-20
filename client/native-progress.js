@@ -4,7 +4,7 @@ import { isKnownWeapon, mergeUnlockedAttachments, mergeUnlockedWeapons } from ".
 
 // Native rR/yI/vI remain the source of rank, XP, weapon mastery and camo rules.
 // Authenticated saves go to account-scoped pending components, never the guest key.
-export function installNativeProgress({ gh, account, bridge = globalThis.GHProgress }) {
+export function installNativeProgress({ gh, account, onLoadoutChange, bridge = globalThis.GHProgress }) {
   if (!bridge) throw Error("原型缺少成长存档接入，请重新运行 optimize。");
   const menus = gh.debug.ctx.hud.menus;
   let applying = false, pending = 0, epoch = 0, wasReady = false;
@@ -122,9 +122,21 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
     } catch {}
     return true;
   }
+  // The renderer persists attachments before invalidating its stats cache.
+  // Notify once after a complete edit, never during a cloud restore.
+  let queued = false;
+  function loadoutChanged() {
+    if (!onLoadoutChange || queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      onLoadoutChange();
+    });
+  }
   bridge.persist = (key, value) => {
     if (applying) return true;
     if (key !== bridge.profileKey && key !== bridge.buildKey) return false;
+    if (key === bridge.buildKey) loadoutChanged();
     if (account.state.status !== "ready") {
       if (key === bridge.profileKey) { baseline = profile(value); legacy = structuredClone(baseline); }
       else guestLoadout = loadout(bridge.readLoadout());
@@ -164,6 +176,7 @@ export function installNativeProgress({ gh, account, bridge = globalThis.GHProgr
     const before = bridge.readLoadout().primary;
     const result = equip.apply(this, args);
     if (before !== bridge.readLoadout().primary) {
+      loadoutChanged();
       if (account.state.status === "ready") track(account.saveLoadout(bridge.readLoadout()));
       else guestLoadout = loadout(bridge.readLoadout());
     }

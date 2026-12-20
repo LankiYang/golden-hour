@@ -2,18 +2,9 @@
 // remote identity, persistence or shared rooms exist in this worker.
 import '../assets/training/wasm_exec.js';
 
+import { createSoloClock } from './solo-clock.js';
+
 const fail = error => postMessage({ type: 'failed', message: error.message });
-let paused = false, last = 0, elapsed = 0;
-const step = 1000 / 60;
-function advance() {
-  const now = performance.now();
-  if (!paused) elapsed += Math.min(now - last, 100);
-  last = now;
-  while (elapsed >= step) {
-    self.soloStep();
-    elapsed -= step;
-  }
-}
 
 async function boot() {
   const response = await fetch(new URL('../assets/training/solo.bin', import.meta.url));
@@ -25,17 +16,20 @@ async function boot() {
   const go = new self.Go();
   const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
   void go.run(instance).catch(fail);
+  const clock = createSoloClock(() => self.soloStep());
   self.onmessage = ({ data: { kind, value } }) => {
     if (kind === 'pause') {
-      last = performance.now();
-      paused = value;
+      clock.setPaused(value);
       return;
     }
-    self.soloCommand(kind, JSON.stringify(value));
-    if (kind === 'join') {
-      last = performance.now();
-      setInterval(advance, step);
+    if (kind === 'input' && self.soloInput) {
+      const { seq, forward = 0, right = 0, yaw = 0, pitch = 0, buttons = 0 } = value;
+      self.soloInput(seq, forward, right, yaw, pitch, buttons);
+      return;
     }
+    // Older cached builds accept controls through the JSON command path.
+    self.soloCommand(kind, JSON.stringify(value));
+    if (kind === 'join') clock.join();
   };
 }
 boot().catch(fail);

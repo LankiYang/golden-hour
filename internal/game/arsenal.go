@@ -2,8 +2,7 @@ package game
 
 import "math"
 
-// WeaponBuild carries attachment IDs for Arsenal v2 weapons (ACR 6.8, KRISS Vector .45,
-// FN SCAR-H, Mk 14 EBR). All ballistics, capacities, and handling remain server-authoritative.
+// WeaponBuild carries catalog IDs only. The server owns all modifiers.
 type WeaponBuild struct {
 	Optic       string `json:"optic"`
 	Muzzle      string `json:"muzzle"`
@@ -12,12 +11,15 @@ type WeaponBuild struct {
 	Stock       string `json:"stock"`
 }
 
-type extendedWeaponSpec struct {
+type attachmentChoices struct {
 	optics       []string
 	muzzles      []string
 	underbarrels []string
 	magazines    []string
 	stocks       []string
+}
+
+type extendedWeaponSpec struct {
 	baseMobility float64
 	baseADSMove  float64
 	baseADSTime  float64
@@ -36,11 +38,6 @@ type extendedWeaponSpec struct {
 
 var extendedSpecs = map[string]extendedWeaponSpec{
 	"acr": {
-		optics:       []string{"irons", "acrreflex", "acrholo", "acrprism"},
-		muzzles:      []string{"none", "acrbrake", "acrquiet"},
-		underbarrels: []string{"none", "acrvgrip", "acrangled"},
-		magazines:    []string{"acr30", "acr45", "acrfast"},
-		stocks:       []string{"acrstd", "acrlight"},
 		baseMobility: .93, baseADSMove: .85, baseADSTime: .24,
 		hipMin: 1.4, hipBloom: 2.1, adsPrecision: .04,
 		extMagID: "acr45", extMag: 45, extReserve: 180, extReloadMul: 1.15,
@@ -48,11 +45,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "acrquiet", quietRange: .92,
 	},
 	"vector": {
-		optics:       []string{"irons", "vecreflex", "vecholo"},
-		muzzles:      []string{"none", "veccomp", "vecquiet"},
-		underbarrels: []string{"vecvgrip", "vecangled", "veclaser"},
-		magazines:    []string{"vec25", "vec40", "vecfast"},
-		stocks:       []string{"vecfold", "vecstock"},
 		baseMobility: 1.03, baseADSMove: .96, baseADSTime: .16,
 		hipMin: 1.0, hipBloom: 1.8, adsPrecision: .08,
 		extMagID: "vec40", extMag: 40, extReserve: 200, extReloadMul: 1.18,
@@ -60,11 +52,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "vecquiet", quietRange: .90,
 	},
 	"scar": {
-		optics:       []string{"irons", "scarholo", "scarprism", "scarscope"},
-		muzzles:      []string{"none", "scarbrake", "scarquiet"},
-		underbarrels: []string{"none", "scarvgrip", "scarbipod"},
-		magazines:    []string{"scar20", "scar30", "scarfast"},
-		stocks:       []string{"scarboot", "scarlight"},
 		baseMobility: .86, baseADSMove: .74, baseADSTime: .27,
 		hipMin: 1.8, hipBloom: 2.6, adsPrecision: .045,
 		extMagID: "scar30", extMag: 30, extReserve: 120, extReloadMul: 1.16,
@@ -72,11 +59,6 @@ var extendedSpecs = map[string]extendedWeaponSpec{
 		quietID: "scarquiet", quietRange: .92,
 	},
 	"mk14": {
-		optics:       []string{"irons", "mk14prism", "mk14scope"},
-		muzzles:      []string{"none", "mk14brake", "mk14quiet"},
-		underbarrels: []string{"mk14bipod", "mk14vgrip", "mk14light"},
-		magazines:    []string{"mk1420", "mk1430", "mk14fast"},
-		stocks:       []string{"mk14ebr", "mk14compact"},
 		baseMobility: .83, baseADSMove: .70, baseADSTime: .29,
 		hipMin: 2.2, hipBloom: 2.8, adsPrecision: .025,
 		extMagID: "mk1430", extMag: 30, extReserve: 120, extReloadMul: 1.16,
@@ -91,10 +73,13 @@ func allowedChoice(value string, allowed []string) string {
 			return value
 		}
 	}
+	if len(allowed) == 0 {
+		return ""
+	}
 	return allowed[0]
 }
 
-func (s extendedWeaponSpec) normalize(b WeaponBuild) WeaponBuild {
+func (s attachmentChoices) normalize(b WeaponBuild) WeaponBuild {
 	return WeaponBuild{
 		Optic:       allowedChoice(b.Optic, s.optics),
 		Muzzle:      allowedChoice(b.Muzzle, s.muzzles),
@@ -105,9 +90,11 @@ func (s extendedWeaponSpec) normalize(b WeaponBuild) WeaponBuild {
 }
 
 func normalizeExtendedBuilds(requested map[string]WeaponBuild) map[string]WeaponBuild {
-	out := make(map[string]WeaponBuild, len(extendedSpecs))
-	for id, spec := range extendedSpecs {
-		out[id] = spec.normalize(requested[id])
+	out := make(map[string]WeaponBuild, len(buildChoices))
+	for _, entry := range weaponCatalog {
+		if entry.buildField == "weaponBuilds" {
+			out[entry.id] = buildChoices[entry.id].normalize(requested[entry.id])
+		}
 	}
 	return out
 }
@@ -115,8 +102,8 @@ func normalizeExtendedBuilds(requested map[string]WeaponBuild) map[string]Weapon
 func mergeExtendedBuilds(base, patch map[string]WeaponBuild) map[string]WeaponBuild {
 	out := normalizeExtendedBuilds(base)
 	for id, build := range patch {
-		if spec, ok := extendedSpecs[id]; ok {
-			out[id] = spec.normalize(build)
+		if _, ok := out[id]; ok {
+			out[id] = buildChoices[id].normalize(build)
 		}
 	}
 	return out
@@ -140,11 +127,42 @@ func isExtendedWeaponID(id string) bool {
 }
 
 func (p *Player) extendedBuild(id string) WeaponBuild {
-	spec := extendedSpecs[id]
+	spec := buildChoices[id]
 	if p.WeaponBuilds == nil {
 		return spec.normalize(WeaponBuild{})
 	}
 	return spec.normalize(p.WeaponBuilds[id])
+}
+
+// Standard slots share attachment IDs in the native gunsmith. Match its
+// rounding and the pump-action exception without changing global defaults.
+func (p *Player) standardWeapon(w Weapon) Weapon {
+	b := p.extendedBuild(w.ID)
+	switch b.Magazine {
+	case "ext":
+		if w.ID == "shotgun" {
+			w.Mag += 2
+		} else {
+			w.Mag = int(math.Round(float64(w.Mag) * 1.5))
+			w.Reserve = w.Mag * 5
+		}
+		w.Reload *= 1.1
+	case "fast":
+		w.Reload *= .8
+	}
+	switch b.Muzzle {
+	case "suppressor":
+		w.FalloffStart *= .92
+		w.FalloffEnd *= .92
+	case "choke":
+		w.Spread *= .72
+		w.FalloffStart *= 1.18
+		w.FalloffEnd *= 1.18
+	}
+	if b.Underbarrel == "laser" {
+		w.Spread *= .74
+	}
+	return w
 }
 
 func (p *Player) extendedWeapon(w Weapon) Weapon {
@@ -170,6 +188,9 @@ func (p *Player) extendedMovement() (float64, float64) {
 	w := Weapons[p.Weapon]
 	spec, ok := extendedSpecs[w.ID]
 	if !ok {
+		if p.WeaponBuilds[w.ID].Stock == "light" {
+			return 1.03, 1.12
+		}
 		return 1, 1
 	}
 	b := p.extendedBuild(w.ID)

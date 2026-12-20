@@ -1,3 +1,5 @@
+import { prepareTeamSpectator } from './team-spectator.js';
+
 // This presentation is shared by all maps exposing the defusal adapter.
 // Native minimap coordinates are in CSS pixels before the mobile HUD scale.
 // Rotate the offset, keeping the letters upright. Distant sites stay on the rim.
@@ -8,8 +10,7 @@ export function radarOffset(dx, dz, yaw, limit) {
   return [Math.round(x * scale), Math.round(y * scale)];
 }
 
-export function roundView(engine, mapData, button, controls) {
-  const camera = engine.ctx.gfx.camera;
+export function roundView(engine, mapData, button) {
   const { hud } = engine.ctx;
   const map = hud.map;
   const clip = map.root.querySelector('.clip');
@@ -21,11 +22,6 @@ export function roundView(engine, mapData, button, controls) {
     clip.append(mark);
     return mark;
   });
-  const watch = document.createElement('div');
-  watch.className = 'ghd-watch';
-  watch.hidden = true;
-  watch.innerHTML = '<button aria-label="上一位队友">‹</button><span></span><button aria-label="下一位队友">›</button>';
-  document.querySelector('#dresp').after(watch);
   const progress = document.createElement('i');
   progress.className = 'ghd-progress';
   button.append(progress);
@@ -36,7 +32,7 @@ export function roundView(engine, mapData, button, controls) {
     if (event.kind?.startsWith('big') && engine.phase === 'over') return;
     return nativeBanner.call(this, event);
   };
-  let viewing = 0, candidates = [], round, lastBeep, lastPulse = 0, wasPlanted, ended, wasDropped;
+  let round, lastBeep, lastPulse = 0, wasPlanted, ended, wasDropped;
   const playing = new Set();
   function note(hz, duration, level, delay = 0, music = false) {
     const mixer = engine.ctx.audio?._engine;
@@ -56,26 +52,6 @@ export function roundView(engine, mapData, button, controls) {
     src.start(at);
     src.stop(at + duration + .01);
   }
-  const cycle = dir => {
-    if (hidden || !viewing || candidates.length < 2) return;
-    const i = candidates.findIndex(p => p.id === viewing);
-    viewing = candidates[(i + dir + candidates.length) % candidates.length].id;
-  };
-  const options = { signal: controls.signal };
-  watch.querySelectorAll('button').forEach((btn,i) => {
-    btn.addEventListener('pointerdown', e => e.stopPropagation(), options);
-    btn.addEventListener('click', () => cycle(i ? 1 : -1), options);
-  });
-  window.addEventListener('keydown', e => {
-    if (e.repeat || !viewing || hidden) return;
-    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
-      e.preventDefault();
-      cycle(e.code === 'ArrowLeft' ? -1 : 1);
-    }
-  }, options);
-  let padMask = 0;
-  const previous = engine.modeSpectate;
-  const uniforms = engine.ctx.gfx.uniforms;
   const viewPosition = engine.ctx.gfx.vmScene?.position;
   const restY = viewPosition?.y;
   let lower = false;
@@ -84,23 +60,6 @@ export function roundView(engine, mapData, button, controls) {
     const target = restY - (lower && engine.player.alive && engine.phase === 'live' ? .28 : 0);
     viewPosition.y += (target - viewPosition.y) * (1 - Math.exp(-14 * dt));
   }
-  engine.modeSpectate = () => {
-    if (!viewing || hidden || engine.phase !== 'live') return;
-    const remote = engine.remotes.get(viewing);
-    if (!remote?.rig.root.visible || remote.team !== engine.player.team) return;
-    const { pos, stance, pitch, yaw } = remote.state;
-    remote.rig.root.visible = false;
-    if (uniforms?.uLowHealth) uniforms.uLowHealth.value = 0;
-    if (uniforms?.uDamage) uniforms.uDamage.value = 0;
-    camera.position.copy(pos);
-    camera.position.y += stance === 'stand' ? 1.62 : stance === 'slide' ? .78 : 1.03;
-    camera.rotation.set(pitch, yaw, 0, 'YXZ');
-    camera.updateMatrixWorld();
-    const pad = globalThis.GHInput?.effective === 'gamepad' && Array.from(navigator.getGamepads?.() || []).find(Boolean);
-    const mask = pad ? Number(pad.buttons[4]?.pressed) + 2 * Number(pad.buttons[5]?.pressed) : 0;
-    if (mask && !padMask) cycle(mask === 1 ? -1 : 1);
-    padMask = mask;
-  };
   const mapUpdate = map.update;
   function markAt(node, point, player, other) {
     if (!point) { if (!node.hidden) node.hidden = true; return; }
@@ -127,18 +86,17 @@ export function roundView(engine, mapData, button, controls) {
     return offset;
   }
   map.update = function(dt, player, ...args) {
-    const target = viewing && !player.alive && engine.remotes.get(viewing);
-    const focus = target ? { pos: target.state.pos, yaw: target.state.yaw, team: player.team } : player;
-    const value = mapUpdate.call(this, dt, focus, ...args);
+    const value = mapUpdate.call(this, dt, player, ...args);
     if (hidden || map.mode === 'off') return value;
     const state = engine.room?.modeState;
-    const carrier = state?.carrier !== engine.net.id && state?.carrier !== viewing &&
+    const carrier = state?.carrier !== engine.net.id && state?.carrier !== player.id &&
       engine.remotes.get(state?.carrier)?.state.pos;
-    const a = markAt(marks[0], mapData.anchors.A[0], focus);
-    markAt(marks[1], mapData.anchors.B[0], focus, a);
-    markAt(marks[2], state?.planted ? state.bombPos : state?.dropPos || carrier, focus);
+    const a = markAt(marks[0], mapData.anchors.A[0], player);
+    markAt(marks[1], mapData.anchors.B[0], player, a);
+    markAt(marks[2], state?.planted ? state.bombPos : state?.dropPos || carrier, player);
     return value;
   };
+  const disposeSpectator = prepareTeamSpectator(engine);
   function render(current, state, elapsed, operating, phase, names) {
     hidden = false;
     const team = engine.player.team, live = phase === 'live';
@@ -154,17 +112,7 @@ export function roundView(engine, mapData, button, controls) {
     if (round !== current.round) {
       round = current.round;
       wasPlanted = ended = wasDropped = false;
-      lastBeep = viewing = padMask = 0;
-    }
-    candidates = allies.filter(p => p.id !== engine.net.id && p.connected);
-    if (!live || engine.player.alive) viewing = 0;
-    else if (!candidates.some(p => p.id === viewing)) viewing = candidates[0]?.id || 0;
-    watch.hidden = !viewing;
-    document.body.classList.toggle('ghd-watching', !!viewing);
-    if (viewing) {
-      watch.firstElementChild.disabled = watch.lastElementChild.disabled = candidates.length < 2;
-      const keys = globalThis.GHInput?.effective === 'gamepad' ? 'LB / RB' : globalThis.GHInput?.effective === 'touch' ? '切换队友' : '← / →';
-      watch.querySelector('span').textContent = '观战  ' + name(viewing) + '  ·  ' + keys;
+      lastBeep = 0;
     }
     if (!ended && phase === 'over' && current.winner >= 0) {
       const won = current.winner === team;
@@ -201,15 +149,13 @@ export function roundView(engine, mapData, button, controls) {
     }
     return live && allies.length === 1 && engine.player.alive && enemies ? '1v'+enemies : '';
   }
-  return { render, animate, hide() { lower = false; hidden = true; document.body.classList.remove('ghd-watching'); },
+  return { render, animate, hide() { lower = false; hidden = true; },
     dispose() {
       if (viewPosition) viewPosition.y = restY;
-      engine.modeSpectate = previous;
+      disposeSpectator();
       for (const src of playing) src.stop();
       map.update = mapUpdate;
       hud._banner = nativeBanner;
       marks.forEach(mark => mark.remove());
-      watch.remove();
-      document.body.classList.remove('ghd-watching');
     } };
 }

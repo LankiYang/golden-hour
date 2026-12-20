@@ -4,31 +4,10 @@ import "math"
 
 // Only attachment IDs cross the network. The server remains authoritative for
 // the RPK's ballistics, ammunition and movement penalties.
-type RPKBuild struct {
-	Optic       string `json:"optic"`
-	Muzzle      string `json:"muzzle"`
-	Underbarrel string `json:"underbarrel"`
-	Magazine    string `json:"magazine"`
-	Stock       string `json:"stock"`
-}
+type RPKBuild WeaponBuild
 
 func (b RPKBuild) normalized() RPKBuild {
-	if b.Optic != "rpkprism" && b.Optic != "rpkscope" {
-		b.Optic = "irons"
-	}
-	if b.Muzzle != "rpkbrake" && b.Muzzle != "rpkquiet" {
-		b.Muzzle = "none"
-	}
-	if b.Underbarrel != "rpkfold" {
-		b.Underbarrel = "rpkbipod"
-	}
-	if b.Magazine != "rpk75" && b.Magazine != "rpkfast" {
-		b.Magazine = "rpk40"
-	}
-	if b.Stock != "rpkfoldstock" {
-		b.Stock = "rpkwood"
-	}
-	return b
+	return RPKBuild(buildChoices["rpk"].normalize(WeaponBuild(b)))
 }
 
 func (p *Player) rpkWeapon(w Weapon) Weapon {

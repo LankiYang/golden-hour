@@ -125,7 +125,12 @@ export function renderRemoteFrame(remotes, { a, b, t }, dt, physics) {
     if (!r) continue;
     const previous = a.byId.get(p.id) || p;
     const prev = previous.alive === p.alive ? previous : p;
-    r.rig.root.visible = p.alive && p.connected;
+    const visible = p.alive && p.connected;
+    if (visible && !r.rig.root.visible) {
+      r.rig.reset?.();
+      r.state.sprint = false;
+    }
+    r.rig.root.visible = visible;
     if (!r.rig.root.visible) continue;
     // A remote may have spawned with a placeholder during streaming.
     // Spread cosmetic replacements across frames. Real changes always apply
@@ -159,7 +164,8 @@ export function renderRemoteFrame(remotes, { a, b, t }, dt, physics) {
     state.moveZ =
       (vx * Math.sin(state.yaw) + vz * Math.cos(state.yaw)) / (state.speed || 1);
     state.stance = p.sliding ? "slide" : p.crouch ? "crouch" : "stand";
-    state.sprint = !p.sliding && state.speed > 5;
+    // Avoid toggling the run cycle every packet near the speed boundary.
+    state.sprint = state.stance === "stand" && state.speed > (state.sprint ? 4.7 : 5);
     state.airborne = !p.ground;
     state.reloading = p.reload > 0;
     state.dead = false;

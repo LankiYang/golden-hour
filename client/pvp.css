@@ -696,7 +696,7 @@ body.coop-session #pg-end .e-cols { grid-template-columns: repeat(2, minmax(0, 1
 
 /* Defusal uses the existing score, radar, cue, death and banner slots. */
 body[data-mode-id="defusal"] #dresp,
-#safe .ghd-action[hidden], #death .ghd-watch[hidden],
+#safe .ghd-action[hidden], #death .gh-spectate-controls[hidden],
 #hud.is-board .ghd-action, #cue:has(+ .ghd-action:not([hidden])) { display:none; }
 #safe .ghd-action:not([hidden]) {
   opacity:1; color:white; pointer-events:auto; touch-action:manipulation;
@@ -705,8 +705,8 @@ body[data-mode-id="defusal"] #dresp,
 .ghd-progress { position:absolute; bottom:0; left:0; right:0; height:2px; background:var(--fr); transform-origin:left; }
 body.touch-device #safe .ghd-action { min-height:44px; min-width:88px; justify-content:center; font-size:12px; letter-spacing:.06em; }
 body.touch-device .ghd-action kbd { display:none; }
-/* The HUD layer ignores pointers except for the two explicit controls. */
-body.touch-device.ghd-watching #hud,
+/* Let the spectator controls and the defusal action receive touch input. */
+body.touch-device.gh-spectating #hud,
 body.touch-device[data-mode-id="defusal"] #hud:has(.ghd-action:not([hidden])) { z-index:21; }
 body.touch-device[data-mode-id="defusal"] #hint { display:none; }
 body.touch-device[data-mode-id="defusal"] #mm .ghd-mark { font-size:15px; }
@@ -718,19 +718,19 @@ body[data-mode-id="defusal"] #slim { letter-spacing:.07em; white-space:nowrap; }
   font:800 clamp(12px,1.9rem,16px)/1.2 system-ui,sans-serif; width:1.2em; text-align:center;
 }
 #mm .ghd-mark:last-child { color:var(--fr); background:none; text-shadow:0 0 3px #000; }
-#death .ghd-next-round, #death .ghd-watch { font-size:var(--f2); text-shadow:var(--ts); }
-body.ghd-watching #hud #death { display:flex!important; top:82%; }
-body.ghd-watching #death > :not(.ghd-watch),
-body.ghd-watching :is(#vitals,#weapon,#dmg,#touch-stick,#touch-controls .touch-actions,#hint) { display:none!important; }
-#death .ghd-watch { display:flex; align-items:center; gap:1rem; white-space:nowrap; }
-#death .ghd-watch span { overflow:hidden; text-overflow:ellipsis; max-width:49vw; }
-#death .ghd-watch button { pointer-events:auto; touch-action:manipulation; width:44px; height:44px; font-size:24px; color:inherit; background:transparent; text-shadow:var(--ts); border:0; }
-#death .ghd-watch button:disabled { opacity:.4; }
+#death .ghd-next-round, #death .gh-spectate-controls { font-size:var(--f2); text-shadow:var(--ts); }
+body.gh-spectating #hud #death { display:flex!important; top:82%; }
+body.gh-spectating #death > :not(.gh-spectate-controls),
+body.gh-spectating :is(#vitals,#weapon,#dmg,#cross,#touch-stick,#touch-controls .touch-actions,#hint) { display:none!important; }
+#death .gh-spectate-controls { display:flex; align-items:center; gap:1rem; white-space:nowrap; }
+#death .gh-spectate-controls span { overflow:hidden; text-overflow:ellipsis; max-width:49vw; }
+#death .gh-spectate-controls button { pointer-events:auto; touch-action:manipulation; width:44px; height:44px; font-size:24px; color:inherit; background:transparent; text-shadow:var(--ts); border:0; }
+#death .gh-spectate-controls button:disabled { opacity:.4; }
 @media(max-height:520px),(max-width:700px) {
   body[data-mode-id="defusal"] #score .tm { gap:3px; min-width:54px; }
   body[data-mode-id="defusal"] #score .emblem { display:none; }
   body[data-mode-id="defusal"] #banner span { white-space:normal; max-width:70vw; letter-spacing:.06em; }
-  #death .ghd-watch { font-size:12px; }
+  #death .gh-spectate-controls { font-size:12px; }
 }
 
 /* Hardpoint (热点争夺) top objective status bar & 3D screen-space waypoint pins */

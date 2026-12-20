@@ -133,21 +133,20 @@ export function installOperatorLobby(gh) {
   const stage = new T.Scene(), camera = new T.PerspectiveCamera(31, 1, .05, 24);
   const backdrop = hangar(T);
   stage.background = backdrop;
-  stage.add(new T.HemisphereLight(0xc6dcff, 0xc09071, 1.12));
+  stage.add(new T.HemisphereLight(0xd2e4ff, 0xbca894, 1.32));
   const light=(color,intensity,x,y,z)=>{
     const key=new T.DirectionalLight(color,intensity);
     key.position.set(x,y,z);
     stage.add(key);
   };
-  light(0xffdfbb,2.65,3,4,3);
-  light(0xff9632,5.4,2,1,-2);
-  light(0x8cdcff,3.1,-3,1,-1);
+  light(0xffead1,4.1,2,4,3);
+  light(0xffac57,4.3,2,1,-2);
+  light(0x9ad7ff,4.7,-3,2,0);
   const rig = ctx.botCtx.createCharacter({ team: 0, ground: () => 0 });
   rig.root.traverse(o=>{ if(o.isMesh) { o.castShadow = o.receiveShadow = false; o.frustumCulled=false; } });
   stage.add(rig.root);
   const syncLoadout = lobbyLoadout(gh, rig, id => globalThis.GHProgress?.readLoadout()?.builds?.[id]);
-  const state = { pos: new T.Vector3(), yaw: Math.PI, pitch: -.24, speed: 0, moveX: 0, moveZ: 0,
-    stance:'stand', sprint:false, airborne:false, reloading:false, dead:false };
+  const idle = createIdlePose(rig, T);
   const dust = new Float32Array(3*95);
   for(let i=0;i<dust.length;i+=3){
     dust[i]=Math.random()*4-2;dust[i+1]=Math.random()*2.6;dust[i+2]=Math.random()*1.9-1.4;
@@ -173,23 +172,61 @@ export function installOperatorLobby(gh) {
     const portrait=aspect<1;
     if(aspect!==camera.aspect || camera.position.z===0){
       camera.aspect=aspect;
-      const shift = portrait ? -.15 : -.135;
-      camera.position.set(shift,1.36,portrait ? Math.max(3.55,1.48/aspect) : 2.52);
-      camera.lookAt(shift,portrait ? 1.40 : 1.27,0);
+      const shift = 0;
+      camera.position.set(shift,1.27,portrait ? Math.max(3.6,1.48/aspect) : 3.3);
+      camera.lookAt(shift,portrait ? 1.14 : 1.11,0);
       camera.updateProjectionMatrix();
       const sx=Math.min(1,aspect/(16/9)), sy=Math.min(1,(16/9)/aspect);
       backdrop.repeat.set(sx,sy);backdrop.offset.set((1-sx)*.5,(1-sy)*.5);
     }
     syncLoadout(true);
     elapsed+=step;
-    state.yaw=Math.PI-.49+.055*Math.sin(elapsed*.64);
-    state.pitch=-.31+.021*Math.cos(elapsed*1.27);
-    rig.update(step,state);
+    idle(elapsed);
     particles.position.y=.11*Math.sin(elapsed*.39);
     particles.position.x=.12*Math.sin(elapsed*.52);
     renderer.info.reset();
     renderer.setRenderTarget(null);
     renderer.clear();
     renderer.render(stage,camera);
+  };
+}
+
+// Display-only stance in the same joint order as the native bind pose.
+// Keep both arms relaxed and show the equipped model across the back.
+function createIdlePose(rig, T) {
+  const slung = new T.Matrix4().makeRotationY(Math.PI / 2);
+  slung.premultiply(new T.Matrix4().makeRotationZ(-1.04));
+  slung.setPosition(.01,1.22,-.24);
+  return elapsed => {
+    const breath=Math.sin(elapsed*1.66);
+    const sway=Math.sin(elapsed*.71);
+    const lift=.005*breath;
+    const shift=.014*sway;
+    const yaw=-.18+.038*sway, c=Math.cos(yaw), s=Math.sin(yaw);
+    const j=rig.joints;
+    function joint(id,x,y,z) {
+      j[id*3]=x*c+z*s; j[id*3+1]=y; j[id*3+2]=z*c-x*s;
+    }
+    joint(0,shift+.005,1.677+lift,.071);
+    joint(1,shift,1.541+lift,.036);
+    joint(2,shift,1.342+lift,.023);
+    joint(3,shift,.999,0);
+    for(let k=0;k<2;k++){
+      const d=k?-1:1, a=4+3*k, b=10+3*k;
+      joint(a,shift+d*.191,1.478+lift,.032);
+      joint(a+1,shift+d*.276,1.193+lift,-.02+d*.019);
+      joint(a+2,shift+d*.302,.895+lift,.06+d*.034+.009*breath);
+      joint(b,shift+d*.10,.949,0);
+      joint(b+1,d*.144,.514,.047+d*.041);
+      joint(b+2,d*.186,.1,d*.066);
+    }
+    rig.renderFromJoints();
+    if(rig.gun){
+      const root=rig.gun.root;
+      root.matrix.makeRotationY(yaw).multiply(slung);
+      root.matrix.elements[12]+=shift;
+      root.matrix.elements[13]+=lift;
+      root.matrixWorldNeedsUpdate=true;
+    }
   };
 }

@@ -1,9 +1,9 @@
 // Local glove coordinates in millimetres. +Y points to the fingers, +Z
 // into the palm. Sweep padded sections around the bend of each digit.
-const fabric = 0x343a3b,
-  panel = 0x494a49,
-  rubber = 0x15191e,
-  edge = 0xc98232;
+const fabric = 0x6b5a3f,
+  panel = 0x91805e,
+  rubber = 0x433b30,
+  edge = 0x998569;
 function glove(left, V) {
   const points = [],
     indices = [],
@@ -49,8 +49,8 @@ function glove(left, V) {
   loft(10,[
     [0,-119,-12,34,33,rubber], [0,-111,-12,44,43,rubber],
     [0,-102,-12,46,45,fabric], [0,-100,-12,46,45,edge],
-    [0,-97,-12,47,46,rubber], [0,-74,-12,46,43,fabric],
-    [0,-68,-12,44,42,panel], [0,-35,-12,37,30,fabric],
+    [0,-97,-12,44,43,rubber], [0,-77,-12,44,42,fabric],
+    [0,-72,-12,45,41,rubber], [0,-35,-12,37,30,fabric],
   ],.84);
   const cuffEnd = points.length;
   for (let i = 0; i < 4; i++) {
@@ -79,7 +79,7 @@ function glove(left, V) {
     );
     // prettier-ignore
     loft(i===0?6:5,[
-      [x,y-22,-23,8,4,rubber],[x,y-6,-26,9,6,panel],[x,y+10,-19,7,4,rubber,32],
+      [x,y-24,-24,9,5,rubber],[x,y-6,-27,10,7,panel],[x,y+10,-19,7,4,rubber,32],
     ],.74);
   }
   // The thumb starts within the heel, with a broad thenar pad tapering
@@ -87,10 +87,10 @@ function glove(left, V) {
   const side = left ? -1 : 1;
   // prettier-ignore
   loft(8,[
-    [side*18,-44,-10,14,14,fabric,25],[side*26,-26,-6,21,20,fabric,30],
-    [side*35,-15,7,21,18,fabric,46],[side*40,-4,20,17,15,panel,54],
-    [side*41,0,24,16,14,rubber,44],[side*41,11,32,14,13,fabric,26],
-    [side*38,19,35,12,11,panel,12],[side*33,25,38,7,6,rubber,5],
+    [side*18,-44,-10,14,14,fabric,25],[side*26,-26,-6,19,18,fabric,30],
+    [side*35,-15,7,18,16,fabric,46],[side*40,-4,20,15,14,fabric,54],
+    [side*41,0,24,14,12,rubber,44],[side*41,11,32,13,12,fabric,26],
+    [side*38,19,35,11,10,panel,12],[side*34,24,37,7,6,rubber,5],
   ],.88);
   // The support hand cups the model across its axis. Leave the cuff in
   // forearm space and ease the rotation in from the wrist.
@@ -183,10 +183,12 @@ function applyGlove(body, bone, model, { start, writes }) {
     a.position.setXYZ(slot, pos.x, pos.y, pos.z);
     a.normal.setXYZ(slot, normal.x, normal.y, normal.z);
     color.setHex(vertex.color);
-    a.color.setXYZ(slot, color.r, color.g, color.b);
+    // Preserve seam shadows on the native low-detail material.
+    const shade = .78 + .22 * Math.max(0, -vertex.normal.z);
+    a.color.setXYZ(slot, color.r * shade, color.g * shade, color.b * shade);
     const pad = vertex.color === rubber;
     a.aux.setXYZW(slot, 0, pad ? 0.74 : 0.9, pad ? 0.31 : 0.08, pad ? 0.62 : 0.87);
-    a.aux2.setXYZ(slot, 0.66, 0, 0);
+    a.aux2.setXYZ(slot, pad ? 0.22 : 0.45, 0, 0);
     a.uv.setXY(slot, (x + 0.65 * z) * 0.002, y * 0.002);
     a.skinIndex.setXYZW(slot, bone - 1, bone, 0, 0);
     a.skinWeight.setXYZW(slot, 1 - w, w, 0, 0);
@@ -199,9 +201,44 @@ function applyGlove(body, bone, model, { start, writes }) {
   }
 }
 
+// Shape shallow compression folds in bind space once per native palette.
+// Shared vertex positions keep the shadow and animated mesh in sync.
+function sleeveFolds({ position, normal, skinIndex, aux, aux2 }, buffers) {
+  // Packed palettes may use distinct typed views of the very same positions.
+  const { buffer, byteOffset } = position.array;
+  let slices = buffers.get(buffer);
+  if (!slices) buffers.set(buffer, slices = new Map());
+  const existing = slices.get(byteOffset);
+  if (existing) {
+    for (const [i, shade] of existing) aux.setW(i, aux.getW(i) * shade);
+    return;
+  }
+  const creases = [];
+  slices.set(byteOffset, creases);
+  for (let i = 0; i < position.count; i++) {
+    const bone = skinIndex.getX(i);
+    if (!(bone >= 5 && bone <= 9 || bone >= 12 && bone <= 16)) continue;
+    if (aux2.getY(i) < .95 || aux.getX(i) > 0) continue;
+    const x = Math.abs(position.getX(i)), y = position.getY(i), z = position.getZ(i);
+    const bend = Math.max(0, 1 - Math.abs(x - .411) / .185);
+    if (!bend) continue;
+    const phase = (x - y * .72 + z * .28) * 69;
+    const ridge = Math.sin(phase) * .72 + Math.sin(phase * 1.84 + 1) * .28;
+    const offset = .0048 * bend * ridge;
+    position.setXYZ(i, position.getX(i) + normal.getX(i) * offset,
+      y + normal.getY(i) * offset, z + normal.getZ(i) * offset);
+    if (ridge < 0) {
+      const shade = 1 + .29 * bend * ridge;
+      aux.setW(i, aux.getW(i) * shade);
+      creases.push([i, shade]);
+    }
+  }
+}
+
 // Both menu and combat rigs use the native palette cache. Patch it once
 // after either pack restoration or procedural construction, before rendering.
 export function installOperatorGloves({ match, fpbody }) {
+  const buffers = new Map();
   let models;
   for (const bot of match.bots) {
     const body = bot.char?.body,
@@ -216,6 +253,7 @@ export function installOperatorGloves({ match, fpbody }) {
     models ??= hands.map((bone) => glove(bone === hands[0], body.position.constructor));
     const spans = hands.map((bone, i) => gloveSpan(g, bone, models[i], fpbody?.rest?.geometry));
     if (!spans.every(Boolean)) continue;
+    sleeveFolds(g.attributes, buffers);
     hands.forEach((bone, i) => applyGlove(body, bone, models[i], spans[i]));
     for (const { index } of spans[0].writes) index.needsUpdate = true;
     for (const attr of Object.values(g.attributes)) attr.needsUpdate = true;

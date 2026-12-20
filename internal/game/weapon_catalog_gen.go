@@ -5,14 +5,27 @@ package game
 var weaponProtocolLimits = [...]int{4, 6, 10}
 
 var weaponCatalog = [...]weaponRegistration{
-	0: {"ar", "hotel-carbine.glb", ""},
-	1: {"smg", "", ""},
-	2: {"shotgun", "", ""},
-	3: {"pistol", "", ""},
+	0: {"ar", "hotel-carbine.glb", "weaponBuilds"},
+	1: {"smg", "", "weaponBuilds"},
+	2: {"shotgun", "", "weaponBuilds"},
+	3: {"pistol", "", "weaponBuilds"},
 	4: {"m200", "m200.glb", "m200Build"},
 	5: {"rpk", "rpk.glb", "rpkBuild"},
 	6: {"acr", "acr.glb", "weaponBuilds"},
 	7: {"vector", "vector.glb", "weaponBuilds"},
 	8: {"scar", "scar.glb", "weaponBuilds"},
 	9: {"mk14", "mk14.glb", "weaponBuilds"},
+}
+
+var buildChoices = map[string]attachmentChoices{
+	"ar": {[]string{"reflex", "irons", "holo", "prism"}, []string{"none", "suppressor", "comp", "brake"}, []string{"none", "vgrip", "angled", "laser"}, []string{"std", "ext", "fast"}, []string{"std", "light", "heavy"}},
+	"smg": {[]string{"irons", "reflex", "holo"}, []string{"none", "suppressor", "comp"}, []string{"none", "vgrip", "laser"}, []string{"std", "ext", "fast"}, []string{"std", "light"}},
+	"shotgun": {[]string{"irons", "reflex"}, []string{"none", "choke", "brake"}, []string{"none", "laser"}, []string{"std", "ext"}, []string{"std", "heavy"}},
+	"pistol": {[]string{"irons", "reflex"}, []string{"none", "suppressor", "comp"}, []string{"none", "laser"}, []string{"std", "ext"}, []string{}},
+	"m200": {[]string{"m200scope", "m200prism", "m200long"}, []string{"none", "m200quiet", "m200brake"}, []string{"m200bipod", "m200fold", "m200light"}, []string{"std", "m200ext", "m200fast"}, []string{"std", "m200stocklight", "m200padded"}},
+	"rpk": {[]string{"irons", "rpkprism", "rpkscope"}, []string{"none", "rpkbrake", "rpkquiet"}, []string{"rpkbipod", "rpkfold"}, []string{"rpk40", "rpk75", "rpkfast"}, []string{"rpkwood", "rpkfoldstock"}},
+	"acr": {[]string{"irons", "acrreflex", "acrholo", "acrprism"}, []string{"none", "acrbrake", "acrquiet"}, []string{"none", "acrvgrip", "acrangled"}, []string{"acr30", "acr45", "acrfast"}, []string{"acrstd", "acrlight"}},
+	"vector": {[]string{"irons", "vecreflex", "vecholo"}, []string{"none", "veccomp", "vecquiet"}, []string{"vecvgrip", "vecangled", "veclaser"}, []string{"vec25", "vec40", "vecfast"}, []string{"vecfold", "vecstock"}},
+	"scar": {[]string{"irons", "scarholo", "scarprism", "scarscope"}, []string{"none", "scarbrake", "scarquiet"}, []string{"none", "scarvgrip", "scarbipod"}, []string{"scar20", "scar30", "scarfast"}, []string{"scarboot", "scarlight"}},
+	"mk14": {[]string{"irons", "mk14prism", "mk14scope"}, []string{"none", "mk14brake", "mk14quiet"}, []string{"mk14bipod", "mk14vgrip", "mk14light"}, []string{"mk1420", "mk1430", "mk14fast"}, []string{"mk14ebr", "mk14compact"}},
 }

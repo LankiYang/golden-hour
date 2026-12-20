@@ -39,7 +39,7 @@ export function prepareDefusalHud(context) {
   const controls = new AbortController();
   button.addEventListener('click', send, { signal: controls.signal });
   button.addEventListener('pointerdown', event => event.stopPropagation(), { signal: controls.signal });
-  const view = roundView(engine, mapData, button, controls);
+  const view = roundView(engine, mapData, button);
   const previousFrame = engine.modeFrame;
   engine.modeFrame = dt => {
     previousFrame?.(dt);

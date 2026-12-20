@@ -9,7 +9,7 @@ import {
   ADS,
   SLIDE,
 } from "./simulation.js";
-import { DEFAULT_PRIMARY_WEAPON, EXTENDED_WEAPON_IDS, WEAPON_BY_ID } from "./weapon-catalog.js";
+import { ATTACHMENT_SLOTS, DEFAULT_PRIMARY_WEAPON, EXTENDED_WEAPON_IDS, WEAPON_BY_ID } from "./weapon-catalog.js";
 import { bindDragAim, clearInputState, releaseDragAim, dragHint } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
@@ -20,17 +20,26 @@ import { setTeamPerspective, resetTeamRadar } from "./allegiance.js";
 import { applyCombatFeedback, feedbackRange, meleePropFeedback, shotFeedback } from "./online-feedback.js";
 import { rememberInput, replayMotion, smoothCorrection } from "./local-prediction.js";
 import { countdown, roundRules, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
+import { ONLINE_TIMING } from './session-timing.js';
 import { SnapshotStream } from "./snapshot-stream.js";
 import { createRemote, removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
 
+const LIGHT_STOCK = Object.freeze({ mobility: 1.03, adsMove: 1.12 });
 const BUILD_FIELDS = new Set(Object.values(WEAPON_BY_ID).map(w => w.build?.field).filter(Boolean));
 // The bundle is used only for rendering, models, audio and weapon animation.
 // PvP simulation and authority live in the new client modules and Go server.
 export class Engine extends EventTarget {
+  setConnection(connection) {
+    this.net = connection;
+    this.timing = connection?.timing ?? ONLINE_TIMING;
+    this.stream = new SnapshotStream(this.timing.interpolationMs);
+    this.lastSnapshot = null;
+  }
+
   constructor(connection, { nativeScene, now = () => performance.now(),
     setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = timer => clearTimeout(timer) } = {}) {
     super();
-    this.net = connection;
+    this.setConnection(connection);
     this.nativeScene = nativeScene;
     this.now = now;
     this.setTimer = setTimer;
@@ -48,7 +57,6 @@ export class Engine extends EventTarget {
     this.shotAcks = false;
     this.seq = 0;
     this.accumulator = 0;
-    this.stream = new SnapshotStream();
     this.active = false;
     this.error = { x: 0, y: 0, z: 0 };
     this.crouchInputHeld = false;
@@ -168,7 +176,7 @@ export class Engine extends EventTarget {
       if (!this.lastSnapshot || !this.roundStarted) return;
       if (this.gh.G.state !== "playing") {
         this.renderRemotes(dt);
-        this.modeFrame?.(dt);
+        this.renderModeFrame(dt);
       }
       this.original.hudUpdate.call(ctx.hud, dt, state);
       this.modeHud?.();
@@ -380,25 +388,39 @@ export class Engine extends EventTarget {
     if (this.specs?.length && !this.specs.some((w) => w.id === primary)) return DEFAULT_PRIMARY_WEAPON;
     return primary;
   }
+  attachmentIDs(weapon) {
+    const binding = WEAPON_BY_ID[weapon]?.build;
+    const saved = this.gh?.debug?.[binding?.adapter]?.build?.(weapon);
+    if (!saved) return;
+    const ids = {};
+    for (const slot of ATTACHMENT_SLOTS) {
+      if (saved[slot]) ids[slot] = saved[slot];
+    }
+    return ids;
+  }
   equipCommand(weapon) {
     weapon = this.supportedPrimary(weapon);
     const command = { type: "equip", weapon };
     const build = WEAPON_BY_ID[weapon]?.build;
     if (!build) return command;
-    const value = this.gh?.debug?.[build.adapter]?.build?.(weapon);
+    const value = this.attachmentIDs(weapon);
     if (build.field === "weaponBuilds") {
       if (value) command.weaponBuilds = { [weapon]: value };
     } else command[build.field] = value;
     return command;
   }
+  loadoutCommand(primary) {
+    const weapon = this.supportedPrimary(primary);
+    return { type: "equip", weapon, ...this.joinBuilds(weapon) };
+  }
   joinBuilds(primary) {
     const id = this.supportedPrimary(primary);
     const build = WEAPON_BY_ID[id]?.build;
     const fields = {};
-    if (build && build.field !== "weaponBuilds") fields[build.field] = this.equipCommand(id)[build.field];
+    if (build && build.field !== "weaponBuilds") fields[build.field] = this.attachmentIDs(id);
     const extended = {};
     for (const weapon of EXTENDED_WEAPON_IDS) {
-      const value = this.gh?.debug?.[WEAPON_BY_ID[weapon].build.adapter]?.build?.(weapon);
+      const value = this.attachmentIDs(weapon);
       if (value) extended[weapon] = value;
     }
     if (Object.keys(extended).length) fields.weaponBuilds = extended;
@@ -406,7 +428,13 @@ export class Engine extends EventTarget {
   }
   movement() {
     const def = this.ctx.arsenal?.def;
-    return WEAPON_BY_ID[def?.id]?.build ? def : undefined;
+    const binding = WEAPON_BY_ID[def?.id]?.build;
+    if (!binding) return;
+    // Original multiplayer slots use neutral speed unless a stock was
+    // acknowledged. Older servers omit these slots from the build map.
+    if (binding.stockMovementOnly)
+      return this.buildFields?.weaponBuilds?.[def.id]?.stock === "light" ? LIGHT_STOCK : undefined;
+    return def;
   }
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
@@ -552,10 +580,17 @@ export class Engine extends EventTarget {
       buttons,
     };
   }
-  update(dt, ars) {
+  renderModeFrame(dt) {
+    // Mode visuals and culling use the final camera, including a followed teammate.
+    this.modeSpectate?.();
     this.modeFrame?.(dt);
+  }
+  update(dt, ars) {
     const p = this.player;
-    if (!this.predicted) return;
+    if (!this.predicted) {
+      this.renderModeFrame(dt);
+      return;
+    }
     // Native animation dt is capped at 1/18s. Use elapsed wall time for online
     // prediction, with at most six catch-up steps after a long frame.
     const now = this.now();
@@ -565,7 +600,7 @@ export class Engine extends EventTarget {
       this.input.enabled = false;
       p._deadCam(dt);
       this.renderRemotes(dt);
-      this.modeSpectate?.();
+      this.renderModeFrame(dt);
       return;
     }
     if (!this.ending && (this.input.locked || this.input.touchActive || this.dragActive)) {
@@ -604,7 +639,7 @@ export class Engine extends EventTarget {
       this.visualVelocity.x = (m.x - this.previousPosition.x) / STEP;
       this.visualVelocity.z = (m.z - this.previousPosition.z) / STEP;
       rememberInput(this.pending, input);
-      if (input.seq % 2 === 0) this.net.input(input);
+      if (input.seq % this.timing.inputEveryTicks === 0) this.net.input(input);
     }
     const m = this.predicted,
       decay = Math.exp(-15 * dt);
@@ -641,6 +676,7 @@ export class Engine extends EventTarget {
       p.alive &&
       (this.input.locked || this.input.touchActive || this.dragActive);
     this.renderRemotes(dt);
+    this.renderModeFrame(dt);
   }
   snapshot(s) {
     if (!this.active) return;
@@ -883,11 +919,14 @@ export class Engine extends EventTarget {
     }
     if (e.type === "welcome" || e.type === "loadout") {
       this.seq = Math.max(this.seq, e.inputSeq || 0);
-      this.specs = e.weapons;
+      if (e.type === "welcome" || e.weapons) this.specs = e.weapons;
       // Older servers can send partial loadout events. A welcome starts a new baseline.
       if (e.type === "welcome" || !this.buildFields) this.buildFields = {};
       for (const field of BUILD_FIELDS) {
-        if (Object.hasOwn(e, field)) this.buildFields[field] = e[field];
+        if (!Object.hasOwn(e, field)) continue;
+        this.buildFields[field] = field === "weaponBuilds" && e[field]
+          ? { ...this.buildFields[field], ...e[field] }
+          : e[field];
       }
       const effectivePrimary = this.primary ? this.supportedPrimary(this.primary) : this.primary;
       if (this.primary && effectivePrimary !== this.primary) {

@@ -262,7 +262,7 @@ async function startTraining() {
   label('training-status', '');
   ctx.audio.init();
   if (map.training && !selectedMode.native) {
-    solo = createSoloSession({engine, account, loading:matchLoading, map, mode:selectedMode,
+    solo = createSoloSession({engine, account, progression, loading:matchLoading, map, mode:selectedMode,
       difficulty: map.training.cooperative ? soloTier : ctx.settings.difficulty || map.training.defaultDifficulty,
       onExit(message) {
         solo = null;
@@ -400,7 +400,12 @@ menus.cb.onAgain = () => {
   }
   originalAgain();
 };
-const progression = installNativeProgress({ gh: engine.gh, account });
+const progression = installNativeProgress({
+  gh: engine.gh, account,
+  onLoadoutChange() {
+    if (engine.active && session.room) updateLoadout();
+  },
+});
 installWeaponChallenges({ gh: engine.gh, progression, account });
 const access = new ToyWeaponAccess(account, undefined, { localDev });
 onlineKills.progression = progression;
@@ -427,7 +432,7 @@ function updateLoadout() {
     ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
   }
   label("online-loadout", (WEAPON_DISPLAY_NAMES[ctx.settings.primary] || WEAPON_DISPLAY_NAMES[DEFAULT_PRIMARY_WEAPON]) + " ›");
-  const loadout = engine.equipCommand(ctx.settings.primary);
+  const loadout = engine.loadoutCommand(ctx.settings.primary);
   const loadoutKey = JSON.stringify(loadout);
   if (engine.active && session.room && net.writer && !session.busy && engine.loadoutKey !== loadoutKey) {
     engine.loadoutKey = loadoutKey;

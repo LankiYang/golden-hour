@@ -13,7 +13,7 @@ func TestWeaponCatalogSlots(t *testing.T) {
 		if !ok || int(slot) != i {
 			t.Fatalf("%s: snapshot slot %d, event slot %d (found %t)", w.ID, i, slot, ok)
 		}
-		if isExtendedWeaponID(w.ID) != (weaponCatalog[i].buildField == "weaponBuilds") {
+		if _, registered := buildChoices[w.ID]; !registered || weaponCatalog[i].buildField == "" {
 			t.Fatalf("%s: inconsistent build channel", w.ID)
 		}
 	}

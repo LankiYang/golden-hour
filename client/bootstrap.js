@@ -1,3 +1,5 @@
+import { installFieldKit } from "./operator-field-kit.js";
+import { installOperatorMotion } from "./operator-motion.js";
 import "./touch-controls.js";
 import { installOperatorGloves } from "./operator-gloves.js";
 import { installOperatorLobby } from "./maps/operator-lobby.js";
@@ -532,6 +534,8 @@ document.getElementById("loading")?.classList.add("menu-ready");
 installNativeRaycast(globalThis.GH.debug.world);
 if (!baking) {
   installOperatorGloves(globalThis.GH.debug);
+  installFieldKit(globalThis.GH);
+  installOperatorMotion(globalThis.GH.debug);
   installCombatModels(globalThis.GH, { schedule: callback => requestAnimationFrame(callback) });
 }
 await nativeScene.install(globalThis.GH);

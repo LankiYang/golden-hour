@@ -35,7 +35,7 @@ function fixture({ authorize, connect, mount, getMap, timeout = 500 } = {}) {
     mount: mount || (() => { log.push("mount"); return () => log.push("dispose-scene"); }),
     prepareDeployment() { this.deploymentRequested = true; }, cancelDeployment() { this.deploymentRequested = false; },
     enter() { this.active = true; }, exit() { this.active = false; log.push("exit"); },
-    joinBuilds() {}, equipCommand() { return { type: "equip" }; }, event() {},
+    joinBuilds() {}, equipCommand() { return { type: "equip" }; }, loadoutCommand() { return { type: "equip" }; }, event() {},
     setRoom(data) { log.push("room:" + data.round); },
     snapshot(s) { log.push("snapshot:" + s.tick); this.phase = s.phase; this.roundStarted = true; },
     actor() {}, finishRound() { log.push("results"); }, pause() { log.push("paused"); },
@@ -163,6 +163,7 @@ test("quick join uses the primary accepted by local unlock checks for hello and 
   engine.ctx.settings.primary = "vector";
   engine.enter = () => { engine.active = true; engine.primary = engine.ctx.settings.primary = "ar"; };
   engine.equipCommand = weapon => ({ type: "equip", weapon });
+  engine.loadoutCommand = weapon => ({ type: "equip", weapon });
   await session.join("quick");
   assert.equal(log[0].primary, "ar");
   assert.equal(commands[0].weapon, "ar");

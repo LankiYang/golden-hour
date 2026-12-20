@@ -27,7 +27,8 @@ func (peer) Send(e game.Event) bool {
 func (peer) Snapshot(b []byte) {
 	a := js.Global().Get("Uint8Array").New(len(b))
 	js.CopyBytesToJS(a, b)
-	js.Global().Call("postMessage", a)
+	// The JS array is owned by this snapshot alone. Transfer its storage.
+	js.Global().Call("postMessage", a, []any{a.Get("buffer")})
 }
 func (peer) Close(reason string) { peer{}.Send(game.Event{"type": "failed", "message": reason}) }
 
@@ -42,6 +43,15 @@ func main() {
 		if binding.ID != 0 {
 			h.Tick(h.Started.Add(time.Duration(h.TickID+1) * time.Second / game.TickRate))
 		}
+		return nil
+	}))
+	// High-frequency local controls cross the WASM boundary as numbers.
+	js.Global().Set("soloInput", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		h.ApplyInput(binding, game.Input{
+			Type: "input", Seq: uint32(args[0].Float()),
+			Forward: args[1].Float(), Right: args[2].Float(),
+			Yaw: args[3].Float(), Pitch: args[4].Float(), Buttons: uint8(args[5].Int()),
+		})
 		return nil
 	}))
 	js.Global().Set("soloCommand", js.FuncOf(func(_ js.Value, args []js.Value) any {
