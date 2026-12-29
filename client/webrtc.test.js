@@ -192,12 +192,12 @@ test("Toy RTC uses its approved API backend even from a versioned iframe path", 
     href: "https://www.bilibilitoy.com/toy/golden-hour/v7/index.html",
     origin: "https://www.bilibilitoy.com",
   };
-  const approved = await loadApiConfig("https://114.66.0.56:8008", location.href, async () => ({
+  const approved = await loadApiConfig("https://203.0.113.10:8008", location.href, async () => ({
     ok: true, json: async () => ({ rtc: { url: "/api/rtc/offer" } }),
   }));
   const rtc = new RTCTransport(approved.rtc);
   await rtc.ready;
-  assert.equal(offers[0].url.href, "https://114.66.0.56:8008/api/rtc/offer");
+  assert.equal(offers[0].url.href, "https://203.0.113.10:8008/api/rtc/offer");
   assert.equal(offers[0].init.redirect, "error");
   assert.equal(offers[0].init.credentials, "omit");
   assert.equal(peers[0].remoteDescription.type, "answer");
@@ -208,7 +208,7 @@ test("Toy RTC uses its approved API backend even from a versioned iframe path", 
 
 test("unapproved or mutated signaling targets send no SDP and release the peer", async t => {
   const { peers, offers } = fixture(t);
-  const approved = await loadApiConfig("https://114.66.0.56:8008", location.href, async () => ({
+  const approved = await loadApiConfig("https://203.0.113.10:8008", location.href, async () => ({
     ok: true, json: async () => ({ rtc: { url: "/api/rtc/offer" } }),
   }));
   approved.rtc.url = "https://other.test/api/rtc/offer";

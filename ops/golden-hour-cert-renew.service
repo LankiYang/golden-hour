@@ -1,7 +1,0 @@
-[Unit]
-Description=Renew Golden Hour short-lived self-signed certificate
-
-[Service]
-Type=oneshot
-ExecStart=/opt/golden-hour/ops/renew-certificate.sh
-UMask=0027

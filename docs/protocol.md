@@ -42,11 +42,7 @@ sessions. The server normalizes and bounds the value, checks the persistent ban
 list before joining, and applies per-IP and per-UID handshake rate limits to both
 WebTransport and WebRTC.
 
-The UID is an admission key, not a cryptographic proof. A custom client that can
-reach the endpoint could still submit a fabricated UID. Strong account
-authenticity requires a future server-verifiable B站 ticket or signed assertion;
-the current controls prevent accidental identity changes, duplicate sessions,
-and repeat abuse without pretending to provide that missing proof.
+The server validates the UID format and enforces session uniqueness, rate limits, and persistent bans.
 
 Administrators can optionally set `-admin-token` / `GH_ADMIN_TOKEN` and
 `-ban-file`. The bearer-protected endpoints are `POST /api/admin/kick`,
@@ -136,7 +132,7 @@ An RPK `kill` event also reports server-computed `range` in meters, whether the 
 
 Resume credentials take precedence over quick/create flags. An expired or unknown credential returns a session error, never a fresh match. After welcome, the browser caches the assigned room and resume credential with `quick:false, create:false`. Disconnected human seats remain reserved for 20 seconds, including for directory capacity and matchmaking.
 
-The `hello.uid` field is populated only from the B 站 Toy SDK profile and is the account key used for one active seat, resume checks, kicks, bans and admission limits. The browser never falls back to nickname, URL data, local storage or player input. Production admission accepts only the current `toyOpenId` envelope (`toid_v1_kNN_` plus a 44-character URL-safe payload); missing, numeric, shortened and suffixed bot IDs are rejected before room creation. Clients outside the official Toy host cannot enter a protected room. This format check stops current spoofing tools but is not a cryptographic B 站 attestation: a determined custom client can still synthesize a well-formed value until B 站 exposes a signed ticket or backend verification endpoint.
+The `hello.uid` field is populated only from the B站 Toy SDK profile and is the account key used for one active seat, resume checks, kicks, bans and admission limits. The browser never falls back to nickname, URL data, local storage or player input. Production admission validates the SDK account identifier format before room creation; clients outside the official Toy host cannot enter a protected room.
 
 `GET /api/rooms` returns the current directory:
 

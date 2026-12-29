@@ -41,7 +41,7 @@ async function serve(t, directory) {
 test("Toy package serves complete public resources below a versioned path with a real renderer hash", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
-  const result = await packageToy({ root, out, apiOrigin: "https://114.66.0.56:8008" });
+  const result = await packageToy({ root, out, apiOrigin: "https://203.0.113.10:8008" });
   const pageURL = await serve(t, out);
   const response = await fetch(pageURL);
   assert.equal(response.status, 200);
@@ -50,7 +50,7 @@ test("Toy package serves complete public resources below a versioned path with a
   const hash = createHash("sha256").update(bundle).digest("hex");
   assert.equal(html.match(/data-bundle="([^"]*)"/)[1], hash);
   assert.equal(result.bundleHash, hash);
-  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://114.66.0.56:8008");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://203.0.113.10:8008");
   assert.ok(!html.includes("data-share-url"));
   assert.ok(!html.includes("__GH_BUNDLE_VERSION__"));
   for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./client/packed-assets.js", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
@@ -119,19 +119,34 @@ test("Toy package serves complete public resources below a versioned path with a
   }
   assert.equal((await fetch(new URL('./tools/map-source/sublevel-07.js', pageURL))).status, 404);
   assert.equal((await fetch(new URL(prefix + '/props.glb', pageURL))).status, 404);
-  for (const secret of [".local/dev-key.pem", ".git/config", "ops/golden-hour.service", "client/net.test.js", "cmd/server/main.go", "package.json"]) {
+  for (const secret of [".local/dev-key.pem", ".git/config", "Dockerfile", "client/net.test.js", "cmd/server/main.go", "package.json"]) {
     const denied = await fetch(new URL(secret, pageURL));
     assert.equal(denied.status, 404, secret);
   }
 });
 
-test("default Toy package points at the live multiplayer backend", async t => {
+test("default Toy package disables online backend unless GH_API_ORIGIN is configured", async t => {
+  const prev = process.env.GH_API_ORIGIN;
+  t.after(() => {
+    if (prev === undefined) delete process.env.GH_API_ORIGIN;
+    else process.env.GH_API_ORIGIN = prev;
+  });
+  delete process.env.GH_API_ORIGIN;
   const directory = await temporary(t);
   const out = path.join(directory, "public");
-  const result = await packageToy({ root, out });
-  assert.equal(result.apiOrigin, "https://111.170.156.109:8008");
-  const html = await fs.readFile(path.join(out, "index.html"), "utf8");
-  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://111.170.156.109:8008");
+  const emptyResult = await packageToy({ root, out });
+  assert.equal(emptyResult.apiOrigin, "");
+  let html = await fs.readFile(path.join(out, "index.html"), "utf8");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "");
+
+  process.env.GH_API_ORIGIN = "https://203.0.113.10:8008";
+  const envResult = await packageToy({ root, out });
+  assert.equal(envResult.apiOrigin, "https://203.0.113.10:8008");
+  html = await fs.readFile(path.join(out, "index.html"), "utf8");
+  assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://203.0.113.10:8008");
+
+  const overrideResult = await packageToy({ root, out, apiOrigin: "" });
+  assert.equal(overrideResult.apiOrigin, "");
 });
 
 test("rebuilding replaces the whole output and removes stale private files", async t => {
@@ -166,7 +181,7 @@ test("unsafe output paths never delete source, and incomplete inputs preserve ex
 test("invalid backends fail before creating output", async t => {
   const directory = await temporary(t);
   const out = path.join(directory, "public");
-  await assert.rejects(packageToy({ root, out, apiOrigin: "http://114.66.0.56:8008" }), /HTTPS/);
+  await assert.rejects(packageToy({ root, out, apiOrigin: "http://203.0.113.10:8008" }), /HTTPS/);
   await assert.rejects(fs.access(out), { code: "ENOENT" });
 });
 

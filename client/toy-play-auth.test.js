@@ -87,7 +87,7 @@ test("local dev mode only activates on loopback with server-injected flag and ne
   assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({}), location: { hostname: "127.0.0.1" } }), false);
   assert.equal(isLocalDevSession({ account: { isToy: true }, document: doc({ localDev: "1" }), location: { hostname: "127.0.0.1" } }), false);
   assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1" }), location: { hostname: "www.bilibilitoy.com" } }), false);
-  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1", apiOrigin: "https://156.225.18.250" }), location: { hostname: "127.0.0.1" } }), false);
+  assert.equal(isLocalDevSession({ account: { isToy: false }, document: doc({ localDev: "1", apiOrigin: "https://198.51.100.10" }), location: { hostname: "127.0.0.1" } }), false);
 
   let calls = 0;
   const uid = await requireToyIdentity({

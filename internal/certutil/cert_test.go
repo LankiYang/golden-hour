@@ -62,7 +62,7 @@ func writeSelfSignedIP(t *testing.T, certPath, keyPath string, serialNum int64) 
 		NotAfter:     now.Add(6 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.ParseIP("111.170.156.109")},
+		IPAddresses:  []net.IP{net.ParseIP("203.0.113.10")},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
 	if err != nil {

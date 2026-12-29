@@ -11,7 +11,7 @@ import { apiOrigin } from "../client/api-config.js";
 import { mapPublicFiles } from './map-bundles.mjs';
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-export const defaultApiOrigin = "https://111.170.156.109:8008";
+export const defaultApiOrigin = "";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
   "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js",
@@ -94,7 +94,7 @@ async function fieldAssets(root) {
 }
 
 export async function packageToy({
-  root = projectRoot, field = false, out = "bin/toy", apiOrigin: configuredOrigin = defaultApiOrigin, preferredTransport,
+  root = projectRoot, field = false, out = "bin/toy", apiOrigin: configuredOrigin = (process.env.GH_API_ORIGIN ?? defaultApiOrigin).trim(), preferredTransport,
 } = {}) {
   await checkWeaponCatalog();
   root = await fs.realpath(root);
@@ -187,7 +187,7 @@ Usage: node tools/package-toy.mjs [--cordon-field] [--api-origin ORIGIN] [--pref
 
 --cordon-field  Build the solo simulator and include the stadium for offline and cooperative play.
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
-              Default: ${defaultApiOrigin}; pass an empty string to disable.
+              Defaults to GH_API_ORIGIN when set, otherwise empty (solo-only).
 --preferred-transport webrtc
               Use WebRTC first when the HTTPS origin only forwards signaling.
 --out         Fresh output directory. Default: bin/toy (relative to the repo).

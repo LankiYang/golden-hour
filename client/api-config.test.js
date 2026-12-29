@@ -4,7 +4,7 @@ import http from "node:http";
 import { apiOrigin, loadApiConfig, rtcSignalingURL, socketURL } from "./api-config.js";
 
 const toyPage = "https://www.bilibilitoy.com/toy/golden-hour/version-7/index.html?api-origin=https://evil.test";
-const backend = "https://114.66.0.56:8008";
+const backend = "https://203.0.113.10:8008";
 
 async function server(t, handler) {
   const instance = http.createServer(handler);
@@ -42,13 +42,13 @@ test("Toy config approves only its HTML-selected backend and ignores JSON origin
   config.rtc.url = "https://evil.test/api/rtc/offer";
   assert.throws(() => rtcSignalingURL(config.rtc, toyPage), /批准/);
   assert.throws(() => rtcSignalingURL({ url: backend + "/api/rtc/offer", origin: backend }, toyPage), /批准/);
-  for (const target of ["https://evil.test/api/rtc/offer", "//evil.test/api/rtc/offer", "https://user:pass@114.66.0.56:8008/api/rtc/offer"]) {
+  for (const target of ["https://evil.test/api/rtc/offer", "//evil.test/api/rtc/offer", "https://user:pass@203.0.113.10:8008/api/rtc/offer"]) {
     await assert.rejects(loadApiConfig(backend, toyPage, async () => ({ ok: true, json: async () => ({ rtc: { url: target, origin: "https://evil.test" } }) })), /批准/);
   }
 });
 
 test("backend approval refuses paths, credentials and insecure remote HTTP", () => {
-  for (const value of ["http://114.66.0.56:8008", "https://host.test/api", "https://user:pass@host.test", "https://host.test/?api=x", "https://host.test/#x", "javascript:alert(1)"])
+  for (const value of ["http://203.0.113.10:8008", "https://host.test/api", "https://user:pass@host.test", "https://host.test/?api=x", "https://host.test/#x", "javascript:alert(1)"])
     assert.throws(() => apiOrigin(value, toyPage));
 });
 
@@ -56,7 +56,7 @@ test("the WebSocket fallback is only offered by the approved API origin", async 
   const config = await loadApiConfig(backend, toyPage, async () => ({ ok: true,
     json: async () => ({ websocket: true, socketUrl: "wss://evil.test/socket" }),
   }));
-  assert.equal(socketURL(config).href, "wss://114.66.0.56:8008/api/socket");
+  assert.equal(socketURL(config).href, "wss://203.0.113.10:8008/api/socket");
   assert.equal(socketURL({ ...config }), null);
 });
 
