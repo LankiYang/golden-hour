@@ -14,6 +14,12 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 
 ## 2. 生成公开前端包
 
+> [!IMPORTANT]
+> **线上发布前必读（防止误发或前后端脱节）**
+> 1. **必须显式指定联机后端地址**：`tools/package-toy.mjs` 不再硬编码默认服务器地址。未传 `--api-origin` 且未设置 `GH_API_ORIGIN` 时，打包产物会写入 `data-api-origin=""`（纯单人模式，点击联机提示暂未开放）。发布线上联机版本前，务必核对 `bin/toy/index.html` 中的 `data-api-origin` 为正确的生产 HTTPS Origin，并在预览中实测联机大厅连通。
+> 2. **仓库改动与线上运行相互独立**：修改、清理或公开 GitHub 仓库不会自动改变线上已发布的 Toy 包或正在运行的 Go 服务端；同样，Toy 审核通过只更新静态前端，不会重启或更新 Go 服务端。凡改动涉及 Go 服务端代码、武器数值、协议或地图 `gameplay.json` / `world.json`，前端过审后必须同步部署服务端，避免线上前后端版本不匹配。
+> 3. **私密运维配置不入公开库**：生产服务器的部署脚本、systemd 配置、TLS 证书与管理员密钥保存在本地或服务器私密目录（不被 Git 跟踪）。换机发布或运维前需自行同步私密部署配置，严禁提交到公开仓库。
+
 在仓库根目录使用 Node.js 运行打包脚本：
 
 ```sh
@@ -46,10 +52,10 @@ GH_API_ORIGIN=https://game.example.com:8008 npm run package-toy -- --cordon-fiel
 使用官方 Toy CLI 管理发布，命令参数以当前安装版本的 `toy --help-json` 为准：
 
 1. 检查账号与现有作品：`toy whoami --json`、`toy mylist --json`。正常迭代始终更新现有作品 ID，保留已发布的 `slug`，不删除重建。
-2. 对 `bin/toy` 做内容预检（相对路径、入口、体积、SDK 调用节奏）。
-3. 先仅生成预览（不带 `--yes`）：`toy update <toy-id> bin/toy --json`，在浏览器及 B站容器中核验加载、单人训练、联机大厅、移动端横竖屏、安全区与 SDK 能力。
+2. 核对打包产物 `bin/toy/index.html` 中的 `data-api-origin` 是否已注入目标生产后端 HTTPS Origin（切勿误将空值单人包当作联机版提交），并对 `bin/toy` 做内容预检（相对路径、入口、体积、SDK 调用节奏）。
+3. 先仅生成预览（不带 `--yes`）：`toy update <toy-id> bin/toy --json`，在浏览器及 B站容器中核验加载、单人训练、**联机大厅与进房**、移动端横竖屏、安全区与 SDK 能力。
 4. 预览验收通过后再用同一份包体提交审核：`toy update <toy-id> bin/toy --json --yes`。
-5. 若本次发布包含 Go 后端或地图权威数据（`gameplay.json` / `world.json`）变更，待前端审核通过后及时同步更新游戏服务端。
+5. 若本次发布包含 Go 后端或地图权威数据（`gameplay.json` / `world.json`）变更，待前端审核通过（`status: published`）后立刻同步部署游戏服务端，再复核公网健康接口与联机对局。
 
 ## 4. 后端、来源许可与证书诊断
 

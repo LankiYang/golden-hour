@@ -11,8 +11,13 @@
 ```sh
 npm ci
 node tools/field-assets.mjs
-npm run package-toy -- --cordon-field
+npm run package-toy -- --cordon-field --api-origin https://game.example.com:8008
 ```
+
+> **线上发布重要提醒**
+> - `npm run package-toy` 已移除硬编码默认后端地址；未传 `--api-origin` 且未设置 `GH_API_ORIGIN` 时，默认写入 `data-api-origin=""`（**纯单人版、关闭联机**）。向线上发布联机版前，必须显式指定后端 HTTPS Origin 并在预览中确认联机大厅可连通。
+> - 仅修改或公开 GitHub 仓库不会自动影响已发布的 B 站 Toy 或正在运行的独立游戏服务端；反之，Toy 前端过审后也不会自动更新 Go 服务端。涉及后端协议、数值或 `gameplay.json` / `world.json` 变更时，须在前端过审后同步部署服务端。
+> - 生产部署脚本、systemd 服务、TLS 证书与管理员密钥不在公开仓库维护，请始终放在仓库外部或被 `.gitignore` 忽略的本地目录中，切勿提交。
 
 发布包写入 `bin/toy`。本地启动同一套六图目录时使用下方命令。普通五图开发可跳过资源恢复，直接看[本地试玩](#本地试玩)。
 
@@ -184,7 +189,7 @@ tools/package-toy.mjs        Toy 公开资源白名单打包、后端和分享�
 
 ## B站 Toy
 
-`npm run package-toy` 将公开资源构建到 `bin/toy`，通过 `--api-origin` 或环境变量 `GH_API_ORIGIN` 指定联机后端 Origin（未设置时默认生成纯单人训练包）。含运动场的版本需加 `-- --cordon-field`。包使用相对路径，入口包含实际渲染器哈希。B 站预检、预览、SDK 和容器安全区适配见 [Toy 说明](docs/toy.md)。
+`npm run package-toy` 将公开资源构建到 `bin/toy`，默认生成纯单人训练包（`data-api-origin=""`）。构建**联机版**时必须通过 `--api-origin` 或环境变量 `GH_API_ORIGIN` 指定后端 HTTPS Origin；含运动场的版本需同时加上 `-- --cordon-field`。包使用相对路径，入口包含实际渲染器哈希。完整打包、发布前核对与在线影响说明见 [Toy 说明](docs/toy.md)。
 
 Toy 页面来自 `https://www.bilibilitoy.com`。服务端通过 `-origins` 精确允许该来源跨域读取配置、房间目录和交换信令，玩家进入大厅后可按房主昵称选房。
 
