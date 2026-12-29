@@ -6,7 +6,7 @@
 
 ## 1. 当前正式部署总览（事实源）
 
-| 项目 | 已核实值（2026-12-13） |
+| 项目 | 已核实值（2026-12-28） |
 | --- | --- |
 | 正式游戏主机 | **襄阳高防主力机** `111.170.156.109`（32 核 / 32G RAM / Ubuntu 24.04.4，50 Mbps 无限流量） |
 | SSH 接入与指纹 | `ssh -o StrictHostKeyChecking=yes xiangyang-109`（`root@111.170.156.109:22`，ED25519 `SHA256:j6uU/pRSt/feDBHPAmicrVrpxRhveTKmBCFFJQnIWXU`） |
@@ -14,14 +14,28 @@
 | 非 API 入口重定向 | 访问 `https://111.170.156.109:8008/` 返回 `307` 重定向至 `https://www.bilibili.com/toy/golden-hour/index.html` |
 | 精确允许来源 | `https://111.170.156.109:8008`、`https://www.bilibilitoy.com`（严禁放开 `*`） |
 | systemd 单元 | `golden-hour.service`（用户 `golden-hour`）与 `golden-hour-stun.service`（UDP `:443`） |
-| 当前活跃 Release | `/opt/golden-hour/releases/perf-save-20261213-1900`（2026-12-13 19:01 切换） |
-| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/perf-save-20261213-1900/source` |
-| 运行二进制与校验 | `/opt/golden-hour/releases/perf-save-20261213-1900/server`（SHA-256 `70c538530379cfdf02f2c0e1abab3d834359bc9aa1a720dc8ab23f78e8e7350b`） |
-| 上一可回退备份 | `/opt/golden-hour/backups/pre-perf-save-20261213-1900-20261213-190124`（旧版 `field-nuketown-20261213`） |
+| 当前活跃 Release | `/opt/golden-hour/releases/pvp-loadout-v115937-20261228`（2026-12-28 17:45 切换） |
+| 应用目录符号链接 | `/opt/golden-hour/app` → `/opt/golden-hour/releases/pvp-loadout-v115937-20261228/source` |
+| 运行二进制与校验 | `/opt/golden-hour/releases/pvp-loadout-v115937-20261228/server`（SHA-256 `737927e54edcf1600dd39bbb25724859c30245963915c17e5ab3d634e1ed788f`） |
+| 上一可回退备份 | `/opt/golden-hour/backups/pre-pvp-loadout-v115937-20261228-20261228-174456`（旧版 `perf-save-20261213-1900`） |
 | TLS 证书与热重载 | 复用本机 `cs2-ip-cert-renew.timer` 每 6 小时续期的 Let's Encrypt 短期纯 IP 证书，经 `/usr/local/bin/cs2-renew-ip-cert.sh` 自动调用 [ops/sync-ip-cert.sh](../ops/sync-ip-cert.sh) 原子同步至 `/etc/golden-hour/tls/111.170.156.109.{crt,key}`；Go 内置 `certutil.Reloader` 零停机热重载 |
 | 管理令牌与封禁库 | `/etc/golden-hour/admin.env`（`0600 root`）；`/var/lib/golden-hour/moderation/bans.json`（持久化 UID/IP 双封） |
 | 构建方式 | 襄阳机未装 Go 编译器，在开发机交叉编译 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`（Go 1.27.4，模块要求 Go 1.26+）后经 `rsync --link-dest` 上传 |
 | 同机共存边界 | 襄阳同机承载 **随时随地CS**（Nginx TCP `:80/:443/:3245`、`cs2-web-perf*`、`cs2-ip-cert-renew.timer`）。运维 Golden Hour 时**严禁修改或重启 CS2 Nginx 与 CS2 服务**；`golden-hour-stun.service` 仅占 UDP `:443`，与 Nginx TCP `:443` 互不冲突 |
+
+### 2026-12-28 Toy 正式版 v158792
+
+17:58 确认 B 站正式页面已切换至 v158792。发布源码为 `763f9a1`，标签为 `v2026.12.28-v158792`。本次加入移动端安全区域及容器适配。上表中的服务端目录沿用 v115937 名称，重新编译的程序与运行进程 SHA-256 相同，未重复重启。
+
+正式页复测覆盖首页、训练选图、联机列表和地图目录。正式 CDN 的 80 个文件与发布包一致。使用隔离账号模拟旧档升级和断网恢复，未对真实玩家云存档写入测试数据。恢复运动场资源时执行 `node tools/field-assets.mjs restore`。
+
+### 2026-12-28 配件同步（`pvp-loadout-v115937-20261228`）
+
+B 站 Toy 已发布 v115937，襄阳仍运行 12 月 13 日的服务端。旧服忽略了 KR-7、VESPER 9、M12 和 STRIX 9 的配件。用正式包对应的 `a68fa7c` 独立构建服务端，保留六图和身份校验。未更新 Toy 或玩家存档。十把枪的进房、出生和换弹容量在本地验证通过。
+
+17:41 首次切换前 8 人、4 个房间。新进程 20 秒内未通过探活，已回退并确认旧服务恢复。未查明首次启动延迟的原因。两次隔离启动均在 5 秒内就绪。核对全部 236 个运行文件和程序校验值后，17:45 复用已验证的发布目录重新切换，切换前 1 人、1 个房间。两次切换均中断当时的对局。
+
+新 PID 为 `3982396`，验收时 `NRestarts=0`。第 5 秒公网探活成功。进程校验值与上表一致，六张地图、Toy 跨域、非法来源拒绝、首页跳转和管理接口均已核对。回退到上一版会重新引入四把枪的配件问题。
 
 ### 2026-12-13 发布记录（`perf-save-20261213-1900`）
 
@@ -94,7 +108,7 @@ B 站 Toy 状态从 `auditing` 变为 `published` 后，19:01 切换到通过测
 # 1) 只读查看襄阳正式服状态 + 证书有效期 + 在线房间 + B站 Toy 过审状态
 ./ops/deploy-xiangyang.sh --status
 
-# 2) 标准发布（自动跑 go test → 交叉编译 linux/amd64 → 同步源码与 gameplay.json →
+# 2) 标准发布（Node 核对武器目录 → go test → 交叉编译 linux/amd64 → 同步源码与 gameplay.json →
 #    SHA-256 校验 → 备份旧版本与 unit → 原子切链重启 → 20s 内探活与全项验收）
 GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name>
 
@@ -104,6 +118,12 @@ GH_CORDON_FIELD=1 ./ops/deploy-xiangyang.sh <release-name> --skip-tests
 # 3) 紧急一键回退（传入发布输出中的 BackupDir 路径）
 ./ops/deploy-xiangyang.sh --rollback /opt/golden-hour/backups/pre-<release>-<timestamp>
 ```
+
+### 排查枪匠与 PvP 弹量不一致
+
+1. 在与 B 站正式包对应的工作目录运行 `./ops/deploy-xiangyang.sh --status`。其中 `WeaponCatalog` 比较当前工作目录和服务器发布目录中的 `client/weapon-catalog.js`。若有差异，先核对 B 站正式页实际引用的版本。开发分支也可能尚未发布。
+2. 将 `BinarySHA256` 与下方对应版本的发布记录核对。该值来自正在执行的进程。新部署会先核对 Go 生成表与客户端目录，重启后再比对运行进程和本次构建的校验值。仅凭健康接口返回正常无法判断武器版本。
+3. 运行 `go test -count=1 ./internal/game -run '^TestPvP(MagazinesThroughSpawnAndReload|MidroundMagazineTiming)$'`，检查入房回包、出生和换弹后的容量。进房前已装配的弹匣应在首次出生生效，包括中途加入。倒计时或战斗中改装则在下次出生时应用。
 
 ### 部署脚本背后的关键安全保证（手工排障对照）
 

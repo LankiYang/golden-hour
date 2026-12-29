@@ -69,14 +69,21 @@ usage() {
 show_status() {
   open_ssh_master
   echo "=== XIANGYANG LIVE STATUS ($HOST / $PUBLIC_URL) ==="
-  rssh bash -s <<'REMOTE'
+  local catalog_sha
+  catalog_sha="$(sha256sum "$REPO_ROOT/client/weapon-catalog.js" | awk '{print $1}')"
+  rssh bash -s "$catalog_sha" <<'REMOTE'
 set -euo pipefail
 PID="$(systemctl show -p MainPID --value golden-hour)"
 echo "ActiveState : $(systemctl show -p ActiveState --value golden-hour) ($(systemctl show -p SubState --value golden-hour)), NRestarts=$(systemctl show -p NRestarts --value golden-hour), MainPID=$PID"
 echo "AppSymlink  : $(readlink -f /opt/golden-hour/app)"
 if [ "$PID" -gt 0 ] 2>/dev/null; then
   echo "ProcExe     : $(readlink -f "/proc/$PID/exe")"
-  echo "BinarySHA256: $(sha256sum "$(readlink -f "/proc/$PID/exe")" | awk '{print $1}')"
+  echo "BinarySHA256: $(sha256sum "/proc/$PID/exe" | awk '{print $1}')"
+fi
+if [ "$(sha256sum /opt/golden-hour/app/client/weapon-catalog.js | awk '{print $1}')" = "$1" ]; then
+  echo "WeaponCatalog: matches local checkout"
+else
+  echo "WeaponCatalog: WARNING deployed catalog differs from local checkout"
 fi
 echo "Companion   : stun=$(systemctl is-active golden-hour-stun), cert-timer=$(systemctl is-active cs2-ip-cert-renew.timer)"
 echo "CertDates   : $(openssl x509 -in /etc/golden-hour/tls/111.170.156.109.crt -noout -dates | tr '\n' ' ')"
@@ -125,10 +132,15 @@ verify_public() {
   echo "RootRedirect: $redir_loc"
   echo "$redir_loc" | grep -q "$TOY_PLAYER_URL"
 
-  rssh bash -s <<'REMOTE'
+  rssh bash -s "${1:-rollback}" <<'REMOTE'
 set -euo pipefail
 PID="$(systemctl show -p MainPID --value golden-hour)"
 echo "RemotePID   : $PID (NRestarts=$(systemctl show -p NRestarts --value golden-hour))"
+if [ "$1" != rollback ]; then
+  running_sha="$(sha256sum "/proc/$PID/exe" | awk '{print $1}')"
+  echo "RunningSHA256: $running_sha"
+  [ "$running_sha" = "$1" ] || { echo "Running binary differs from staged server" >&2; exit 1; }
+fi
 echo "RemoteApp   : $(readlink -f /opt/golden-hour/app)"
 echo "RemoteExe   : $(readlink -f "/proc/$PID/exe")"
 systemctl is-active --quiet golden-hour
@@ -178,6 +190,7 @@ do_deploy() {
   fi
 
   cd "$REPO_ROOT"
+  node --input-type=module -e 'import { checkWeaponCatalog } from "./tools/sync-weapon-catalog.mjs"; await checkWeaponCatalog()'
   if [ "$skip_tests" != "1" ]; then
     echo "=== 1. RUN LOCAL GO TESTS ==="
     go test -count=1 ./...
@@ -306,7 +319,7 @@ REMOTE
 )"
   echo "BackupDir   : $bkp_dir"
 
-  if ! verify_public; then
+  if ! verify_public "$local_sha"; then
     echo "DEPLOY VERIFICATION FAILED! Roll back immediately with:" >&2
     echo "  ./ops/deploy-xiangyang.sh --rollback $bkp_dir" >&2
     exit 1
