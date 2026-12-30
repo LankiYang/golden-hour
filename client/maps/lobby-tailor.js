@@ -80,7 +80,7 @@ function suede(a, i, frame, local, left) {
 export function tailorUniform(geo, sourceCount, T, skeleton) {
   const {position, color, aux, aux2, skinIndex, uv} = geo.attributes;
   const cut = new Uint8Array(sourceCount);
-  const tan = new T.Color(0xa36a50), lining = new T.Color(0x9a9489);
+  const tan = new T.Color(0x98654e), lining = new T.Color(0x9a9489);
   const inv = Math.SQRT1_2;
   const local = new T.Vector3();
   for (let i = 0; i < sourceCount; ++i) {
@@ -91,6 +91,20 @@ export function tailorUniform(geo, sourceCount, T, skeleton) {
     let light = 1;
     if ((bone === 10 || bone === 17) && next === bone + 1) {
       suede(geo.attributes, i, skeleton?.boneInverses?.[next], local, next === 11);
+    }
+    if (bone === 18 || next === 18) {
+      // Fold the firing fingers towards the grip, leaving the wrist and
+      // cuff in their original frame. The packed mesh blends at the palm.
+      const frame = skeleton?.boneInverses?.[18];
+      if (!frame) continue;
+      local.fromBufferAttribute(position,i).applyMatrix4(frame);
+      const curl = ramp(.002,.065,local.y);
+      const reach = -.021 * curl;
+      const close = (.016-local.z) * .23 * curl;
+      const e = frame.elements;
+      local.fromBufferAttribute(position,i);
+      position.setXYZ(i, local.x + e[1]*reach + e[2]*close,
+        local.y + e[5]*reach + e[6]*close, local.z + e[9]*reach + e[10]*close);
     } else if ((bone >= 5 && bone <= 9 || bone >= 12 && bone <= 16) && next === bone + 1) {
       // Sleeve centre line in the source A-pose descends at 45 degrees.
       const along = (ax-y+1.373)*inv;
@@ -109,9 +123,9 @@ export function tailorUniform(geo, sourceCount, T, skeleton) {
         position.setXYZ(i,x+side*radial*.09,y+radial*.09,z*1.09);
         continue;
       }
-      let gain = 1.15 + .11*bell(along-.09,.09) + .17*bell(along-.32,.105);
+      let gain = 1.06 + .14*bell(along-.122,.088) + .057*bell(along-.32,.105);
       let offset = 0;
-      if (along < .411) {
+      if (along < .406) {
         const bend = along + .39*radial - .23*z + .008*side;
         const wrinkle = .006*fold(bend-.23,.02)
           + .009*fold(bend-.296,.016)
@@ -123,28 +137,31 @@ export function tailorUniform(geo, sourceCount, T, skeleton) {
           gain = 1.135;
           light = .84;
         }
-      } else if (along < .456) {
+      } else if (along < .461) {
         // Turn the cuff back over the bunched sleeve. The lining catches
         // more light and shows very little of the outside camouflage.
         gain = 1.22 + .052*bell(cuff-.45,.016) - .075*bell(cuff-.43,.007);
-        offset = slant;
+        offset = slant - .004;
         color.setXYZ(i,lining.r,lining.g,lining.b);
         aux2.setXYZ(i,.44,.15,0);
         light = .91 - .55*bell(cuff-.415,.006) - .39*bell(cuff-.432,.007);
       } else {
         gain = .97 + .08*bell(along-.485,.045);
         // Tuck the first row back under the roll, keeping the outer lip crisp.
-        offset = (-.013 + slant)*bell(along-.471,.007);
+        offset = (-.015 + slant)*bell(along-.471,.018);
         color.setXYZ(i,tan.r,tan.g,tan.b);
         aux2.setXYZ(i,.085,0,0);
         aux.setY(i,.66);
         light = .45 + .46*ramp(.472,.489,along) - .28*ramp(.53,.575,along);
       }
+      // Round the sleeve over the shoulder, flowing into the yoke.
+      offset += .045 * (1-ramp(.015,.155,along));
       const spread = (gain-1)*radial;
       position.setXYZ(i,x+side*(spread+offset)*inv,y+(spread-offset)*inv,z*gain);
       if (!cloth || patch) continue; // rigid sleeve insignia travel with the wider cut
       cut[i] = 1;
-    } else if (cloth && (bone >= 19 && bone <= 22 || bone >= 26 && bone <= 29)) {
+    } else if (cloth && (bone >= 19 && bone <= 22 || bone >= 26 && bone <= 29 ||
+                        bone === 0 && (next === 19 || next === 26))) {
       // The pant leg has continuous fabric coordinates measured down from
       // the waist, while the original side pouches have independent islands.
       if ((bone === 20 || bone === 27) && y + uv.getY(i) < 1) continue;
@@ -163,22 +180,30 @@ export function tailorUniform(geo, sourceCount, T, skeleton) {
         + .009*fold(y-.334+.58*u+.17*z,.021)
         + .010*fold(gather-.268,.017)
         + .008*fold(gather-.222,.013);
-      const blousing = .105*bell(y-.211,.041);
+      const blousing = .081*bell(y-.211,.041);
       // Fold along the boot rim. Leave room at the knee for the hard shell.
-      const freedom = 1 - ramp(.064,.095,Math.abs(u));
+      const freedom = 1 - ramp(.064,.095,u);
       const pocket = ramp(.64,.68,y) * ramp(.81,.77,y) * ramp(-.02,.04,u) * front;
-      const gain = (.112*thigh + .12*calf + blousing + wrinkle*(.39+.61*freedom)/.096)*(1-pocket);
+      const gain = (.098*thigh + .045*calf + blousing + wrinkle*(.39+.61*freedom)/.096)*(1-pocket);
       const clearance = 1-front*bell(y-.512,.083);
       const rise = ramp(.167,.205,y)*ramp(.95,.855,y);
-      position.setXYZ(i, x+side*u*gain*rise*freedom, y, z*(1+gain*rise*clearance*freedom-.052*pocket));
-      light += 24*wrinkle - .21*pocket - .20*bell(y-.178,.018) - .1*bell(y-.45,.018);
+      // Add fullness along the inseam, then roll the cuff onto the instep.
+      const inseam = ramp(.012,-.071,u)*bell(y-.806,.068);
+      const hem = ramp(.37,.175,y)*(.061 + .009*Math.sin(a+side));
+      const seat = (.055*ramp(.74,.91,y) - .18*ramp(.949,1.02,y))*ramp(.04,.09,u);
+      // Carry the inseam up to the waistband, with a shallow overlapping
+      // fly and tension folds fanning out across both legs.
+      const fly = ramp(.046,-.070,u)*ramp(.78,.895,y);
+      const crease = .005*fold(y-.942-.36*u,.016) + .005*fold(y-.891+.25*u,.018);
+      const stretch = .23*inseam + .28*fly + .074*ramp(.944,1.03,y);
+      const depth = z*(1+gain*rise*clearance*freedom-.052*pocket + stretch*front);
+      position.setXYZ(i, x+side*(u*(gain*rise*freedom + .13*inseam + seat) - .047*fly), y-hem,
+        depth - front*(crease + .016*fly*fly));
+      light += 24*wrinkle + 19*crease - .21*pocket - .20*bell(y-.178,.018) - .1*bell(y-.45,.018);
       cut[i] = 1;
     } else if (cloth && bone === 0 && next === 1) {
-      // Short diagonal tension lines under the belt, meeting at the fly.
-      position.setY(i, y + .029*ramp(.93,.835,y)*ramp(.093,.036,ax));
-      const crease = .007*fold(y-.952-.39*ax,.014) + .005*fold(y-.91+.24*ax,.019);
-      position.setZ(i,z + (crease - .009*bell(ax,.012))*ramp(0,-.095,z));
-      light -= 24*crease + .18*bell(ax,.012);
+      // Tuck the pelvis inside the legs so the two panels meet at the fly.
+      position.setZ(i, z*(1-.54*ramp(1.044,.958,y)*ramp(0,-.045,z)));
       cut[i] = 1;
     } else if (bone === 1 && next === 2) {
       // Fill the upper chest just under the edge of the carrier and armholes.

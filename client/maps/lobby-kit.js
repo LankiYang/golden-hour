@@ -1,6 +1,6 @@
 // Display-only tailoring. Dimensions follow the operator's millimetre bind
 // pose. All panels are skin-bound to the same joint as the supporting item.
-export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
+export function addKit({ pad, cord, paint, setJoint, surface, streams }) {
   const { canvas, olive, graphite, rubber, steel } = paint;
   const webbing = 0x605843, thread = 0x958469, shadow = 0x322f25;
   const shell = 0x514e40, leather = 0x292725;
@@ -10,37 +10,34 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
   function knee(x) {
     const arc = ([y, width, depth, turn], t) => {
       const u = 2*t - 1;
-      return [x + width*u, y - turn*u*u, -depth + u*u*width*width*.0067];
+      const arch = width*width*u*u;
+      return [x + 1.065*width*u, y - turn*u*u, -depth + arch*.0082];
     };
     surface([
-      [427,28,50,-6], [439,51,77,-3], [466,63,93,-1], [499,71,104,1],
-      [530,69,105,2], [558,64,99,6], [573,50,96,5], [585,29,83,4], [588,18,72,3],
-    ], 10, false, arc, shell, .78);
+      [421,31,53,-8], [444,52,68,-6], [469,60,78,-2], [499,65,86,1],
+      [530,65,86,2], [561,61,85,6], [578,51,82,6], [585,36,72,4],
+    ], 10, false, arc, shell, .84);
     surface([
-      [447,28,80,-6], [452,42,91,-6], [471,50,100,-4], [495,57,108,-1],
-      [520,58,111,0], [544,54,108,1], [561,45,103,4], [569,28,97,4],
-    ], 10, false, arc, graphite);
+      [435,28,65,-7], [442,43,70,-5], [468,48,81,-3], [496,52,89,-1],
+      [521,52,90,0], [550,49,88,1], [564,44,86,4], [574,31,82,4],
+    ], 10, false, arc, 0x322f27, .45);
     surface([
-      [455,32,88,-5], [459,38,97,-6], [475,45,104,-4], [498,51,112,-2],
-      [518,52,114,0], [540,49,112,1], [556,43,107,3], [563,28,99,4],
-    ], 10, false, arc, 0x4a473b, .09, {roughness:.65});
-    for (const [y, w, d] of [[488,35,109], [502,40,113], [516,40,114], [530,35,113]]) {
-      surface([[y-4,w-3,d-1,3],[y-1,w,d+2,3],[y+3,w-2,d+2,3],[y+5,w-4,d-1,3]],
-        6, false, arc, 0x555144, .08);
-    }
-    for (const sign of [-1,1]) {
-      cord([[x+sign*41,457,-73], [x+sign*58,481,-77], [x+sign*66,521,-78],
-        [x+sign*56,555,-80], [x+sign*39,576,-84]], 1.9, shadow);
+      [447,30,70,-5], [454,37,78,-5], [475,40,86,-4], [498,44,91,-2],
+      [518,44,92,0], [540,43,91,1], [556,42,88,3], [568,32,84,4],
+    ], 10, false, arc, 0x403e35, .25, {roughness:.8});
+    for (const [y, w, d] of [[484,32,89], [497,35,91], [510,36,92], [523,34,92], [536,31,91]]) {
+      surface([[y-4,w-3,d-1,3],[y-1,w,d+2,3],[y+2,w-2,d+2,3],[y+4,w-4,d-1,3]],
+        6, false, arc, 0x48463b, .2);
     }
   }
 
   // A bellows pocket is pulled flat at the sides and compressed by a flap.
   function cargo(s) {
     const drape = ([y,width,depth], t) => {
-      const u = 2*t - 1, a = .89*s + width*u;
+      const u = 2*t - 1, a = .925*s + .77*width*u;
       // Tuck each side into the thigh along the gusset seam.
-      depth += 9 - 34*Math.pow(u, 8);
-      const sag = 5*Math.cos(4*u) + 9*s*u;
+      depth -= 6 + 26*Math.pow(u, 8);
+      const sag = 3*Math.cos(4*u) + 6*s*u;
       const fold = Math.sin(8*u + y*.007)*Math.sin((y-664)*.029)*3;
       return [s*95 + (depth-6+fold)*Math.sin(a), y-sag, -(depth+fold)*Math.cos(a)];
     };
@@ -54,7 +51,7 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
         .map(row => drape(row,sign > 0 ? .97 : .03)), 2, shadow);
     }
     const [x,y,z] = drape([751,.7,121], .5);
-    pad(x,y,z,21,30,6,webbing,3,-s*.05,-s*.89,.03,.66);
+    pad(x,y,z,17,26,5,webbing,2,-s*.05,-s*.925,.03,.66);
   }
 
   // Reinforced cap and rolled seam across the toe box. The native boot
@@ -71,7 +68,7 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
     };
     surface([[6,51,151],[10,58,153],[23,58,155],[26,57,155],[31,53,150]],24,true,rand,
       0x1d1d1a,.06,{roughness:.8});
-    surface([[22,56,154],[25,59,156],[27,57,154]],24,true,rand,0x383732,.04);
+    surface([[22,56,154],[25,59,156],[27,57,154]],24,true,rand,0x272625,.04);
     // Bloused ankle and quarter-panel seam.
     surface([[122,41,39],[130,50,49],[143,51,50],[150,50,50],[163,54,52],[177,49,49]],
       16,true,([y,w,d],t) => [x+w*Math.cos(2*Math.PI*t),y+4*Math.sin(t*12),8+d*Math.sin(2*Math.PI*t)],
@@ -82,8 +79,8 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
       return [x + u*w, 25 + h*crown, z + 21*u*u];
     };
     surface([[-218,24,9],[-212,40,23],[-203,48,34],[-186,54,43],[-164,55,47],
-      [-158,54,44]], 12, false, toe, leather, .05, {roughness:.56});
-    surface([[-176,54,43],[-173,55,48],[-170,55,48],[-168,54,44]],12,false,toe,0x373531);
+      [-158,54,44]], 12, false, toe, leather, .05, {roughness:.7});
+    surface([[-176,54,43],[-173,55,48],[-170,55,48],[-168,54,44]],12,false,toe,0x272625);
     for (const s of [-1,1]) {
       cord([[x+50*s,32,-164],[x+46*s,58,-119],[x+41*s,76,-88],
         [x+35*s,100,-55],[x+36*s,137,-32]],3,leather);
@@ -92,18 +89,51 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
     }
   }
 
+  // The neck moves independently inside a sloping shoulder yoke.
+  const oval = ([y,w,d,z=0],t) => [w*Math.cos(2*Math.PI*t),y,z+d*Math.sin(2*Math.PI*t)];
+  setJoint(3);
+  const neck = streams.position.length;
+  surface([[1464,89,83,-12],[1500,78,73,-8],[1530,67,64,-5],
+    [1562,60,60,-5],[1595,59,60,-6],[1630,63,65,-10]],32,true,([y,w,d,z],t) => {
+      const a = t*2*Math.PI, x = Math.cos(a);
+      const tendon = Math.exp(-(((Math.abs(x)-.54-(y-1540)*.004)/.155)**2));
+      return [w*x,y,z+(d+4*tendon)*Math.sin(a)];
+    },0x885b49,0,{roughness:.8,ao:.71});
+  // Dim the skin under the jaw and along both clavicles, also on mobile
+  // where the menu does not use shadow maps.
+  for (let i = neck; i < streams.position.length; i+=3) {
+    const y = streams.position[i+1];
+    const falloff = .53 + .48*Math.exp(-(((y-1.531)/.033)**2));
+    for (let j = i; j < i+3; j++) streams.color[j] *= falloff;
+  }
   setJoint(2);
+  surface([[1370,205,109],[1410,218,114],[1450,231,111],[1476,216,106],
+    [1504,190,100],[1526,141,95],[1547,84,85],[1550,58,64]],36,true,(row,t) => {
+      const v = oval(row,t);
+      const opening = Math.max(0, -Math.sin(t*2*Math.PI))**5;
+      v[1] -= opening*Math.max(row[0]-1450,0)*.51;
+      return v;
+    },0x736a59,.98);
+  // Fold the stand collar back either side of the unfastened top button.
+  const collar = ([y,w,d,cut,drop],t) => {
+    const a = (1-2*t)*(Math.PI-cut);
+    return [w*Math.sin(a), y - drop*Math.max(0,-Math.cos(a)), d*Math.cos(a)];
+  };
+  const rows = [[1504,96,106,.045,16],[1524,105,110,.17,22],[1557,87,94,.49,33],
+    [1567,84,89,.58,34],[1568,79,85,.61,35],[1550,72,80,.57,32]];
+  surface(rows,36,false,collar,0x635d50,.7);
+  surface([[1464,95,112],[1491,88,106],[1502,80,97],[1505,74,90],[1502,68,72]],
+    28,true,oval,0x2c2924,.21);
+  for (const t of [0,1]) cord(rows.map(row=>collar(row,t)),2,shadow);
   cord([[-48,1530,-43],[-117,1493,-120],[-148,1380,-155],[-145,1300,-175]],5,rubber);
   for (const s of [-1,1]) {
-    add(new T.SphereGeometry(1,12,8).scale(74,62,68).rotateZ(-s*.32)
-      .translate(s*176,1474,0),0x8b806b,.99);
     // Shaped shoulder webbing with dark piping, a keeper and adjustment bar.
     const strap = ([x,y,z,w],t) => {
       const u = 2*t-1;
       return [s*x + w*u, y - 6*s*u, z + 4*u*u + 7*s*u];
     };
     const strapRows = [[131,1370,-167,24],[123,1410,-161,28],[117,1440,-149,28],
-      [107,1483,-123,32],[95,1518,-88,32],[92,1531,-37,32],[94,1535,6,31]];
+      [107,1483,-133,30],[104,1518,-106,30],[110,1531,-71,30],[127,1525,9,29],[127,1510,65,28]];
     surface(strapRows,6,false,strap,canvas,.48);
     for (const edge of [0,1]) cord(strapRows.map(r => strap(r,edge)),3,shadow);
     pad(121*s,1427,-155,57,37,15,graphite,6,-s*.18,s*.24,.38);
@@ -168,30 +198,51 @@ export function addKit({ T, pad, cord, add, paint, setJoint, surface }) {
 }
 
 export function fitKit(geo, sourceCount, T) {
-  const { position, skinIndex, color, aux, aux2 } = geo.attributes;
-  const tint = new T.Color();
-  for (let i = 0; i < sourceCount; i++) {
+  const { position, normal, skinIndex, color, aux, aux2 } = geo.attributes;
+  const tint = new T.Color(), n = new T.Vector3();
+  for (let i = 0; i < position.count; i++) {
     const bone = skinIndex.getX(i);
-    if ((bone === 21 || bone === 22 || bone === 28 || bone === 29) && aux2.getZ(i) > .9) {
+    if (bone < 3) {
+      // Fit the carrier and belt with the fatigues. Taper at the hips and
+      // neck, but keep rigid belt mounts straight all the way down the leg.
+      const y = position.getY(i);
+      const mount = bone === 0 && skinIndex.getY(i) === 0;
+      const hip = mount ? .74 : T.MathUtils.smoothstep(y, .88, 1.02);
+      const amount = hip * (1 - T.MathUtils.smoothstep(y, 1.45, 1.55));
+      const width = 1 + .136*amount, depth = 1 + .025*amount;
+      position.setX(i,position.getX(i)*width);
+      position.setZ(i,position.getZ(i)*depth);
+      n.fromBufferAttribute(normal,i);
+      n.set(n.x/width,n.y,n.z/depth).normalize();
+      normal.setXYZ(i,n.x,n.y,n.z);
+      continue;
+    }
+    if (i < sourceCount && (bone === 21 || bone === 22 || bone === 28 || bone === 29) && aux2.getZ(i) > .9) {
       // The original kneepad now serves as the backing of the new cap.
-      position.setZ(i,position.getZ(i)*.9);
+      position.setZ(i,position.getZ(i)*.815);
       color.setXYZ(i,.028,.025,.019);
       continue;
     }
     if (bone !== 24 && bone !== 31) continue;
     const y = position.getY(i), z = position.getZ(i);
-    if (y < .042 && z < -.165) {
+    // Fit native laces, tread, seam and toe cap on the same last.
+    const height = .91, length = z < -.07 ? .855 : 1;
+    let toe = -.07 + (z+.07)*length;
+    if (i < sourceCount && y <= .043 && z < -.165) {
       const edge = (Math.abs(position.getX(i))-.095)/.061;
-      position.setZ(i, z + .022*edge*edge*(-z-.165)/.055);
+      toe += z < -.211 && Math.abs(edge) < .2 ? .018 : .022*edge*edge*(-z-.165)/.055;
     }
-    if (y <= .043 && z < -.211 && Math.abs(Math.abs(position.getX(i))-.095)<.012) {
-      position.setZ(i,z+.018);
-    }
+    position.setY(i,y*height);
+    position.setZ(i,toe);
+    n.fromBufferAttribute(normal,i);
+    n.set(n.x,n.y/height,n.z/length).normalize();
+    normal.setXYZ(i,n.x,n.y,n.z);
+    if (i >= sourceCount) continue;
     const laces = aux.getY(i) > .75 && y > .07 && y < .21 && z < 0;
     const tread = y < .029;
-    tint.setHex(laces ? 0x504d40 : tread ? 0x18191a : 0x272725);
+    tint.setHex(laces ? 0x3d3a33 : tread ? 0x111214 : 0x1c1c1e);
     const light = .78 + .2*Math.sin(94*y + 36*z);
     color.setXYZ(i,tint.r*light,tint.g*light,tint.b*light);
-    aux.setY(i, tread || laces ? .85 : .75);
+    aux.setY(i, tread || laces ? .9 : .84);
   }
 }

@@ -78,3 +78,33 @@ test('lobby measures a newly mounted foregrip in weapon space before its first r
     checkArms(rig, [target, rig._gripR]);
   }
 });
+
+test('idle stance keeps the limb roots on the torso and the knees over planted feet', () => {
+  const rig = mannequin();
+  rig.gun = { id: 'ar' };
+  const idle = createIdlePose(rig, T);
+  const joint = n => new T.Vector3().fromArray(rig.joints, n * 3);
+  // Match the chest and pelvis frames used for skinning. The sleeve caps
+  // must still meet the yoke as the shoulders turn during breathing.
+  function checkPair(origin, up, first, halfSpan, rise) {
+    up.normalize();
+    const right = joint(first).sub(joint(first+3)).projectOnPlane(up).normalize();
+    const centre = origin.addScaledVector(up, rise);
+    for (let i = 0; i < 2; i++) {
+      const mount = centre.clone().addScaledVector(right, i ? -halfSpan : halfSpan);
+      assert.ok(mount.distanceTo(joint(first+3*i)) < .01, 'limb root within 10 mm of bind socket');
+    }
+  }
+  for (let step = 0; step <= 40; step++) {
+    idle(step * .25);
+    checkPair(joint(2), joint(1).sub(joint(2)), 4, .19, .14);
+    checkPair(joint(3), joint(2).sub(joint(3)), 10, .095, -.05);
+    assert.ok(joint(5).x - joint(8).x < .62, 'relaxed elbows stay tucked');
+    for (const hip of [10, 13]) {
+      const knee = joint(hip+1), ankle = joint(hip+2);
+      assert.ok(Math.abs(joint(hip).distanceTo(knee) - .44) < .005);
+      assert.ok(Math.abs(knee.distanceTo(ankle) - .42) < .005);
+      assert.ok(knee.z > ankle.z && Math.abs(knee.x) < Math.abs(ankle.x));
+    }
+  }
+});

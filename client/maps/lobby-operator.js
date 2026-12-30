@@ -204,26 +204,18 @@ function uniformGeometry(source, T, skeleton) {
   for (let i = 0; i < count; ++i) {
     const bone = skinIndex.getX(i), next = skinIndex.getY(i);
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    // Remove the field helmet and the underlying balaclava, including the
-    // blend from the neck to the original face. Keep radio and carrier parts.
-    const head = (bone === 4 && next !== 2) ||
-      (bone === 3 && next === 4 && y > 1.59);
+    // Replace the field helmet, balaclava and gaiter down to the collar.
+    // Keep the radio and carrier parts that share the upper joints.
+    const head = (bone === 4 && next !== 2) || (bone === 3 && next === 4);
+    const neck = bone === 2 && next === 3;
     const chest = bone === 2 || (bone === 4 && next === 2);
     const fabric = aux2.getY(i);
     shade.fromBufferAttribute(color, i);
     // The pocket UV islands each start at the hem. The trouser legs
     // unwrap down from the waist and have y + V near 1.034.
     const pocket = (bone === 20 || bone === 27) && y + uv.getY(i) < 1;
-    if (head || pocket) {
+    if (head || neck || pocket) {
       remove[i] = 1;
-    } else if (bone === 2 && next === 3 && fabric > .5) {
-      // A low folded gaiter leaves room for the jaw to turn.
-      position.setXYZ(i, x*.91, 1.496 + (y-1.5)*.62, z*.88);
-      shade.setHex(0x4b4638);
-      aux2.setXYZ(i, .36, .38, 0);
-    } else if ((bone === 3 && next === 4) || (bone === 2 && next === 3)) {
-      shade.setHex(0x895947);
-      aux2.setXYZ(i, .05, 0, 0);
     } else if (aux.getX(i) > 0) {
       shade.setHex(0x635943);
       aux.setX(i, 0);
