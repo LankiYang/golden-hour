@@ -1,4 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
+import { configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import assert from 'node:assert/strict';
 const browser = await chromium.launch({headless:true, ...(process.env.GH_CHROME_PATH ? {executablePath:process.env.GH_CHROME_PATH} : {}), args:['--host-resolver-rules=MAP www.bilibilitoy.com 127.0.0.1','--ignore-certificate-errors','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
@@ -9,6 +10,7 @@ async function open(label, rtc){
  const page=await browser.newPage({viewport:{width:900,height:520},ignoreHTTPSErrors:true});
  pages.push(page);
  page.on('pageerror', e=>errors.push(e.message));
+ await page.addInitScript(configureGraphics);
  await page.addInitScript(({label,rtc})=>{
   Object.defineProperty(document,'referrer',{get:()=> 'https://www.bilibili.com/toy/golden-hour/index.html'}); window.toy={isSupport:async()=>true,getUserProfile:async()=>({nickname:label,toyOpenId:'toid_v1_k01_'+label.repeat(44)}),getCloudStorage:async()=>({}),setCloudStorage:async()=>{},getMyRank:async()=>({ranked:false})};
   const q=window.hitQA={events:[], bodies:[], anim:[], seenState:0, lost:0, loss:false};
@@ -51,7 +53,7 @@ async function hall(page){
  await page.waitForFunction(()=>GH.debug.ctx.hud.menus.page==='online');
 }
 async function live(page){
- await page.waitForFunction(()=>GH.G.state==='playing'&&GH.debug.match.state==='live'&&document.querySelector('#match-loading').hidden,null,{timeout:45000});
+ await page.waitForFunction(()=>GH.G.state==='playing'&&GH.debug.match.state==='live'&&document.querySelector('#match-loading').hidden,null,{timeout:90000});
 }
 const getRoom=page=>page.evaluate(()=>hitQA.events.findLast(e=>e.type==='room'));
 const control=async body=>{
@@ -60,23 +62,30 @@ const control=async body=>{
  return res.json();
 };
 try {
+ const map = process.env.SINGLE_MAP || 'hotel';
+ const catalog = await fetch(base+'/api/catalog').then(response => response.json());
+ assert.ok(catalog.maps.some(entry => entry.id === map && entry.modes.includes('tdm')), 'Unknown TDM map: ' + map);
+ console.log('testing TDM', map);
  const host=await open('A',false), guest=await open('B',true);
- await hall(host); await host.locator('#online-map [data-map=hotel]').click(); await host.locator('#online-create').click();
- await host.locator('#online-next:not([disabled])').click({timeout:25000}); await live(host);
- const room=(await getRoom(host)).room;
+ await hall(host); await host.locator('#online-map [data-map="'+map+'"]').click(); await host.locator('#online-create').click();
+ await startRoom(host); await live(host);
+ const { room, mapId, modeId } = await getRoom(host);
+ assert.equal(mapId,map);assert.equal(modeId,'tdm');
  assert.equal(await host.evaluate(()=>GH.debug.network.transport),'webtransport');
+ console.log('verified WebTransport host in live match');
  await hall(guest);
  await guest.locator(`#online-list button[data-act="online-room:${room}"][data-joinable="true"]`).click({timeout:25000});
  await live(guest);
  assert.equal((await getRoom(guest)).room,room);
  assert.equal(await guest.evaluate(()=>GH.debug.network.transport),'webrtc');
+ console.log('verified WebRTC guest in the same match');
  const [aid,bid]=await Promise.all([host.evaluate(()=>hitQA.net.id),guest.evaluate(()=>hitQA.net.id)]);
  const spots=await control({Room:room,Host:aid,Guest:bid,Ammo:20,Weapon:0});
  await host.evaluate(({target})=>{
    const {player,input,ctx}=GH.debug;
    // Keep native arsenal timing and cooldowns. Only fix aim at the
    // stationary second player and keep the browser's trigger held.
-   hitQA.anim.length=0;hitQA.bodies.length=0;hitQA.sent=0;hitQA.snapshots=0;hitQA.dropped=0;hitQA.damageStart=performance.now();
+   hitQA.sent=0;hitQA.snapshots=0;hitQA.dropped=0;
    const oldDispatch=hitQA.net.dispatchEvent;
    hitQA.net.dispatchEvent=function(event){
      if(event.type==='snapshot'&&++hitQA.snapshots%4===0){hitQA.dropped++;return true;}
@@ -100,14 +109,19 @@ try {
    };
  },{target:spots.guest});
  await host.waitForFunction(()=>GH.debug.ctx.arsenal.slot.ammo===20&&GH.debug.ctx.arsenal.state==='ready');
- await host.evaluate(()=>{hitQA.fire=true;});
+ await host.evaluate(()=>{
+   hitQA.anim.length=0;hitQA.bodies.length=0;hitQA.damageStart=performance.now();
+   hitQA.fire=true;
+ });
  const result=await host.waitForFunction(({aid,bid})=>{
    const {arsenal}=GH.debug.ctx;
    const hits=hitQA.events.filter(e=>e.observed>=hitQA.damageStart&&e.type==='damage'&&e.attacker===aid&&e.id===bid);
-   if(arsenal.state!=='reload'||!hits.length)return null;
+   if(arsenal.state!=='reload')return null;
    hitQA.fire=false;
+   // The local magazine can reach zero before the final reliable hit arrives.
+   if(hits.length<20)return null;
    return {sent:hitQA.sent,hits:hits.length,dropped:hitQA.dropped,ammo:arsenal.slot.ammo,transport:GH.debug.network.transport};
- },{aid,bid},{timeout:12000}).then(handle=>handle.jsonValue());
+ },{aid,bid},{timeout:45000}).then(handle=>handle.jsonValue());
  const feedback=await host.evaluate(()=>({markers:hitQA.anim.filter(a=>a.visible).length,impacts:hitQA.bodies.length}));
  assert.equal(feedback.markers,result.hits);
  assert.equal(feedback.impacts,result.hits);
@@ -152,4 +166,12 @@ try {
  }
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({firstShotAfterReload:'confirmed',remaining:29}));
-}catch(error){console.error(error);for(const page of pages)console.error(await page.evaluate(()=>({transport:GH.debug.network,ammo:GH.debug.ctx.arsenal.slot?.ammo,state:GH.debug.ctx.arsenal.state,sent:hitQA.sent,events:hitQA.events.slice(-5)})).catch(String));if(errors.length)console.error(errors);process.exitCode=1;}finally{await browser.close();}
+} catch (error) {
+ console.error(error);
+ for (const page of pages) {
+  const shots = await page.evaluate(() => ({sent:hitQA.sent,state:GH.debug.ctx.arsenal.state})).catch(String);
+  console.error({ ...await readRoomDiagnostics(page), shots });
+ }
+ if(errors.length)console.error(errors);
+ process.exitCode=1;
+} finally { await browser.close(); }

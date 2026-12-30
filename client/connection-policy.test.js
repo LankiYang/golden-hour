@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { ReconnectPolicy, transportOrder } from "./connection-policy.js";
 import { loadApiConfig } from "./api-config.js";
 
-function clock() {
+function clock(now) {
   const queue = [], delays = [];
   const policy = new ReconnectPolicy({
+    now,
     schedule(fn, delay) { delays.push(delay); queue.push(fn); return fn; },
     cancel(fn) { queue.splice(queue.indexOf(fn), 1); },
   });
@@ -26,6 +27,27 @@ test("recover a disconnected room at most four times and stop immediately on a r
   await queue.shift()();
   assert.equal(errors.at(-1), "expired");
   assert.equal(queue.length, 0);
+});
+
+test("retry delays and handshakes share the same seat deadline, including a suspended tab", async () => {
+  let now = 0, starts = 0, failures = 0;
+  const { policy, queue } = clock(() => now);
+  const budget = policy.remainingMs;
+  assert.ok(budget + 6000 <= 20000);
+  const offline = async () => { starts++; now = budget - 500; throw Error("offline"); };
+  const failed = () => failures++;
+  policy.retry(offline, failed);
+  now = 500;
+  await queue.shift()();
+  assert.equal(failures, 1, "do not schedule the next 1s delay with only 500ms left");
+  assert.equal(queue.length, 0);
+
+  policy.reset();
+  policy.retry(offline, failed);
+  now += budget + 1;
+  await queue.shift()();
+  assert.equal(starts, 1, "a late callback must not start a stale handshake");
+  assert.equal(failures, 2);
 });
 
 test("leaving cancels both scheduled and already running recovery attempts", async () => {
@@ -50,6 +72,10 @@ test("prefer the last socket for resume, respect WebRTC preference and require a
   const browser = { WebTransport() {}, WebSocket() {}, RTCPeerConnection() {} };
   assert.deepEqual(transportOrder(config, false, null, browser), ["webtransport", "webrtc", "websocket"]);
   assert.deepEqual(transportOrder(config, true, "websocket", browser), ["websocket", "webtransport", "webrtc"]);
+  assert.deepEqual(transportOrder(config, true, "webrtc", browser), ["webrtc", "websocket", "webtransport"]);
+  assert.deepEqual(transportOrder(config, true, "webtransport", browser), ["webtransport", "websocket", "webrtc"]);
+  assert.deepEqual(transportOrder({ ...config }, true, "webrtc", browser), ["webrtc", "webtransport"]);
+  assert.deepEqual(transportOrder(config, true, "websocket", { WebSocket() {} }), ["websocket"]);
   config.preferredTransport = "webrtc";
   assert.deepEqual(transportOrder(config, false, null, browser), ["webrtc", "websocket"]);
   assert.deepEqual(transportOrder({ ...config }, false, null, browser), ["webrtc"]);

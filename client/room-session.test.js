@@ -16,7 +16,7 @@ function room(patch = {}) {
     modeAdapter: "testmode", room: "A", round: 1, players: [{ id: 4, team: 0 }], host: 4, phase: "lobby", ...patch };
 }
 registerMapScene("testmap", { prepare: context => context.engine.mount(context) });
-registerModeAdapter("testmode", { prepare: ({ engine }) => () => engine.log.push("dispose-mode") });
+registerModeAdapter("testmode", { prepare: context => context.engine.mountMode(context) });
 
 function fixture({ authorize, connect, mount, getMap, timeout = 500 } = {}) {
   const log = [], commands = [], frames = [], errors = [];
@@ -33,6 +33,7 @@ function fixture({ authorize, connect, mount, getMap, timeout = 500 } = {}) {
   const engine = {
     ctx: { settings: { primary: "ar" }, match: {} }, log,
     mount: mount || (() => { log.push("mount"); return () => log.push("dispose-scene"); }),
+    mountMode() { return () => log.push("dispose-mode"); },
     prepareDeployment() { this.deploymentRequested = true; }, cancelDeployment() { this.deploymentRequested = false; },
     enter() { this.active = true; }, exit() { this.active = false; log.push("exit"); },
     joinBuilds() {}, equipCommand() { return { type: "equip" }; }, loadoutCommand() { return { type: "equip" }; }, event() {},
@@ -118,6 +119,41 @@ test("rejoining waits for an old decoder's cleanup without applying its stale er
   await session.leave();
 });
 
+test("leaving during mode loading unwinds the map HUD before engine exit, even on immediate rejoin", async () => {
+  const mode = pending();
+  const { session, engine, log, errors } = fixture();
+  const native = () => "native";
+  let update = native, original;
+  engine.enter = () => {
+    original = update;
+    update = () => original();
+  };
+  engine.exit = () => { update = original; log.push("exit"); };
+  engine.mount = () => {
+    const online = update;
+    update = () => online();
+    return () => { update = online; log.push("dispose-scene"); };
+  };
+  const mountMode = engine.mountMode;
+  engine.mountMode = () => mode.promise;
+  const first = session.join("quick");
+  await tick();
+  await session.leave();
+  assert.deepEqual(log.slice(1), ["leave", "dispose-scene", "exit"]);
+  assert.equal(update, native);
+
+  mode.resolve(() => log.push("dispose-late-mode"));
+  await Promise.all([first, session.scene.mount]);
+  assert.deepEqual(log.slice(1), ["leave", "dispose-scene", "exit", "dispose-late-mode"]);
+  engine.mountMode = mountMode;
+  await session.join("quick");
+  assert.equal(session.phase, "joined");
+  assert.equal(update(), "native");
+  assert.deepEqual(errors, []);
+  await session.leave();
+  assert.equal(update, native);
+});
+
 test("host start, listed join, final settlement and terminal recovery respect the current session", async () => {
   const { session, log, net, commands, errors } = fixture();
   await session.join("create");
@@ -140,6 +176,56 @@ test("host start, listed join, final settlement and terminal recovery respect th
   await session.join("listed", "A", true);
   assert.deepEqual(log.find(x => x.room === "A"), { name: "test", room: "A", uid: "test-uid", sceneSync: true, primary: "ar" });
   assert.equal(session.engine.deploymentRequested, false);
+  await session.leave();
+});
+
+test("host start is disabled immediately on interruption and uses the resumed roster", async () => {
+  const { session, net, commands, engine } = fixture();
+  let enabled;
+  session.ui.render = () => { enabled = session.canStart; };
+  await session.join("create");
+  assert.equal(enabled, true);
+  for (const host of [3, 4]) {
+    net.writer = null;
+    net.dispatchEvent(new Event("interrupted"));
+    assert.equal(enabled, false);
+    net.writer = {};
+    session.event({ type: "welcome" });
+    session.event(room({ host }));
+    assert.equal(enabled, false);
+    session.start();
+    net.dispatchEvent(new Event("recovered"));
+    assert.equal(enabled, host === 4);
+    assert.equal(engine.deploymentRequested, undefined);
+    assert.deepEqual(commands, [{ type: "equip" }]);
+    session.start();
+  }
+  assert.deepEqual(commands, [{ type: "equip" }, { type: "start" }]);
+  await session.leave();
+});
+
+test("a scene finishing during recovery waits before sending the initial loadout", async () => {
+  const mount = pending();
+  const { session, net, commands } = fixture({ mount: () => mount.promise });
+  const joining = session.join("create");
+  await tick();
+  net.writer = null;
+  net.dispatchEvent(new Event("interrupted"));
+  mount.resolve();
+  await tick();
+  assert.equal(session.scene.ready, true);
+  assert.equal(session.phase, "joining");
+  assert.deepEqual(commands, []);
+  net.writer = {};
+  session.event(room());
+  net.dispatchEvent(new Event("recovered"));
+  await joining;
+  assert.equal(session.canStart, true);
+  assert.deepEqual(commands, [{ type: "equip" }]);
+  net.dispatchEvent(new Event("interrupted"));
+  await session.leave();
+  await session.join("create");
+  assert.equal(session.canStart, true);
   await session.leave();
 });
 

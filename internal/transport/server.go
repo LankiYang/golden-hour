@@ -52,6 +52,15 @@ type Server struct {
 }
 
 func New(hub *game.Hub, c Config) *Server {
+	assets, err := loadStatic(c.Root, hub.Catalog, c.Dev && !c.RequireUID)
+	if err != nil {
+		panic(fmt.Errorf("load game assets: %w", err))
+	}
+	return newServer(hub, c, assets)
+}
+
+// The static handler is immutable and independent of a match's connections.
+func newServer(hub *game.Hub, c Config, assets http.Handler) *Server {
 	s := &Server{Hub: hub, config: c, admission: newAdmissionControl()}
 	s.socketContext, s.closeSockets = context.WithCancel(context.Background())
 	s.rtc = newRTCServer(s)
@@ -117,10 +126,6 @@ func New(hub *game.Hub, c Config) *Server {
 	mux.HandleFunc("/api/admin/capabilities", s.admin(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, game.Event{"version": 1, "targets": []string{"uid", "ip"}, "dualMatch": "any", "persistent": hub.BansPersistent()})
 	}))
-	assets, err := loadStatic(c.Root, hub.Catalog, c.Dev && !c.RequireUID)
-	if err != nil {
-		panic(fmt.Errorf("load game assets: %w", err))
-	}
 	mux.Handle("/", assets)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -19,7 +19,7 @@ import (
 func TestCombatEvidenceRouteIsPrivate(t *testing.T) {
 	h := adminHub()
 	h.EnableCombatEvidence()
-	s := New(h, Config{Root: "../..", AdminToken: "test-secret", TLS: &tls.Config{}})
+	s := bundledServer(t, h, Config{AdminToken: "test-secret", TLS: &tls.Config{}})
 	uid := transportToyUID("v")
 	binding, err := h.Join(game.Hello{Create: true, Name: "Sample", UID: uid, SourceIP: "203.0.113.11"}, testTransportPeer{})
 	if err != nil {

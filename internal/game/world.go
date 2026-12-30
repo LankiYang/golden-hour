@@ -108,11 +108,29 @@ type World struct {
 // Queries reuse scratch stamps. Each live room owns these buffers;
 // callbacks passed to each must not issue a nested World query.
 
-func Hotel() *World {
-	data, err := assets.Maps.ReadFile("maps/hotel/2/world.json")
+// Legacy helpers and tests must select the same version as the catalog.
+func registeredMapJSON(id, file string) []byte {
+	registry, err := readRegistry(assets.Maps)
 	if err != nil {
 		panic(err)
 	}
+	if id == "" {
+		id = registry.DefaultMap
+	}
+	for _, ref := range registry.Maps {
+		if ref.ID == id && catalogID.MatchString(id) && catalogVersion.MatchString(ref.Version) {
+			data, err := assets.Maps.ReadFile("maps/" + id + "/" + ref.Version + "/" + file)
+			if err != nil {
+				panic(err)
+			}
+			return data
+		}
+	}
+	panic("missing bundled map: " + id)
+}
+
+func Hotel() *World {
+	data := registeredMapJSON("hotel", "world.json")
 	w := new(World)
 	if err := json.Unmarshal(data, w); err != nil {
 		panic(err)
@@ -501,13 +519,10 @@ type Spawn struct {
 	Role string  `json:"role,omitempty"`
 }
 
-var Spawns = hotelSpawns()
+var Spawns = defaultSpawns()
 
-func hotelSpawns() []Spawn {
-	data, err := assets.Maps.ReadFile("maps/hotel/2/gameplay.json")
-	if err != nil {
-		panic(err)
-	}
+func defaultSpawns() []Spawn {
+	data := registeredMapJSON("", "gameplay.json")
 	var gameplay mapGameplay
 	if err := json.Unmarshal(data, &gameplay); err != nil {
 		panic(err)

@@ -81,7 +81,7 @@ func TestAdmissionLimitsActiveIPConnectionsAndAttempts(t *testing.T) {
 
 func TestPrivatePerformanceReport(t *testing.T) {
 	h := adminHub()
-	s := New(h, Config{Root: "../..", AdminToken: "metrics-test", TLS: &tls.Config{}})
+	s := bundledServer(t, h, Config{AdminToken: "metrics-test", TLS: &tls.Config{}})
 	for _, auth := range []bool{false, true} {
 		req := httptest.NewRequest(http.MethodGet, "/api/admin/performance", nil)
 		if auth {

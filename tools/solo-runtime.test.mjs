@@ -34,7 +34,8 @@ test('solo mode catalog matches the browser binary, team size and infected settl
       void go.run(await WebAssembly.instantiate(module,go.importObject));
       assert.equal(ready.map.mapId,id);
       assert.equal(ready.map.version,version);
-      assert.deepEqual(ready.catalog.modes.map(m=>m.id),training.modes.map(m=>m.id).sort());
+      const supported = ready.catalog.maps.find(map => map.id === id).modes;
+      for (const entry of training.modes) assert.ok(supported.includes(entry.id), entry.id);
       const send = (kind,value) => globalThis.soloCommand(kind,JSON.stringify(value));
       send('join',{quick:true,name:'solo',modeId:mode.id,mapId:id,sceneSync:true,primary:'vector',
         weaponProtocol:WEAPON_PROTOCOL_LIMITS.length,shotAcks:true});
@@ -45,7 +46,12 @@ test('solo mode catalog matches the browser binary, team size and infected settl
       assert.equal(last.phase,'live');
       if (!training.cooperative) {
         assert.equal(last.players.length,10);
-        assert.equal(room.scoreLimit,180);
+        if (mode.id === 'hardpoint') assert.equal(room.scoreLimit,180);
+        const variant = registry.teamVariants?.find(v => v.id === mode.id);
+        if (variant) {
+          assert.equal(room.scoreLimit,variant.scoreLimit);
+          assert.equal(room.timeLimit,variant.timeLimit);
+        }
         assert.equal(infected,false);
         continue;
       }

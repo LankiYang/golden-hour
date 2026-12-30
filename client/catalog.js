@@ -25,7 +25,10 @@ function validateCatalog(value) {
   const modes = value.modes.filter((mode) => mode && ID.test(mode.id || "") &&
     typeof mode.name === "string" && mode.name && typeof mode.clientAdapter === "string" &&
     ID.test(mode.clientAdapter));
-  if (maps.length !== value.maps.length || modes.length !== value.modes.length ||
+  const modeIDs = new Set(modes.map(mode => mode.id));
+  if (new Set(maps.map(map => map.id)).size !== maps.length || modeIDs.size !== modes.length ||
+      maps.some(map => new Set(map.modes).size !== map.modes.length || map.modes.some(id => !modeIDs.has(id))) ||
+      maps.length !== value.maps.length || modes.length !== value.modes.length ||
       !maps.some((map) => map.id === value.defaultMap && map.modes.includes(value.defaultMode)) ||
       !modes.some((mode) => mode.id === value.defaultMode))
     throw Error("服务器地图与模式目录不完整。");

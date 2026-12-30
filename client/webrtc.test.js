@@ -167,6 +167,57 @@ test("WebTransport remains preferred when healthy", async t => {
   assert.equal(peers.length, 0);
 });
 
+test("a resumed RTC welcome without snapshots switches to an approved socket with the original seat", async t => {
+  const { peers, transports } = fixture(t);
+  const approved = await loadApiConfig(undefined, location.href, async () => ({
+    ok: true, json: async () => ({ ...config, websocket: true }),
+  }));
+  const requests = [];
+  class Socket extends EventTarget {
+    static OPEN = 1;
+    static CLOSING = 2;
+    constructor(url, protocol) {
+      super();
+      Object.assign(this, { url, protocol, bufferedAmount: 0, readyState: Socket.OPEN });
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(data) {
+      const command = JSON.parse(data);
+      const message = data => this.dispatchEvent(new MessageEvent("message", { data }));
+      if (command.type === "leave") return message('{"type":"left"}\n');
+      requests.push(command);
+      message('{"type":"welcome","id":17,"room":"RTC12345","resume":"rtc-resume"}\n');
+      const state = new Uint8Array(88);
+      state.set([0x48, 0x47, 1, 2, 1]);
+      state[13] = 1;
+      state[24] = 17;
+      message(state.buffer);
+    }
+    close() { this.readyState = 3; }
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: Socket });
+  t.after(() => original ? Object.defineProperty(globalThis, "WebSocket", original) : delete globalThis.WebSocket);
+  const connection = new Connection({ snapshotTimeoutMs: 20 });
+  await connection.connect(hello, approved);
+  assert.equal(connection.metrics.transport, "webrtc");
+  const retries = [];
+  connection.recovery.schedule = fn => { retries.push(fn); return fn; };
+  connection.fail(connection.generation);
+  await retries.shift()();
+  assert.equal(connection.metrics.transport, "websocket");
+  assert.equal(connection.metrics.snapshots, 1);
+  assert.equal(connection.recovery.attempt, 0);
+  assert.equal(transports.length, 1, "resume should skip the previously failed WT path");
+  assert.equal(peers.length, 2);
+  assert.ok(peers.every(peer => peer.didClose));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].room, "RTC12345");
+  assert.equal(requests[0].resume, "rtc-resume");
+  assert.equal(requests[0].create, false);
+  await connection.leave();
+});
+
 test("a canceled WT attempt cannot replace a newer RTC connection", async t => {
   const { peers } = fixture(t);
   let fail;
@@ -184,6 +235,18 @@ test("a canceled WT attempt cannot replace a newer RTC connection", async t => {
   assert.equal(connection.metrics.transport, "webrtc");
   assert.equal(connection.id, 17);
   await connection.leave();
+});
+
+test("leaving at the fallback boundary cannot open a new peer", async t => {
+  const { peers } = fixture(t);
+  const connection = new Connection();
+  connection.addEventListener("status", ({ detail }) => {
+    if (detail === "正在切换备用连接…") void connection.leave();
+  });
+  await assert.rejects(connection.connect(hello, config), /取消/);
+  assert.equal(peers.length, 0);
+  assert.equal(connection.transport, null);
+  assert.equal(connection.recovery.timer, null);
 });
 
 test("Toy RTC uses its approved API backend even from a versioned iframe path", async t => {

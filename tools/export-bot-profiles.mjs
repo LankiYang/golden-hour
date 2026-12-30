@@ -1,6 +1,7 @@
 // Export the native bot's data and execute its unchanged aiming block to make
 // reference trajectories for the Go port. Does not patch the renderer.
 import fs from "node:fs";
+import { botWeaponStats } from "./weapon-source/balance.mjs";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
 const root = new URL("../", import.meta.url);
@@ -21,8 +22,7 @@ const difficulties = literal(/Ag=(\{.*?\}),_s=/g);
 const defaultDifficulty = [...source.matchAll(/difficulty:"([a-z]+)",primary:/g)];
 if (defaultDifficulty.length !== 1) throw Error("Missing native default difficulty");
 const profiles = { schema: 1, source: hash, defaultDifficulty: defaultDifficulty[0][1], difficulties,
-  weapons: Object.fromEntries(Object.entries(weapons).map(([id, w]) => [id,
-    Object.fromEntries(["id", "auto", "rpm", "dmg", "range", "head", "mag", "pellets", "hip"].map(key => [key, w[key]]))])),
+  weapons: Object.fromEntries(Object.entries(weapons).map(([id, w]) => [id, botWeaponStats(w)])),
 };
 fs.writeFileSync(new URL("internal/game/bot_profiles.json", root), JSON.stringify(profiles, null, 2) + "\n");
 const begin = "let O=!1;if(u){this.seen+=t";

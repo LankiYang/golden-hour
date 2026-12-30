@@ -292,3 +292,12 @@ test("round HUD uses mode capabilities and the player's actual keyboard mapping"
   assert.equal(roundRules({}, modeAdapter("zombies")).finalKill, false);
   assert.equal(roundRules({}, modeAdapter("defusal")).matchFinished({ modeState: { matchFinished: false } }), false);
 });
+
+test("duplicate adapters cannot replace a live mode or map", () => {
+  const replacement = { async prepare() {} };
+  const scene = mapSceneAdapter("hotel"), mode = modeAdapter("teams");
+  assert.throws(() => registerMapScene("hotel", replacement), /重复/);
+  assert.throws(() => registerModeAdapter("teams", replacement), /重复/);
+  assert.equal(mapSceneAdapter("hotel"), scene);
+  assert.equal(modeAdapter("teams"), mode);
+});

@@ -63,7 +63,7 @@ func roomSummary(r *Room) (RoomSummary, bool) {
 			}
 		}
 	}
-	summary.Joinable = connected && summary.Humans < summary.Capacity && joinablePhase(r.Phase)
+	summary.Joinable = connected && summary.Humans < summary.Capacity && r.acceptsJoin()
 	return summary, connected
 }
 

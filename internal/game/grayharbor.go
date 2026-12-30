@@ -80,7 +80,7 @@ func NewLocalHub(root string) (*Hub, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	catalog, err := bundledCatalog(Hotel(), maps, modes)
+	catalog, err := bundledCatalog(nil, maps, modes)
 	if err != nil {
 		return nil, err
 	}

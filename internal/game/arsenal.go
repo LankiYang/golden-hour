@@ -20,12 +20,7 @@ type attachmentChoices struct {
 }
 
 type extendedWeaponSpec struct {
-	baseMobility float64
-	baseADSMove  float64
-	baseADSTime  float64
-	hipMin       float64
 	hipBloom     float64
-	adsPrecision float64
 	extMagID     string
 	extMag       int
 	extReserve   int
@@ -38,29 +33,25 @@ type extendedWeaponSpec struct {
 
 var extendedSpecs = map[string]extendedWeaponSpec{
 	"acr": {
-		baseMobility: .93, baseADSMove: .85, baseADSTime: .24,
-		hipMin: 1.4, hipBloom: 2.1, adsPrecision: .04,
+		hipBloom: 2.1,
 		extMagID: "acr45", extMag: 45, extReserve: 180, extReloadMul: 1.15,
 		fastMagID: "acrfast", fastReload: .78,
 		quietID: "acrquiet", quietRange: .92,
 	},
 	"vector": {
-		baseMobility: 1.03, baseADSMove: .96, baseADSTime: .16,
-		hipMin: 1.0, hipBloom: 1.8, adsPrecision: .08,
+		hipBloom: 1.8,
 		extMagID: "vec40", extMag: 40, extReserve: 200, extReloadMul: 1.18,
 		fastMagID: "vecfast", fastReload: .76,
 		quietID: "vecquiet", quietRange: .90,
 	},
 	"scar": {
-		baseMobility: .86, baseADSMove: .74, baseADSTime: .27,
-		hipMin: 1.8, hipBloom: 2.6, adsPrecision: .045,
+		hipBloom: 2.6,
 		extMagID: "scar30", extMag: 30, extReserve: 120, extReloadMul: 1.16,
 		fastMagID: "scarfast", fastReload: .78,
 		quietID: "scarquiet", quietRange: .92,
 	},
 	"mk14": {
-		baseMobility: .83, baseADSMove: .70, baseADSTime: .29,
-		hipMin: 2.2, hipBloom: 2.8, adsPrecision: .025,
+		hipBloom: 2.8,
 		extMagID: "mk1430", extMag: 30, extReserve: 120, extReloadMul: 1.16,
 		fastMagID: "mk14fast", fastReload: .78,
 		quietID: "mk14quiet", quietRange: .92,
@@ -186,7 +177,7 @@ func (p *Player) extendedWeapon(w Weapon) Weapon {
 
 func (p *Player) extendedMovement() (float64, float64) {
 	w := Weapons[p.Weapon]
-	spec, ok := extendedSpecs[w.ID]
+	_, ok := extendedSpecs[w.ID]
 	if !ok {
 		if p.WeaponBuilds[w.ID].Stock == "light" {
 			return 1.03, 1.12
@@ -194,7 +185,8 @@ func (p *Player) extendedMovement() (float64, float64) {
 		return 1, 1
 	}
 	b := p.extendedBuild(w.ID)
-	mobility, adsMove := spec.baseMobility, spec.baseADSMove
+	base := weaponCatalog[p.Weapon]
+	mobility, adsMove := base.mobility, base.adsMove
 	switch b.Optic {
 	case "acrprism":
 		adsMove *= .92
@@ -227,13 +219,13 @@ func (p *Player) extendedMovement() (float64, float64) {
 
 func (p *Player) updateExtendedAim(buttons uint8) {
 	w := Weapons[p.Weapon]
-	spec, ok := extendedSpecs[w.ID]
+	_, ok := extendedSpecs[w.ID]
 	if !ok {
 		p.ExtendedADS = 0
 		return
 	}
 	b := p.extendedBuild(w.ID)
-	adsTime := spec.baseADSTime
+	adsTime := weaponCatalog[p.Weapon].adsTime
 	switch b.Optic {
 	case "acrreflex", "mk14prism":
 		adsTime *= .96
@@ -300,7 +292,8 @@ func (p *Player) extendedSpread(now float64) float64 {
 		return 0
 	}
 	b := p.extendedBuild(w.ID)
-	hip := spec.hipMin
+	base := weaponCatalog[p.Weapon]
+	hip := base.hipMin
 	if b.Underbarrel == "veclaser" {
 		hip *= .74
 	}
@@ -319,7 +312,7 @@ func (p *Player) extendedSpread(now float64) float64 {
 	}
 	spread = math.Min(spread, 10)
 	ads := p.ExtendedADS * p.ExtendedADS * (3 - 2*p.ExtendedADS)
-	precision := spec.adsPrecision
+	precision := base.adsPrecision
 	if !p.Motion.Ground {
 		precision += .55
 	}

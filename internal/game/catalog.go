@@ -7,6 +7,8 @@ import (
 	"math"
 	"regexp"
 	"sort"
+
+	"github.com/LankiYang/golden-hour/assets"
 )
 
 var catalogID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -27,6 +29,9 @@ type MapDefinition struct {
 	Spawns      []Spawn
 	Sites       map[string][][][5]float64
 	Anchors     map[string][]Vec
+	// nil retains automatic compatibility for legacy and local maps.
+	AllowedModes []string
+	hardpoints   []hardpointHill
 }
 
 type MapEnvironment struct {
@@ -139,10 +144,13 @@ func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defa
 			return nil, fmt.Errorf("duplicate map %q", definition.ID)
 		}
 		definition.Spawns = append([]Spawn(nil), definition.Spawns...)
+		if definition.AllowedModes != nil {
+			definition.AllowedModes = append([]string{}, definition.AllowedModes...)
+		}
 		c.maps[definition.ID] = definition
 	}
 	for _, registration := range modes {
-		if !catalogID.MatchString(registration.Info.ID) || registration.Info.Name == "" || registration.Info.ClientAdapter == "" || registration.New == nil {
+		if !catalogID.MatchString(registration.Info.ID) || registration.Info.Name == "" || !catalogID.MatchString(registration.Info.ClientAdapter) || registration.New == nil {
 			return nil, fmt.Errorf("invalid mode definition %q", registration.Info.ID)
 		}
 		if _, exists := c.modes[registration.Info.ID]; exists {
@@ -153,7 +161,7 @@ func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defa
 			return nil, fmt.Errorf("mode factory %q returned a mismatched runtime", registration.Info.ID)
 		}
 		rules := runtime.Rules()
-		if rules.Capacity < 1 || rules.Capacity > 10 || rules.TeamCount < 1 || rules.TeamCount > 2 || rules.TeamSize < 1 || rules.TeamCount*rules.TeamSize > rules.Capacity || rules.TimeLimit <= 0 || rules.ScoreLimit < 0 {
+		if rules.Capacity < 1 || rules.Capacity > 10 || rules.TeamCount < 1 || rules.TeamCount > 2 || rules.TeamSize < 1 || rules.TeamCount*rules.TeamSize > rules.Capacity || !finite(rules.TimeLimit) || rules.TimeLimit <= 0 || rules.ScoreLimit < 0 || !finite(rules.ResultSeconds) || rules.ResultSeconds < 0 {
 			return nil, fmt.Errorf("mode %q has invalid rules", registration.Info.ID)
 		}
 		c.modes[registration.Info.ID] = registration
@@ -166,9 +174,22 @@ func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defa
 	}
 	for mapID, definition := range c.maps {
 		c.compatible[mapID] = make(map[string]bool)
-		for modeID, registration := range c.modes {
-			if registration.New().ValidateMap(definition) == nil {
+		if definition.AllowedModes != nil {
+			for _, modeID := range definition.AllowedModes {
+				registration, ok := c.modes[modeID]
+				if !ok || c.compatible[mapID][modeID] {
+					return nil, fmt.Errorf("map %q has unknown or duplicate mode %q", mapID, modeID)
+				}
+				if err := registration.New().ValidateMap(definition); err != nil {
+					return nil, fmt.Errorf("map %q cannot host %q: %w", mapID, modeID, err)
+				}
 				c.compatible[mapID][modeID] = true
+			}
+		} else {
+			for modeID, registration := range c.modes {
+				if registration.New().ValidateMap(definition) == nil {
+					c.compatible[mapID][modeID] = true
+				}
 			}
 		}
 		if len(c.compatible[mapID]) == 0 {
@@ -335,23 +356,31 @@ func DefaultCatalog(world *World) *Catalog {
 }
 
 func bundledCatalog(world *World, extraMaps []MapDefinition, extraModes []ModeRegistration) (*Catalog, error) {
-	definitions, defaultMap, defaultMode, err := LoadBundledMaps()
+	registry, err := readRegistry(assets.Maps)
+	if err != nil {
+		return nil, err
+	}
+	definitions, defaultMap, defaultMode, err := loadRegisteredMaps(assets.Maps, registry)
 	if err != nil {
 		return nil, err
 	}
 	for i := range definitions {
-		if definitions[i].ID == "hotel" {
+		if world != nil && definitions[i].ID == "hotel" {
 			definitions[i].World = world
 		}
 	}
-	return NewCatalog(append(definitions, extraMaps...), append(teamModes(), extraModes...), defaultMap, defaultMode)
+	return NewCatalog(append(definitions, extraMaps...), append(registry.teamModes(), extraModes...), defaultMap, defaultMode)
 }
 
-func teamModes() []ModeRegistration {
-	return []ModeRegistration{
+func (registry mapRegistry) teamModes() []ModeRegistration {
+	modes := []ModeRegistration{
 		{Info: (TeamDeathmatch{}).Info(), New: func() ModeRuntime { return TeamDeathmatch{} }},
 		{Info: (*hardpoint).Info(nil), New: func() ModeRuntime { return &hardpoint{} }},
 	}
+	for _, variant := range registry.TeamVariants {
+		modes = append(modes, ModeRegistration{Info: variant.Info(), New: func() ModeRuntime { return variant }})
+	}
+	return modes
 }
 
 type TeamDeathmatch struct{}

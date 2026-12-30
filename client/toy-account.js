@@ -395,12 +395,14 @@ export class ToyAccount extends EventTarget {
     });
   }
   flush() {
-    if (this._flushRequest) return this._flushRequest;
+    // Only adjacent requests cover the same records. A later settlement
+    // must wait for any kills or progress queued during the previous save.
+    if (this._flushRequest?.tail === this._queue) return this._flushRequest.promise;
     if (Date.now() < this._retryAfter) return Promise.resolve(this.state);
     if (this.state.status !== "ready") return Promise.resolve(this.state);
     const identity = this._identity;
-    this._flushRequest = this._enqueue(async () => {
-      if (this._identity !== identity) return this.state;
+    const promise = this._enqueue(async () => {
+      if (this._identity !== identity || Date.now() < this._retryAfter) return this.state;
       if (!this._writable) {
         this._change({ sync: "readonly", message: "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
         return this.state;
@@ -463,8 +465,11 @@ export class ToyAccount extends EventTarget {
         this._showCounts({ sync: "error", message: errorText(stage, error) });
       }
       return this.state;
-    }).finally(() => { this._flushRequest = null; });
-    return this._flushRequest;
+    }).finally(() => {
+      if (this._flushRequest?.promise === promise) this._flushRequest = null;
+    });
+    this._flushRequest = { tail: this._queue, promise };
+    return promise;
   }
   ranks({ refresh = false } = {}) {
     if (!refresh && this._rankCache) return Promise.resolve(this._rankCache);

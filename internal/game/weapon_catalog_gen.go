@@ -5,17 +5,30 @@ package game
 var weaponProtocolLimits = [...]int{4, 6, 10}
 
 var weaponCatalog = [...]weaponRegistration{
-	0: {"ar", "hotel-carbine.glb", "weaponBuilds"},
-	1: {"smg", "", "weaponBuilds"},
-	2: {"shotgun", "", "weaponBuilds"},
-	3: {"pistol", "", "weaponBuilds"},
-	4: {"m200", "m200.glb", "m200Build"},
-	5: {"rpk", "rpk.glb", "rpkBuild"},
-	6: {"acr", "acr.glb", "weaponBuilds"},
-	7: {"vector", "vector.glb", "weaponBuilds"},
-	8: {"scar", "scar.glb", "weaponBuilds"},
-	9: {"mk14", "mk14.glb", "weaponBuilds"},
+	0: {"ar", "hotel-carbine.glb", "weaponBuilds", 0.22, 0.98, 0.95, 1.5, 5.2, 0.05, 17},
+	1: {"smg", "", "weaponBuilds", 0.17, 1.06, 1.12, 1.1, 4, 0.09, 11},
+	2: {"shotgun", "", "weaponBuilds", 0.24, 0.98, 1, 2.7, 3.6, 2.1, 6},
+	3: {"pistol", "", "weaponBuilds", 0.13, 1.08, 1.2, 1.3, 3.6, 0.12, 17},
+	4: {"m200", "m200.glb", "m200Build", 0.42, 0.78, 0.62, 3.2, 6.5, 0.1, 35},
+	5: {"rpk", "rpk.glb", "rpkBuild", 0.31, 0.8, 0.66, 2, 5, 0.1, 18},
+	6: {"acr", "acr.glb", "weaponBuilds", 0.24, 0.93, 0.85, 1.4, 4.8, 0.04, 22},
+	7: {"vector", "vector.glb", "weaponBuilds", 0.16, 1.03, 0.96, 1, 3.6, 0.08, 9},
+	8: {"scar", "scar.glb", "weaponBuilds", 0.27, 0.86, 0.74, 1.8, 5.4, 0.045, 25},
+	9: {"mk14", "mk14.glb", "weaponBuilds", 0.29, 0.83, 0.7, 2.2, 5.8, 0.025, 30},
 }
+
+var Weapons = registerWeapons([]Weapon{
+	{ID: "ar", Damage: 30, MinDamage: 22, FalloffStart: 22, FalloffEnd: 48, Head: 1.68, Range: 140, Interval: 60.0 / 700, Reload: 2.1, Mag: 30, Reserve: 150, Pellets: 1, Spread: 0},
+	{ID: "smg", Damage: 27, MinDamage: 16, FalloffStart: 13, FalloffEnd: 34, Head: 1.45, Range: 140, Interval: 60.0 / 780, Reload: 1.7, Mag: 32, Reserve: 160, Pellets: 1, Spread: 0},
+	{ID: "shotgun", Damage: 22, MinDamage: 7, FalloffStart: 7, FalloffEnd: 19, Head: 1.2, Range: 45, Interval: 60.0 / 75, Reload: 2.4, Mag: 6, Reserve: 30, Pellets: 8, Spread: 0.045},
+	{ID: "pistol", Damage: 36, MinDamage: 22, FalloffStart: 12, FalloffEnd: 32, Head: 1.6, Range: 100, Interval: 60.0 / 380, Reload: 1.3, Mag: 15, Reserve: 75, Pellets: 1, Spread: 0},
+	{ID: "m200", Damage: 110, MinDamage: 100, FalloffStart: 70, FalloffEnd: 180, Head: 2.25, Range: 180, Interval: 60.0 / 38, Reload: 2.8, Mag: 5, Reserve: 25, Pellets: 1, Spread: 0},
+	{ID: "rpk", Damage: 30, MinDamage: 24, FalloffStart: 26, FalloffEnd: 54, Head: 1.5, Range: 140, Interval: 60.0 / 600, Reload: 3.2, Mag: 40, Reserve: 120, Pellets: 1, Spread: 0},
+	{ID: "acr", Damage: 27, MinDamage: 23, FalloffStart: 28, FalloffEnd: 56, Head: 1.55, Range: 145, Interval: 60.0 / 680, Reload: 2.2, Mag: 30, Reserve: 150, Pellets: 1, Spread: 0},
+	{ID: "vector", Damage: 21, MinDamage: 12, FalloffStart: 10, FalloffEnd: 28, Head: 1.4, Range: 140, Interval: 60.0 / 1140, Reload: 1.85, Mag: 25, Reserve: 150, Pellets: 1, Spread: 0},
+	{ID: "scar", Damage: 36, MinDamage: 27, FalloffStart: 24, FalloffEnd: 52, Head: 1.55, Range: 155, Interval: 60.0 / 520, Reload: 2.5, Mag: 20, Reserve: 100, Pellets: 1, Spread: 0},
+	{ID: "mk14", Damage: 46, MinDamage: 37, FalloffStart: 36, FalloffEnd: 68, Head: 1.8, Range: 175, Interval: 60.0 / 340, Reload: 2.6, Mag: 20, Reserve: 100, Pellets: 1, Spread: 0},
+})
 
 var buildChoices = map[string]attachmentChoices{
 	"ar": {[]string{"reflex", "irons", "holo", "prism"}, []string{"none", "suppressor", "comp", "brake"}, []string{"none", "vgrip", "angled", "laser"}, []string{"std", "ext", "fast"}, []string{"std", "light", "heavy"}},

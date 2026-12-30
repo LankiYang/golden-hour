@@ -57,7 +57,7 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 	if err := hub.LoadBans(path); err != nil {
 		t.Fatal(err)
 	}
-	s := New(hub, Config{Addr: addr, PublicURL: origin, Root: "../..", CertHash: hash, Dev: true,
+	s := bundledServer(t, hub, Config{Addr: addr, PublicURL: origin, CertHash: hash, Dev: true,
 		TLS:        &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
 		AdminToken: "local-test", Origins: []string{origin}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
 	ctx, cancel := context.WithCancel(context.Background())

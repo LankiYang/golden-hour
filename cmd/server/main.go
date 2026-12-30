@@ -128,7 +128,7 @@ func main() {
 	} else if dev && !*requireUID {
 		hub, err = game.NewLocalHub(abs)
 	} else {
-		hub = game.NewHub(game.Hotel())
+		hub, err = game.NewBundledHub()
 	}
 	if err != nil {
 		log.Fatal(err)

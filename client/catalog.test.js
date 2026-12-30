@@ -50,3 +50,12 @@ test("map geometry is versioned, validated and requested from the approved backe
   assert.throws(() => validateMapData({ ...map, colliders: [{ min: [-10000, -1, -10000], max: [10000, 0, 10000], noMove: false, noRay: false }] }, 'warehouse', 'v2'), /网格/);
   await assert.rejects(loadMapData("https://api.test/path", "https://toy.test/play", "warehouse", "v2", async () => ({ ok: true })), /完整的 Origin/);
 });
+
+test("catalog rejects ambiguous identities and dangling map-to-mode links", () => {
+  for (const key of ["maps", "modes"]) {
+    assert.throws(() => validateCatalog({ ...catalog, [key]: [...catalog[key], catalog[key][0]] }), /不完整/);
+  }
+  for (const modes of [["tdm", "tdm"], ["tdm", "not-registered"]]) {
+    assert.throws(() => validateCatalog({ ...catalog, maps: [{ ...catalog.maps[0], modes }] }), /不完整/);
+  }
+});

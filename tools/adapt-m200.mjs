@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { rendererWeapons } from './weapon-source/balance.mjs';
 import { pathToFileURL } from 'node:url';
 
 export const marker = '/* golden-hour-m200-v1 */';
@@ -53,7 +54,7 @@ function adaptAttachmentOptions(source) {
   return source;
 }
 
-const rifle = 'Ya.m200={id:"m200",name:"M200 INTERVENTION",cls:"SNIPER RIFLE",auto:!1,rpm:38,dmg:[110,100],range:[70,180],head:2.25,mag:5,reserve:25,adsTime:.43,zoom:3,sprintOut:.28,hip:[3.2,6.5],ads:.1,pellets:1,recoil:{v:5.8,h:1.4,rec:3.5,climb:.65,first:1.8,punch:3},kick:5.2,mobility:.78,adsMove:.62,casing:0,flash:1.1,shake:.5,impulse:9};';
+const rifle = rendererWeapons.m200;
 
 function adaptSniperGameplay(source) {
   source = source.replace('m200Art:{camo:xl,project:Rc,build:Zi}', 'm200Art:{camo:xl,project:Rc,build:Zi,stats:Dg}');
@@ -88,9 +89,7 @@ function preserveLegacyObsidian(source) {
 
 export function adaptM200(source) {
   if (source.includes(marker)) {
-    const withoutMarker = adaptSniperGameplay(preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source)))).replace(marker + '\n', '');
-    const prefix = withoutMarker.match(/^(?:\/\* golden-hour-[^*]+\*\/\n)+/);
-    return prefix ? prefix[0] + marker + '\n' + withoutMarker.slice(prefix[0].length) : marker + '\n' + withoutMarker;
+    return adaptSniperGameplay(preserveLegacyObsidian(adaptAttachmentOptions(adaptModelOptions(source))));
   }
   const patches = [
     [',rZ=new Set(', `;${rifle}var rZ=new Set(`],

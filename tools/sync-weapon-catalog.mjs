@@ -1,17 +1,43 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { ATTACHMENT_SLOTS, WEAPON_ATTACHMENT_CHOICES, WEAPON_BY_ID, WEAPON_IDS, WEAPON_PROTOCOL_LIMITS } from "../client/weapon-catalog.js";
+import { balance } from "./weapon-source/balance.mjs";
 
 const target = new URL("../internal/game/weapon_catalog_gen.go", import.meta.url);
 
+export function validateBalance(entries, catalog = WEAPON_BY_ID) {
+  if (Object.keys(entries).length !== Object.keys(catalog).length)
+    throw Error("Weapon balance and catalog have different lengths");
+  for (const [id, item] of Object.entries(catalog)) {
+    const { stats: s, reach, reload, spread, botDistance } = entries[id] ?? {};
+    if (!s || s.id !== id || s.name !== item.name || s.impulse !== item.impulse)
+      throw Error("Weapon balance metadata mismatch: " + id);
+    const pair = v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
+    if (!pair(s.dmg) || !pair(s.range) || s.dmg[0] < s.dmg[1] || s.dmg[1] <= 0 ||
+        s.range[0] < 0 || s.range[1] <= s.range[0] || s.range[1] > reach ||
+        !pair(s.hip) || s.hip[0] < 0 || s.hip[0] > s.hip[1] || !Number.isFinite(s.ads) || s.ads < 0 ||
+        botDistance > reach || ![s.rpm, s.head, s.adsTime, s.mobility, s.adsMove, reach, reload, botDistance].every(n => Number.isFinite(n) && n > 0) ||
+        !Number.isFinite(spread) || spread < 0 ||
+        !Number.isSafeInteger(s.pellets) || s.pellets < 1 || s.pellets > 255 ||
+        ![s.mag, s.reserve].every(n => Number.isSafeInteger(n) && n > 0 && n <= 65535))
+      throw Error("Invalid weapon balance: " + id);
+  }
+}
+
 function renderCatalog() {
+  validateBalance(balance);
+  const weapons = WEAPON_IDS.map(id => {
+    const {stats: s, reach, reload, spread} = balance[id];
+    return `\t{ID: "${id}", Damage: ${s.dmg[0]}, MinDamage: ${s.dmg[1]}, FalloffStart: ${s.range[0]}, FalloffEnd: ${s.range[1]}, Head: ${s.head}, Range: ${reach}, Interval: 60.0 / ${s.rpm}, Reload: ${reload}, Mag: ${s.mag}, Reserve: ${s.reserve}, Pellets: ${s.pellets}, Spread: ${spread}},`;
+  });
   const rows = WEAPON_IDS.map((id, slot) => {
     const { model, build } = WEAPON_BY_ID[id];
-    return `\t${slot}: {"${id}", "${model?.file ?? ""}", "${build?.field ?? ""}"},`;
+    const { stats: s, botDistance } = balance[id];
+    return `\t${slot}: {"${id}", "${model?.file ?? ""}", "${build?.field ?? ""}", ${s.adsTime}, ${s.mobility}, ${s.adsMove}, ${s.hip[0]}, ${s.hip[1]}, ${s.ads}, ${botDistance}},`;
   });
   const choices = WEAPON_IDS.flatMap(id => {
     const slots = WEAPON_ATTACHMENT_CHOICES[id];
-    if (!slots) return [];
+    if (!slots) throw Error("Missing attachment choices for " + id);
     const channel = WEAPON_BY_ID[id].build?.field;
     if (!channel) throw Error("Missing attachment channel for " + id);
     const fields = ATTACHMENT_SLOTS.map(slot => {
@@ -29,6 +55,10 @@ var weaponProtocolLimits = [...]int{${WEAPON_PROTOCOL_LIMITS.join(", ")}}
 var weaponCatalog = [...]weaponRegistration{
 ${rows.join("\n")}
 }
+
+var Weapons = registerWeapons([]Weapon{
+${weapons.join("\n")}
+})
 
 var buildChoices = map[string]attachmentChoices{
 ${choices.join("\n")}

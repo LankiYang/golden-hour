@@ -359,12 +359,12 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
     visible("online-next", !active && isHost);
     $("online-next").querySelector("b").textContent = room.phase === "over" ? "再来一局" : "开始对局";
     $("online-next").querySelector("em").textContent = coop ? "房主开始 · 进入行动 ›" : "房主开战 · 空位人机补齐 ›";
-    $("online-next").disabled = busy || !session.scene.ready || !net.writer;
+    $("online-next").disabled = !session.canStart;
     visible("online-resume", active);
     for (const [index, id] of ["online-team-a", "online-team-b"].entries()) {
       const team = teams[index];
       visible(id, !coop && !!team);
-      $(id).disabled = active;
+      $(id).disabled = active || busy || session.recovering;
       if (team) $(id).textContent = `加入${team.name}`;
     }
     visible("online-result", room.phase === "over");
@@ -377,6 +377,7 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
             ? "任务完成 · 胜利"
             : "任务结束 · 再战",
       );
+    if (session.recovering) return status("连接中断，正在恢复…");
     status(
       coop ? active ? "行动进行中。" : isHost ? "准备好后，点击开始对局。" : "等待房主开始对局。" : active
         ? "战场持续运行，空位由人机补齐。"

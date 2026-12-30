@@ -226,16 +226,23 @@ export class Connection extends EventTarget {
     for (const [index, kind] of kinds.entries()) {
       const attempt = this.generation + 1;
       const joining = this.hello?.resume && index ? this.hello : hello;
+      // Share one recovery window across delays, retries and fallback paths.
+      const timeoutMs = recovering
+        ? Math.min(this.connectTimeoutMs, this.recovery.remainingMs / (kinds.length - index))
+        : this.connectTimeoutMs;
+      if (timeoutMs <= 0) throw Error("恢复连接超时，请重新加入房间。");
       try {
-        await this.connectAttempt(joining, config, kind);
+        await this.connectAttempt(joining, config, kind, { recovering, timeoutMs });
         return;
       } catch (error) {
         if (index === kinds.length - 1 || this.generation !== attempt + 1 || error.application || this.intentional) throw error;
         this.emit("status", "正在切换备用连接…");
+        // Status listeners can synchronously leave or start a different join.
+        if (this.intentional || this.generation !== attempt + 1) throw Error("连接已取消。");
       }
     }
   }
-  async connectAttempt(hello, config, kind) {
+  async connectAttempt(hello, config, kind, { recovering = false, timeoutMs = this.connectTimeoutMs } = {}) {
     clearInterval(this.watchdog);
     this.sendQueue.abort.abort();
     this.connectAbort?.abort();
@@ -256,11 +263,12 @@ export class Connection extends EventTarget {
         },
       ];
     }
-    let wt;
+    let wt, snapshotTimer;
     const current = () => {
-      if (generation !== this.generation) throw Error("连接已取消。");
+      if (generation !== this.generation || controller.signal.aborted) throw Error("连接已取消。");
     };
     try {
+      current();
       if (kind === "webrtc") wt = new RTCTransport(config.rtc);
       else if (kind === "websocket") wt = new SocketTransport(socketURL(config));
       else wt = new WebTransport(config.url, options);
@@ -288,7 +296,28 @@ export class Connection extends EventTarget {
         this.sendChain = Promise.resolve();
         this.sendQueue = { count: 0, bytes: 0, abort: new AbortController() };
         const accepted = new Promise((resolve, reject) => {
-          this.handshake = { generation, resolve, reject };
+          // A scene-synced lobby also needs the current host and phase. The
+          // reliable room event and the first local snapshot can race.
+          let needRoom = recovering && hello.sceneSync;
+          let needSnapshot = recovering;
+          const handshake = this.handshake = {
+            generation, reject, welcomed: false,
+            welcome: () => {
+              if (handshake.welcomed) return;
+              handshake.welcomed = true;
+              if (!recovering) return resolve();
+              snapshotTimer = setTimeout(() => reject(Error("等待恢复房间状态超时。")), this.snapshotTimeoutMs);
+            },
+            room: () => {
+              if (!handshake.welcomed) return;
+              needRoom = false;
+              if (!needSnapshot) resolve();
+            },
+            snapshot: () => {
+              needSnapshot = false;
+              if (!needRoom) resolve();
+            },
+          };
         });
         accepted.catch(() => {});
         this.readEvents(stream.readable, generation);
@@ -296,10 +325,10 @@ export class Connection extends EventTarget {
         this.emit("status", "正在加入房间…");
         await this.send({ ...this.hello, type: "hello", cosmeticDatagrams: true, shotAcks: true, compactSnapshots: config.compactSnapshots === true });
         await accepted;
-        current();
-      }, this.connectTimeoutMs, "连接超时，请稍后重试。", controller.signal);
+      }, timeoutMs, "连接超时，请稍后重试。", controller.signal);
+      current();
       this.handshake = null;
-      this.recovery.reset();
+      if (recovering) this.recovery.reset();
       this.metrics.transport = kind;
       this.lastSnapshotAt = performance.now();
       this.watchdog = setInterval(() => {
@@ -309,6 +338,7 @@ export class Connection extends EventTarget {
       }, Math.min(1000, this.snapshotTimeoutMs));
       this.watchdog.unref?.();
       this.emit("status", "已连接");
+      if (recovering && generation === this.generation && !this.intentional) this.emit("recovered");
       wt.closed.then(
         () => this.closed(generation),
         () => this.closed(generation),
@@ -322,11 +352,14 @@ export class Connection extends EventTarget {
         this.handshake = null;
         this.writer = null;
         this.datagrams = null;
+        this.inputFlight = null;
         this.transport = null;
         this.sendChain = Promise.resolve();
       }
       try { wt?.close(); } catch {}
       throw error;
+    } finally {
+      clearTimeout(snapshotTimer);
     }
   }
   send(message) {
@@ -372,7 +405,10 @@ export class Connection extends EventTarget {
   async input(input) {
     if (!this.datagrams) return;
     if (this.inputFlight) {
-      this.metrics.inputDropped++;
+      // Hold only the newest intent. A pause may be the last input for a
+      // long time, so it must not be discarded behind a pending movement.
+      if (this.inputFlight.next) this.metrics.inputDropped++;
+      this.inputFlight.next = input;
       return;
     }
     const flight = { writer: this.datagrams, generation: this.generation };
@@ -393,7 +429,11 @@ export class Connection extends EventTarget {
       if (flight.generation === this.generation && flight.writer === this.datagrams)
         this.fail(flight.generation);
     } finally {
-      if (this.inputFlight === flight) this.inputFlight = null;
+      if (this.inputFlight === flight) {
+        this.inputFlight = null;
+        if (flight.next && flight.generation === this.generation && flight.writer === this.datagrams)
+          void this.input(flight.next);
+      }
     }
   }
   async readEvents(readable, generation) {
@@ -424,9 +464,10 @@ export class Connection extends EventTarget {
             };
             this.id = e.id;
             this.latestTick = 0;
-            this.handshake?.resolve();
+            this.handshake?.welcome();
           }
-          if (e.type === "error" && this.handshake?.generation === generation) {
+          if (e.type === "room" && e.room === this.hello.room) this.handshake?.room();
+          if (e.type === "error" && this.handshake?.generation === generation && !this.handshake.welcomed) {
             const error = Error(e.message);
             error.application = true;
             this.handshake.reject(error);
@@ -461,6 +502,13 @@ export class Connection extends EventTarget {
         }
         const snapshot = decodeSnapshot(value);
         if (snapshot && snapshot.tick > this.latestTick) {
+          // State datagrams can race ahead of the welcome on the reliable
+          // stream. Never let an old seat or a spectator-only frame mark
+          // the new connection healthy or advance its tick.
+          if (this.handshake && !this.handshake.welcomed) continue;
+          const local = snapshot.players.find(p => p.id === this.id);
+          if (!local) continue;
+          this.handshake?.snapshot();
           if (this.latestTick) this.metrics.snapshotGaps += Math.max(0, Math.floor((snapshot.tick - this.latestTick) / 2) - 1);
           this.lastSnapshotAt = performance.now();
           this.metrics.snapshotAgeMs = 0;
@@ -471,8 +519,7 @@ export class Connection extends EventTarget {
             this.metrics.compactSnapshots++;
             this.metrics.snapshotBytesSaved += 24 + 68 * header[13] + 14 * header[23] - header.byteLength;
           }
-          this.metrics.ack =
-            snapshot.players.find((p) => p.id === this.id)?.ack || 0;
+          this.metrics.ack = local.ack;
           this.latestTick = snapshot.tick;
           this.emit("snapshot", snapshot);
         }
@@ -517,6 +564,8 @@ export class Connection extends EventTarget {
   }
   async leave() {
     this.intentional = true;
+    this.inputFlight = null;
+    this.datagrams = null;
     this.recovery.reset();
     this.connectAbort?.abort();
     clearInterval(this.watchdog);

@@ -288,14 +288,79 @@ test("records arriving during an in-flight flush survive for the next explicit f
   const firstFlush = ledger.flush();
   await entered.promise;
   const nextRecord = ledger.record("training", 3);
-  const coalesced = ledger.flush();
   release.resolve();
-  await Promise.all([firstFlush, nextRecord, coalesced]);
+  await Promise.all([firstFlush, nextRecord]);
   assert.equal(ledger.state.total, 5);
+  assert.equal(ledger.state.sync, "pending");
+  assert.equal(toy.user("first").score, 2);
   service.beforeWrite = null;
   await ledger.flush();
   assert.equal(toy.user("first").score, 5);
   assert.equal(toy.calls.scores.at(-1).score, 5);
+});
+
+test("a second flush covers kills and XP queued during an upload, coalescing only adjacent requests", async () => {
+  const toy = platform(), service = toy.sdk(), ledger = account(service);
+  await ledger.authorize();
+  await ledger.record("online", 1);
+  const entered = deferred(), release = deferred();
+  service.beforeWrite = async () => { entered.resolve(); await release.promise; };
+  const first = ledger.flush();
+  await entered.promise;
+  assert.equal(ledger.flush(), first);
+  const kill = ledger.record("online", 1);
+  const award = ledger.recordProgress({ ...emptyProfile(), xp: 800, matches: 1 });
+  const second = ledger.flush();
+  assert.equal(ledger.flush(), second);
+  release.resolve();
+  await first;
+  assert.equal(ledger.flush(), second, "completion of the first upload must not clear the queued flush");
+  await second;
+  assert.equal(await kill, true);
+  assert.equal(await award, true);
+  assert.equal(ledger.state.sync, "synced");
+  assert.deepEqual(toy.calls.scores.map(entry => entry.score), [1, 2]);
+  const fresh = account(toy.sdk());
+  await fresh.authorize();
+  assert.equal(fresh.state.total, 2);
+  assert.equal(fresh.state.progress.xp, 800);
+});
+
+test("a queued flush respects a rate limit returned by the previous upload", async () => {
+  const toy = platform(), ledger = account(toy.sdk());
+  await ledger.authorize();
+  await ledger.record("online", 1);
+  toy.faults.write = { code: 307044 };
+  const first = ledger.flush();
+  const kill = ledger.record("training", 3);
+  const second = ledger.flush();
+  await Promise.all([first, kill, second]);
+  assert.equal(toy.calls.writes.length, 1);
+  assert.equal(ledger.state.total, 4);
+  assert.equal(ledger.state.sync, "pending");
+  assert.equal(toy.calls.scores.length, 0);
+});
+
+test("an account change during confirmation invalidates queued records and their flush", async () => {
+  const toy = platform(), service = toy.sdk("A"), ledger = account(service);
+  await ledger.authorize();
+  await ledger.record("online", 1);
+  const read = service.getCloudStorage;
+  service.getCloudStorage = async () => {
+    if (toy.calls.writes.length) service.id = "B";
+    return read();
+  };
+  const first = ledger.flush();
+  const kill = ledger.record("training", 3);
+  const second = ledger.flush();
+  await Promise.all([first, second]);
+  assert.equal(await kill, false);
+  assert.equal(ledger.onlineIdentityKey, null);
+  assert.equal(toy.calls.writes.length, 1);
+  assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+  await ledger.authorize();
+  assert.equal(ledger.onlineIdentityKey, "B");
+  assert.equal(ledger.state.total, 0);
 });
 
 test("failed cloud writes retain durable pending counts for an explicit retry or page reload", async () => {

@@ -10,15 +10,18 @@ import (
 )
 
 type mapRegistry struct {
-	Schema      int      `json:"schema"`
-	DefaultMap  string   `json:"defaultMap"`
-	DefaultMode string   `json:"defaultMode"`
-	Maps        []mapRef `json:"maps"`
+	Schema       int           `json:"schema"`
+	DefaultMap   string        `json:"defaultMap"`
+	DefaultMode  string        `json:"defaultMode"`
+	Maps         []mapRef      `json:"maps"`
+	TeamVariants []teamVariant `json:"teamVariants"`
 }
 
 type mapRef struct {
-	ID      string `json:"id"`
-	Version string `json:"version"`
+	ID         string       `json:"id"`
+	Version    string       `json:"version"`
+	Modes      []string     `json:"modes"`
+	Hardpoints []hillConfig `json:"hardpoints"`
 }
 
 type mapManifest struct {
@@ -54,19 +57,27 @@ func LoadBundledMaps() ([]MapDefinition, string, string, error) {
 }
 
 func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
+	registry, err := readRegistry(fsys)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return loadRegisteredMaps(fsys, registry)
+}
+
+func readRegistry(fsys fs.FS) (mapRegistry, error) {
 	registryJSON, err := fs.ReadFile(fsys, "maps/catalog.json")
 	if err != nil {
-		return nil, "", "", fmt.Errorf("read map registry: %w", err)
+		return mapRegistry{}, fmt.Errorf("read map registry: %w", err)
 	}
 	var registry mapRegistry
 	if err := json.Unmarshal(registryJSON, &registry); err != nil {
-		return nil, "", "", fmt.Errorf("decode map registry: %w", err)
+		return mapRegistry{}, fmt.Errorf("decode map registry: %w", err)
 	}
 	if registry.Schema != 1 || !catalogID.MatchString(registry.DefaultMap) || !catalogID.MatchString(registry.DefaultMode) || len(registry.Maps) == 0 {
-		return nil, "", "", fmt.Errorf("invalid map registry")
+		return mapRegistry{}, fmt.Errorf("invalid map registry")
 	}
 
-	return loadRegisteredMaps(fsys, registry)
+	return registry, nil
 }
 
 func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, string, string, error) {
@@ -129,6 +140,10 @@ func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, stri
 		definition.SceneBytes = manifest.SceneBytes
 		definition.Environment = manifest.Environment
 		definition.Sites = gameplay.Sites
+		definition.AllowedModes = ref.Modes
+		if err := definition.configureHills(ref.Hardpoints); err != nil {
+			return nil, "", "", fmt.Errorf("map %q: %w", ref.ID, err)
+		}
 		if err := validateMapDefinition(definition); err != nil {
 			return nil, "", "", err
 		}

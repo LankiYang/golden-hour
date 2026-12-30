@@ -2,7 +2,7 @@
 GO ?= go
 
 run:
-	$(GO) run ./cmd/server
+	./scripts/dev.sh
 
 build:
 	mkdir -p bin
