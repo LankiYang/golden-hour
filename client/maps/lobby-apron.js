@@ -11,16 +11,27 @@ export function preloadApron() {
   return plate;
 }
 
-function skylight(T, stage) {
-  stage.add(new T.HemisphereLight(0xc4dfff, 0x8f93a4, 1.5));
+function skylight(T, stage, castShadows) {
+  stage.add(new T.HemisphereLight(0xd5e1ff, 0x929bb9, 1.86));
   function sun(tint, strength, x, y, z) {
     const light = new T.DirectionalLight(tint, strength);
     light.position.set(x, y, z);
     stage.add(light);
+    return light;
   }
-  sun(0xffebd0, 4.25, -3, 4, 3);
-  sun(0xffaa5d, 7.8, -4, 1.7, -4);
-  sun(0xa6d4ff, 5, 3, 2.7, -2.7);
+  const key = sun(0xffead8, 3.75, -3.6, 5.9, 2.35);
+  key.target.position.y = 1;
+  stage.add(key.target);
+  key.castShadow = castShadows;
+  Object.assign(key.shadow.camera, {left: -1.04, right: 1.04, bottom: -1.04, top: 1.04, near: 4, far: 9});
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.normalBias = .003;
+  key.shadow.bias = -.00035;
+  key.shadow.radius = 2.5;
+  key.shadow.intensity = .78;
+  sun(0xffbf81, 5.3, -3, 2.1, -4.3);
+  sun(0xc3dcff, 5.7, 3, 2.7, -3.0);
 }
 
 // Stacked, ribbed transport cases. The entire consignment shares one draw
@@ -118,8 +129,8 @@ function shadows(T) {
   }
   patch(0, .13, .6, .37, 0, .72);
   for (const s of [-1,1]) {
-    patch(s*.20, .05+s*.062, .135, .265, -.29*s, 1);
-    patch(s*.20+.26, .19+s*.062, .52, .125, .46, .56);
+    patch(s*.204, .05+s*.051, .136, .257, -.29*s, 1);
+    patch(s*.204+.26, .19+s*.051, .52, .125, .46, .56);
     patch(s*1.1, -.28, .91, .59, 0, .96);
     patch(s*.93, -.07, .75, .34, 0, .85);
   }
@@ -133,8 +144,8 @@ function shadows(T) {
   return plane;
 }
 
-export function installApron(T, stage) {
-  skylight(T, stage);
+export function installApron(T, stage, castShadows) {
+  skylight(T, stage, castShadows);
   stage.add(freight(T), shadows(T));
   stage.background = new T.Color(0x627488);
   let aspect = 16 / 9, texture;

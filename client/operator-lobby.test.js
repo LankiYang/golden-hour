@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { frameOperator, lobbyLoadout } from './maps/operator-lobby.js';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { decodeOperators, restoreOperator } from './startup-geometry.js';
+import { dressOperator } from './maps/lobby-operator.js';
+import { frameOperator, lobbyLoadout, renderLobbyStage } from './maps/operator-lobby.js';
 
 test('operator replaces placeholder and follows the saved build on return without rebuilding every frame', () => {
   const readyWorldModels = new Set();
@@ -63,10 +67,17 @@ test('the lobby clones the detailed factory carbine while retaining grips and cu
   assert.ok(rig.gun.root.getObjectByName('world'));
   gh.lobbyCarbine = new T.Group();
   gh.lobbyCarbine.name = 'detail';
+  const original = new T.MeshStandardMaterial({color: 0x9b988e, roughness: .27});
+  gh.lobbyCarbine.add(new T.Mesh(new T.BoxGeometry(), original));
   sync(true);
   assert.ok(rig.gun.root.getObjectByName('grip'));
   assert.ok(rig.gun.root.getObjectByName('detail'));
   assert.equal(gh.lobbyCarbine.parent, null);
+  const rifle = rig.gun.root.getObjectByName('detail').children[0];
+  assert.notEqual(rifle.material, original);
+  assert.equal(original.roughness, .27);
+  assert.equal(original.color.getHex(), 0x9b988e);
+  assert.ok(rifle.castShadow && rifle.receiveShadow);
   assert.equal(rig.gun.root.getObjectByName('world'), undefined);
   stock.underbarrel = 'vgrip';
   menus._refreshMain();
@@ -93,4 +104,58 @@ test('landscape frames the entire operator and portrait keeps the visor and rifl
   assert.ok(project(0, 1.82, .12).y < .4);
   assert.ok(project(.43, 1.06, .35).y > -.36);
   assert.ok(project(-.48, 1.25, .3).x > -.9);
+});
+
+test('lobby shadows restore the renderer even if the frame is interrupted', () => {
+  const settings = {enabled: false, type: T.BasicShadowMap, autoUpdate: false, needsUpdate: true};
+  const renderer = {
+    shadowMap: {...settings},
+    render() {
+      assert.equal(this.shadowMap.enabled, true);
+      assert.equal(this.shadowMap.type, T.PCFShadowMap);
+      this.shadowMap.needsUpdate = false;
+      throw new Error('interrupted');
+    },
+  };
+  assert.throws(() => renderLobbyStage(renderer, {}, {}, true, T), /interrupted/);
+  assert.deepEqual(renderer.shadowMap, settings);
+  renderer.render = () => assert.deepEqual(renderer.shadowMap, settings);
+  renderLobbyStage(renderer, {}, {}, false, T);
+});
+
+test('display tailoring is a single skinned mesh and leaves the downloaded team buffers intact', () => {
+  const hash = data => createHash('sha256').update(data).digest('hex');
+  const bytes = readFileSync(new URL('../assets/operators.bin', import.meta.url));
+  const source = hash(readFileSync(new URL('../dist/game.js', import.meta.url)));
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const teams = decodeOperators(buffer, source);
+  for (const team of teams) {
+    const geometry = restoreOperator(team, () => new T.BufferGeometry(), (...args) => new T.BufferAttribute(...args));
+    const skeleton = {bones: Array(34)};
+    const material = new T.MeshStandardMaterial();
+    const body = {geometry, material, skeleton};
+    dressOperator({body}, T);
+    assert.notEqual(body.geometry, geometry);
+    assert.notEqual(body.material, material);
+    assert.equal(body.skeleton, skeleton);
+    assert.equal(body.geometry.groups.length, 0);
+    const {position, aux, skinIndex, skinWeight} = body.geometry.attributes;
+    assert.ok(body.geometry.index.array instanceof Uint16Array);
+    assert.ok(body.geometry.index.array.every(i => i < position.count));
+    for (const attribute of Object.values(body.geometry.attributes)) {
+      assert.equal(attribute.count, position.count);
+      assert.ok(attribute.array.every(Number.isFinite));
+    }
+    const lenses = new Set();
+    for (let i = geometry.attributes.position.count; i < position.count; i++) {
+      assert.ok(skinIndex.getX(i) < skeleton.bones.length);
+      assert.equal(skinWeight.getX(i), 1);
+      if (aux.getX(i) > 1) {
+        assert.equal(skinIndex.getX(i), 4);
+        lenses.add(Math.sign(position.getX(i)));
+      }
+    }
+    assert.ok(lenses.has(-1) && lenses.has(1));
+  }
+  assert.equal(hash(new Uint8Array(buffer)), hash(bytes));
 });

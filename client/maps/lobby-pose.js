@@ -11,14 +11,14 @@ export function createIdlePose(rig, T) {
   const palmAxis = new T.Vector3(0, 0, 1);
   const gripL = new T.Vector3(), gripR = new T.Vector3();
   const left = new T.Quaternion(), right = new T.Quaternion();
-  let previousGun;
+  let previousGun, extension;
 
   // Keep hand targets in the weapon frame. Custom world models have a
   // single fore-end socket even when the furniture moves along the rail.
   function fitGrips(gun) {
     gripR.copy(rig._gripR);
     gripL.copy(rig._gripL);
-    right.setFromAxisAngle(palmAxis, -.45).premultiply(rig._gripRq);
+    right.setFromAxisAngle(palmAxis, -.58).premultiply(rig._gripRq);
     left.setFromAxisAngle(palmAxis, -.5).premultiply(rig._gripLq);
     const mount = gun.build?.underbarrel ?? (gun.id === 'vector' ? 'vecvgrip' : '');
     const vertical = mount.endsWith('vgrip');
@@ -49,7 +49,7 @@ export function createIdlePose(rig, T) {
     const reach = Math.max(.001, axis.length());
     axis.normalize();
     const along = Math.min(upper, (upper * upper - lower * lower + reach * reach) / (2 * reach));
-    pole.set(i ? -1.2 : .455, i ? -.67 : -1, -.16);
+    pole.set(i ? -.845 : .34, i ? -.65 : -1, i ? .26 : .125);
     pole.addScaledVector(axis, -pole.dot(axis)).normalize();
     elbow.copy(shoulder).addScaledVector(axis, along)
       .addScaledVector(pole, Math.sqrt(Math.max(0, upper * upper - along * along)));
@@ -70,35 +70,49 @@ export function createIdlePose(rig, T) {
   for (let i = 0; i < 2; i++) {
     const side = i ? -1 : 1;
     hints.footF[i].set(i ? -.26 : .32, 0, 1).normalize();
-    joint(10 + i * 3, -.012 + side * .096, .933, -side * .014);
-    joint(11 + i * 3, -.01 + side * .145, .506, .102 + side * .037);
-    joint(12 + i * 3, side * .177, .095, side * .062);
+    joint(10 + i * 3, .007 + side * .102, .933, -side * .014);
+    joint(11 + i * 3, .002 + side * .151, .506, .052 + side * .046);
+    joint(12 + i * 3, side * .191, .095, side * .051);
   }
 
   return elapsed => {
     const breath = Math.sin(elapsed * 1.7);
     const sway = Math.sin(elapsed * .65);
     const lift = .005 * breath;
-    const shift = .011 * sway;
-    const yaw = .16 + .022 * sway;
-    joint(0, shift + .013, 1.656 + lift, .063);
-    joint(1, shift, 1.517 + lift, .027);
-    joint(2, shift - .005, 1.318 + lift, .011);
-    joint(3, -.012, .984, 0);
-    hints.headFwd.set(.123 + .079 * sway, -.072 + .014 * breath, 1).normalize();
-    hints.headUp.set(-.087, 1, 0);
+    const shift = .007 * sway;
+    const yaw = .085 + .022 * sway;
+    joint(0, shift + .030, 1.639 + lift, .056);
+    joint(1, shift + .017, 1.511 + lift, .032);
+    joint(2, shift + .004, 1.321 + lift, .021);
+    joint(3, .013, .984, 0);
+    hints.headFwd.set(.145 + .079 * sway, -.132 + .014 * breath, 1).normalize();
+    hints.headUp.set(-.117, 1, 0);
     for (let i = 0; i < 2; i++) {
       const side = i ? -1 : 1;
-      joint(4 + i * 3, shift + side * .19 * Math.cos(yaw),
-        1.457 + lift - side * .012, .026 - side * .19 * Math.sin(yaw));
+      joint(4 + i * 3, shift + .012 + side * .181 * Math.cos(yaw),
+        1.452 + lift + side * .007, .044 - side * .181 * Math.sin(yaw));
     }
     if (rig.gun) {
-      if (rig.gun !== previousGun) fitGrips(rig.gun);
-      gunQuat.setFromEuler(angles.set(-.477 + .016 * breath, -1.805 + .022 * sway, .087));
+      if (rig.gun !== previousGun) {
+        fitGrips(rig.gun);
+        // Bring a long foregrip across the body rather than reaching out
+        // towards the camera. A short carbine can rest at a steeper angle.
+        extension = T.MathUtils.smoothstep(gripL.distanceTo(gripR), .33, .53);
+      }
+      gunQuat.setFromEuler(angles.set(-.527 + .12 * extension + .014 * breath,
+        -2.011 + .235 * extension + .019 * sway, .11));
       gunPos.copy(gripR).applyQuaternion(gunQuat).negate();
-      gunPos.x += -.109 + shift;
-      gunPos.y += 1.294 + lift;
-      gunPos.z += .281;
+      gunPos.x += -.055 + shift - .038 * extension;
+      gunPos.y += 1.293 + lift + .028 * extension;
+      gunPos.z += .291;
+      // If a custom mount is still beyond the arm span, move the gun as
+      // a whole. Both palms stay on their sockets with a slight elbow bend.
+      shoulder.fromArray(joints, 12);
+      wrist.set(0, -palm, 0).applyQuaternion(left).add(gripL)
+        .applyQuaternion(gunQuat).add(gunPos).sub(shoulder);
+      const reach = wrist.length();
+      const relaxed = upper + lower - .012;
+      if (reach > relaxed) gunPos.addScaledVector(wrist, relaxed / reach - 1);
       arm(0, gripL, left);
       arm(1, gripR, right);
     } else {

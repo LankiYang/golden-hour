@@ -1,10 +1,14 @@
+import { addKit, fitKit } from './lobby-kit.js';
+import { addHead } from './lobby-head.js';
+import { tailorUniform } from './lobby-tailor.js';
+
 // The lobby and both teams share the animated skeleton layout and cloth maps.
 // Only the display rig wears this uniform. All modelling is in bind-space mm.
 function uniformMaterial(source, T) {
   const shell = new T.MeshStandardMaterial({
     vertexColors: true, map: source.map, normalMap: source.normalMap,
   });
-  shell.customProgramCacheKey = () => 'lobby-ripstop-1';
+  shell.customProgramCacheKey = () => 'lobby-ripstop-4';
   shell.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -26,10 +30,12 @@ function uniformMaterial(source, T) {
           vec4 fleck = texture2D(map, vMapUv);
           // Two scales of the original fabric break up repeated colour fields.
           vec4 weave = texture2D(map, vMapUv * 3.6);
-          float tone = fleck.g * .86 + weave.g * .23;
-          vec3 print = mix(vec3(.32,.28,.23), vec3(.80,.79,.61), smoothstep(.046,.094,tone));
-          print = mix(print, vec3(1.48,1.31,1.14), smoothstep(.10,.154,tone));
+          float tone = fleck.g * .66 + weave.g * .42;
+          vec3 print = mix(vec3(.39,.36,.32), vec3(.76,.76,.69), smoothstep(.046,.094,tone));
+          print = mix(print, vec3(1.26,1.22,1.10), smoothstep(.10,.154,tone));
           diffuseColor.rgb *= mix(vec3(1.), print, textile.y) * (.8 + .4 * fleck.a);
+          float nap = clamp((weave.g - .08) * 4., -.18, .27);
+          diffuseColor.rgb *= 1. + nap * min(textile.x, .72);
         #endif
         diffuseColor.rgb *= mix(.6, 1., surface.w);
         // Leg folds stay on the fabric when the stance moves. The tangent
@@ -37,9 +43,10 @@ function uniformMaterial(source, T) {
         float fold = 0.;
         if (textile.y > .95) {
           float skew = 2.4*sin(32.*rest.y + 15.*rest.z) + sin(38.*rest.z);
-          float phase = 153.*rest.y + skew + 58.*abs(rest.x);
+          float phase = 162.*rest.y + skew + 73.*abs(rest.x);
           fold = (.25 + .75*abs(sin(16.*rest.y))) * sin(phase);
-          diffuseColor.rgb *= .88 + .18*fold;
+          float crease = smoothstep(.62, 1., -fold);
+          diffuseColor.rgb *= .89 + .17*fold - .22*crease;
         }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = surface.y;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = surface.z;')
@@ -47,7 +54,10 @@ function uniformMaterial(source, T) {
         #ifdef USE_NORMALMAP_TANGENTSPACE
           vec4 detail = texture2D(normalMap, vNormalMapUv);
           vec2 xy = (mix(detail.rg, detail.ba, textile.z) * 2. - 1.) * textile.x;
-          xy.y += fold * .32;
+          // Drop sub-pixel twill before it turns into dark diagonal bands.
+          float footprint = length(fwidth(vNormalMapUv) * vec2(textureSize(normalMap, 0)));
+          xy *= mix(.68,.09,smoothstep(.65, 3.1, footprint));
+          xy.y += fold * .23;
           normal = normalize(tbn * vec3(xy, sqrt(max(1. - dot(xy, xy), .05))));
         #endif`)
       .replace('#include <aomap_fragment>', `
@@ -62,7 +72,7 @@ function uniformMaterial(source, T) {
           float gleam = exp(-15.*abs(ray.x+.45)) * smoothstep(-.32,.08,line);
           float edge = 1. - smoothstep(.056,.086,abs(rest.x));
           vec3 sky = mix(vec3(.03,.014,.007),vec3(.43,.118,.021),skyline);
-          reflectedLight.indirectSpecular += (sky + vec3(.65,.43,.27)*(gleam+.16*exp(-21.*abs(line-.08)))) * (.23+.66*edge);
+          reflectedLight.indirectSpecular += (sky + vec3(.65,.43,.27)*(gleam+.16*exp(-21.*abs(line-.08)))) * (.23+.66*edge) * clamp(surface.x - 1., 0., 1.);
         }`);
   };
   return shell;
@@ -79,18 +89,20 @@ function equipment(T) {
   const brass = 0x968268, rubber = 0x171916, steel = 0x52544f;
   const color = new T.Color(), p = new T.Vector3(), n = new T.Vector3();
   let joint;
-  function vertex(cloth, metal) {
+  function vertex(cloth, metal, style) {
     const value = .84 + n.y * .15;
     streams.position.push(.001*p.x, .001*p.y, .001*p.z);
     streams.normal.push(n.x, n.y, n.z);
     streams.skinIndex.push(joint, 0, 0, 0);
     streams.skinWeight.push(1, 0, 0, 0);
     streams.color.push(color.r*value, color.g*value, color.b*value);
-    streams.aux.push(0, metal ? .51 : .82, metal ? .41 : .02, .92);
-    streams.aux2.push(cloth ? .56 : .16, cloth, 0);
+    streams.aux.push(style?.lens ? 2 : 0,
+      style?.roughness ?? (metal ? .51 : .82), style?.metalness ?? (metal ? .41 : .02),
+      style?.ao ?? .92);
+    streams.aux2.push(style?.normalScale ?? (cloth ? .56 : .10), cloth, 0);
     streams.uv.push((p.x + .33*p.z)*.004, p.y*.004);
   }
-  function add(geo, paint, cloth = 0) {
+  function add(geo, paint, cloth = 0, style) {
     const start = streams.position.length / 3;
     const { position, normal } = geo.attributes;
     color.setHex(paint);
@@ -98,9 +110,40 @@ function equipment(T) {
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i);
       n.fromBufferAttribute(normal, i);
-      vertex(cloth, metal);
+      vertex(cloth, metal, style);
     }
     for (const i of geo.index.array) streams.index.push(start + i);
+  }
+
+  // Loft a shared, smooth surface through profile sections in bind space.
+  // Closed sections wrap at the back. Open ones fit against a backing layer.
+  function surface(rows, steps, loop, point, paint, cloth = 0, style, cap) {
+    const positions = [], indices = [];
+    const width = loop ? steps : steps + 1;
+    rows.forEach((row, i) => {
+      for (let j = 0; j < width; j++) {
+        positions.push(...point(row, j / steps));
+        if (i && (loop || j < steps)) {
+          const a = i * width + j, b = i * width + (j + 1) % width;
+          indices.push(a-width, a, b, a-width, b, b-width);
+        }
+      }
+    });
+    if (cap) {
+      // Fan to a single pole so neither jaw nor crown has a collapsed ring.
+      const last = positions.length / 3;
+      positions.push(...cap.center);
+      for (let j = 0; j < width; j++) {
+        const next = (j + 1) % width;
+        if (cap.bottom) indices.push(j, next, last);
+        else indices.push(last-width+next, last-width+j, last);
+      }
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    add(g, paint, cloth, style);
   }
 
   // Build the rounded corner normals once, then stamp different sizes and
@@ -136,101 +179,15 @@ function equipment(T) {
     add(new T.TubeGeometry(curve,10,radius,5),color);
   }
 
+  const paint = {canvas, olive, graphite, brass, rubber, steel};
+  const builder = { T, pad, cord, add, surface, streams, paint, setJoint(id) { joint = id; } };
   joint = 4;
-  // Recessed shroud with mounting tabs, retaining cords and fasteners.
-  pad(0,1756,-140,64,64,15,olive,6,0,0,.37);
-  pad(0,1753,-150,44,46,15,graphite,6,0,0,.37);
-  pad(0,1754,-158,28,27,3,rubber,1,0,0,.37);
-  pad(0,1751,-159,24,6,5,steel,1,0,0,.37);
-  pad(0,1732,-160,47,9,6,graphite,2,0,0,.37);
-  for (const sign of [-1,1]) {
-    cord([[32*sign,1743,-150],[77*sign,1736,-122],[103*sign,1732,-66],[112*sign,1740,-32]],2.3,rubber);
-    for (const y of [1736,1775]) {
-      add(new T.CylinderGeometry(3.6,3.6,3,7).rotateX(1.57)
-        .translate(25*sign,y,y===1736?-157:-143),steel);
-    }
-  }
-  for (const sign of [-1,1]) {
-    cord([[73*sign,1651,-96],[57*sign,1645,-129],[30*sign,1629,-138],[8*sign,1621,-135]],1.7,graphite);
-    cord([[71*sign,1642,-98],[46*sign,1629,-129],[15*sign,1606,-131]],2,graphite);
-    for (let row=0; row<3; row++)
-      for (let i=0; i<4; i++) {
-        const x = (4 + i*7)*sign;
-        add(new T.CircleGeometry(1.6,6).rotateY(3.14).translate(x,1647-row*6,-147+row*2),rubber);
-      }
-  }
-  pad(31,1622,-154,37,20,18,graphite,9,-.12);
-
-  joint = 2;
-  // Radio harness and a tensioned webbing strap on the outer shoulder.
-  cord([[-48,1530,-43],[-117,1493,-120],[-148,1380,-155],[-145,1300,-175]],5,rubber);
-  for (const s of [-1,1]) {
-    add(new T.SphereGeometry(1,14,10).scale(74,61,66).translate(s*182,1479,0),0x968569,.90);
-    pad(106*s,1479,-84,60,127,29,olive,13,-s*.32,s*.24,.61,.48);
-    pad(117*s,1460,-115,47,120,30,canvas,13,-s*.23,s*.27,.53,.69);
-    pad(121*s,1422,-145,51,30,14,graphite,6,-s*.18,s*.29,.45);
-    pad(121*s,1423,-151,34,21,7,olive,4,-s*.18,s*.29,.45,.35);
-    pad(130*s,1265,-123,59,155,86,olive,17,-s*.06,s*.4,.01,.54);
-    pad(130*s,1300,-162,56,47,14,canvas,6,-s*.08,s*.35,.08,.65);
-    pad(129*s,1281,-169,17,25,10,graphite,3,-s*.08,s*.35,.08);
-  }
-  // Stitched magazine shingles and belt keepers bridge the gap below the rifle.
-  for (const s of [-1, 1]) {
-    pad(s*65,1204,-195,110,81,38,olive,11,s*.025,s*.1,0,.69);
-    for (const y of [1194,1221]) {
-      pad(s*64,y,-213,104,17,7,canvas,3,s*.025,s*.1,0,.65);
-      pad(s*64,y,-216,8,16,4,olive,2,s*.025,s*.1);
-    }
-  }
-  // Soft folded fabric behind the belt, between the carrier and trousers.
-  joint = 1;
-  for (let i = 0; i < 3; i++) {
-    add(new T.SphereGeometry(1,20,8).scale(164-i*4,46,131)
-      .rotateZ(i === 1 ? -.075 : .04).translate(0,1089+i*27,0),0x534b37,.86);
-  }
-  joint = 0;
-  pad(0,1052,-137,84,48,17,graphite,6);
-  pad(0,1052,-148,54,35,7,steel,3);
-  pad(0,1052,-153,39,20,4,graphite,2);
-  for (const s of [-1,1]) {
-    pad(s*51,1052,-136,16,45,14,olive,4,0,s*.32);
-    pad(s*29,1052,-151,6,27,6,brass);
-  }
-  for (const x of [75,113]) {
-    pad(x,1051,-125,28,66,20,olive,6,.08,.5,0,.45);
-    pad(x,1056,-136,27,25,7,graphite,3,.08,.5);
-  }
-  pad(-155,981,-84,80,138,70,olive,16,-.11,-.33,0,.62);
-  pad(-153,1010,-115,81,64,22,canvas,9,-.11,-.33,.11,.5);
-  pad(-156,995,-126,22,49,9,graphite,4,-.11,-.33);
-  pad(-158,977,-130,29,21,9,steel,4,-.11,-.33);
-  pad(-177,1005,-117,49,19,82,olive,6,-.22,-.08);
-  pad(-171,967,-128,29,156,29,graphite,9,-.22);
-  pad(-173,976,-137,33,40,35,0x995035,8,-.22);
-  pad(-172,970,-137,35,14,36,0xd2bca1,5,-.22);
-  for (const s of [-1,1]) {
-    joint = s<0 ? 22 : 29;
-    const x = 95*s;
-    pad(x,515,-70,132,155,49,0x55503e,22,0,0,0,.75);
-    pad(x,521,-91,104,125,31,graphite,15);
-    pad(x,527,-102,91,95,22,0x4a4739,11);
-    for (const side of [-1,1]) {
-      pad(x + side*47,515,-100,8,69,9,rubber,3,side*.08);
-      for (const yy of [478,566])
-        add(new T.CylinderGeometry(3,3,3,7).rotateX(1.57).translate(x+side*34, yy,-111),steel);
-    }
-    for (let i=-1; i<=1; i++)
-      pad(x,530+i*18,-114,69-Math.abs(i)*10,8,6,0x36362f,3);
-    joint = s<0 ? 20 : 27;
-    pad(s*167,727,-32,53,166,101,olive,19,0,s*.34,.08,.66);
-    pad(s*170,776,-44,55,64,113,canvas,14,0,s*.34,.08,.55);
-    joint = s<0 ? 8 : 15;
-    add(new T.SphereGeometry(1,12,8).scale(56,52,52).translate(402*s,1273,0),0x4a483a,.58);
-  }
+  addHead(builder);
+  addKit(builder);
   return streams;
 }
 
-function uniformGeometry(source, T) {
+function uniformGeometry(source, T, skeleton) {
   const geo = new T.BufferGeometry();
   const extra = equipment(T);
   for (const [name, attr] of Object.entries(source.attributes)) {
@@ -240,33 +197,38 @@ function uniformGeometry(source, T) {
     array.set(extra[name],attr.array.length);
     geo.setAttribute(name,new T.BufferAttribute(array,attr.itemSize));
   }
-  const { position, color, aux, aux2, skinIndex } = geo.attributes;
+  const { position, color, aux, aux2, skinIndex, uv } = geo.attributes;
   const count = source.attributes.position.count;
   const remove = new Uint8Array(count);
   const shade = new T.Color();
   for (let i = 0; i < count; ++i) {
-    const bone = skinIndex.getX(i);
+    const bone = skinIndex.getX(i), next = skinIndex.getY(i);
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const head = bone === 4 && skinIndex.getY(i) === 4;
-    const chest = bone === 2 || (bone === 4 && skinIndex.getY(i) === 2);
+    // Remove the field helmet and the underlying balaclava, including the
+    // blend from the neck to the original face. Keep radio and carrier parts.
+    const head = (bone === 4 && next !== 2) ||
+      (bone === 3 && next === 4 && y > 1.59);
+    const chest = bone === 2 || (bone === 4 && next === 2);
     const fabric = aux2.getY(i);
     shade.fromBufferAttribute(color, i);
-    if (head) {
-      // Strip the raised quad tubes, retaining the helmet trim and headset.
-      if (y > 1.72 && z < -.110 && aux.getZ(i) > .10) remove[i] = 1;
-      if (y > 1.716 && z < -.14 && aux.getY(i) > .79 && (Math.abs(x) < .034 || z < -.158)) remove[i] = 1;
-      if (y > 1.73 && aux.getY(i) > .75) aux2.setY(i, .78);
-      if (aux.getY(i) < .25) {
-        aux.setX(i, 2);
-        aux2.setX(i, 0);
-        shade.setHex(0x3a1707);
-        position.setZ(i, z - .003 * Math.cos(x * 34));
-      }
+    // The pocket UV islands each start at the hem. The trouser legs
+    // unwrap down from the waist and have y + V near 1.034.
+    const pocket = (bone === 20 || bone === 27) && y + uv.getY(i) < 1;
+    if (head || pocket) {
+      remove[i] = 1;
+    } else if (bone === 2 && next === 3 && fabric > .5) {
+      // A low folded gaiter leaves room for the jaw to turn.
+      position.setXYZ(i, x*.91, 1.496 + (y-1.5)*.62, z*.88);
+      shade.setHex(0x4b4638);
+      aux2.setXYZ(i, .36, .38, 0);
+    } else if ((bone === 3 && next === 4) || (bone === 2 && next === 3)) {
+      shade.setHex(0x895947);
+      aux2.setXYZ(i, .05, 0, 0);
     } else if (aux.getX(i) > 0) {
       shade.setHex(0x635943);
       aux.setX(i, 0);
     } else if (fabric > .90) {
-      shade.setHex(bone >= 5 && bone < 19 ? 0x8a806c : 0x585746);
+      shade.setHex(bone >= 5 && bone < 19 ? 0x82796a : 0x595448);
       aux2.setX(i, .6);
     } else if (bone === 1 || bone === 3) {
       shade.setHex(0x37342c);
@@ -274,13 +236,11 @@ function uniformGeometry(source, T) {
       if (aux.getY(i) > .79) aux2.setY(i, .34);
       if (y > 1.5 && z < .1) shade.multiplyScalar(.70);
       // Shape the rigid plate carrier under the armholes, taper its waist.
-      if (bone === 2 && skinIndex.getY(i) === 0 && y < 1.5) {
+      if (bone === 2 && next === 0 && y < 1.5) {
         const taper = Math.max(0, 1 - (y - 1.145) / .22);
         position.setX(i, x * (1 - taper * .12));
         position.setZ(i, z * (1 - .10 * taper));
       }
-    } else if (bone === 10 || bone === 17) {
-      shade.multiplyScalar(.36);
     }
     color.setXYZ(i, shade.r, shade.g, shade.b);
   }
@@ -294,6 +254,8 @@ function uniformGeometry(source, T) {
   }
   for (const i of extra.index) idx[offset++] = count+i;
   geo.setIndex(new T.BufferAttribute(idx.subarray(0,offset),1));
+  tailorUniform(geo, count, T, skeleton);
+  fitKit(geo, count, T);
   return geo;
 }
 
@@ -303,5 +265,5 @@ export function dressOperator(rig, T) {
   const attrs = body.geometry.attributes;
   if (!attrs.aux2 || !attrs.aux || !attrs.skinIndex || !attrs.color) return;
   body.material = uniformMaterial(body.material, T);
-  body.geometry = uniformGeometry(body.geometry, T);
+  body.geometry = uniformGeometry(body.geometry, T, body.skeleton);
 }

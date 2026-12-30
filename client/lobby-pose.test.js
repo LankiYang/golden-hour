@@ -71,6 +71,10 @@ test('lobby measures a newly mounted foregrip in weapon space before its first r
   root.add(part);
   rig.gun = { root, id: 'mk14', build: { underbarrel: 'mk14vgrip' } };
   rig._gripR.set(.014, -.048, .125);
-  createIdlePose(rig, T)(0);
-  checkArms(rig, [part.position.clone().add(new T.Vector3(-.023, -.012, -.006)), rig._gripR]);
+  const idle = createIdlePose(rig, T);
+  const target = part.position.clone().add(new T.Vector3(-.023, -.012, -.006));
+  for (const time of [0, 1, 2.5, 4, 5.5, 7]) {
+    idle(time);
+    checkArms(rig, [target, rig._gripR]);
+  }
 });

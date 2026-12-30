@@ -2,6 +2,20 @@ import { installApron } from './lobby-apron.js';
 import { createIdlePose } from './lobby-pose.js';
 import { dressOperator } from './lobby-operator.js';
 
+// Mesh clones still share the first-person materials. Keep the blued finish
+// local to this display and reuse it when the player switches back to the AR.
+const displayFinishes = new WeakMap();
+function rifleFinish(original) {
+  if (!displayFinishes.has(original)) {
+    const finish = original.clone();
+    finish.color.multiplyScalar(.37);
+    finish.roughness = .61;
+    finish.metalness = .29;
+    displayFinishes.set(original, finish);
+  }
+  return displayFinishes.get(original);
+}
+
 // Retain the lightweight actor's grip anchors. The authored carbine is
 // complete only for the stock reflex build. Custom parts take precedence.
 function displayWeapon(gh, weapon, build) {
@@ -11,7 +25,13 @@ function displayWeapon(gh, weapon, build) {
   if (camo !== 'factory' || stock !== 'std' || optic !== 'reflex' ||
       muzzle !== 'none' || magazine !== 'std' || underbarrel !== 'none') return gun;
   gun.root.getObjectByName('world')?.removeFromParent();
-  gun.root.add(gh.lobbyCarbine.clone());
+  const rifle = gh.lobbyCarbine.clone();
+  rifle.traverse(part => {
+    if (!part.isMesh) return;
+    part.material = Array.isArray(part.material)
+      ? part.material.map(rifleFinish) : rifleFinish(part.material);
+  });
+  gun.root.add(rifle);
   return gun;
 }
 
@@ -35,6 +55,9 @@ export function lobbyLoadout(gh, rig, readBuild) {
     const key = JSON.stringify([id, ready, build]);
     if (previousKey !== key || !rig.gun || rig.gun.root.parent !== rig.root) {
       rig.setWeapon(id);
+      rig.gun?.root?.traverse?.(part => {
+        if (part.isMesh) part.castShadow = part.receiveShadow = true;
+      });
       previousKey = key;
     }
     previousId = id;
@@ -48,13 +71,31 @@ export function lobbyLoadout(gh, rig, readBuild) {
 export function frameOperator(camera, aspect, layout) {
   const phone = layout === 'portrait';
   const wide = layout === 'wide';
-  const distance = phone ? Math.max(5.45, 2.22/aspect) : wide ? 4.47 : 4.25;
-  const centre = phone ? 1.29 : wide ? 1.01 : .96;
-  const x = phone ? 0 : -.028 * distance * aspect * Math.tan(camera.fov*Math.PI/360) * 2;
+  const distance = phone ? Math.max(5.45, 2.22/aspect) : wide ? 4.47 : 4.34;
+  const centre = phone ? 1.29 : wide ? 1.01 : .991;
+  const x = phone ? 0 : -.039 * distance * aspect * Math.tan(camera.fov*Math.PI/360) * 2;
   camera.aspect = aspect;
-  camera.position.set(x, .88, distance);
+  camera.position.set(x, 1.04, distance);
   camera.lookAt(x, centre, 0);
   camera.updateProjectionMatrix();
+}
+
+// One close shadow frustum in the desktop lobby. Preserve both the match
+// quality settings and any pending request to repaint a static map shadow.
+export function renderLobbyStage(renderer, stage, camera, castShadows, T) {
+  if (!castShadows) return renderer.render(stage, camera);
+  const shadows = renderer.shadowMap;
+  const { enabled, type, needsUpdate } = shadows;
+  try {
+    shadows.enabled = true;
+    shadows.type = T.PCFShadowMap;
+    shadows.needsUpdate = true;
+    renderer.render(stage, camera);
+  } finally {
+    shadows.enabled = enabled;
+    shadows.type = type;
+    shadows.needsUpdate = needsUpdate;
+  }
 }
 
 // Reuse the renderer and asset caches, never the match camera or player rig.
@@ -62,13 +103,15 @@ export function installOperatorLobby(gh) {
   const { three: T, debug: { gfx, ctx }, G } = gh;
   const { renderer } = gfx;
   const stage = new T.Scene();
+  const castShadows = !globalThis.GHBoot?.policy.mobile;
   const camera = new T.PerspectiveCamera(31, 1, .05, 24);
-  const fit = installApron(T, stage);
+  const fit = installApron(T, stage, castShadows);
   const rig = ctx.botCtx.createCharacter({ team: 0, ground: () => 0 });
   dressOperator(rig, T);
   rig.root.traverse(o => {
     if (!o.isMesh) return;
-    o.castShadow = o.receiveShadow = o.frustumCulled = false;
+    o.castShadow = o.receiveShadow = true;
+    o.frustumCulled = false;
   });
   stage.add(rig.root);
   const syncLoadout = lobbyLoadout(gh, rig, id => globalThis.GHProgress?.readLoadout()?.builds?.[id]);
@@ -110,7 +153,7 @@ export function installOperatorLobby(gh) {
     renderer.info.reset();
     renderer.setRenderTarget(null);
     renderer.clear();
-    renderer.render(stage, camera);
+    renderLobbyStage(renderer, stage, camera, castShadows, T);
   }
 
   const render = gfx.render;
