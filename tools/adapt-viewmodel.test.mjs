@@ -50,7 +50,10 @@ test('dormant weapons skip transforms and active muzzle transforms recover after
 
 test('first-person hand shader omits wrist palm inflation and preserves native pistol sprint pose', () => {
   assert.equal(adaptViewmodel(source), source, 'adaptViewmodel is idempotent on shipped dist/game.js');
-  assert.ok(source.includes('e.customProgramCacheKey=()=>"gh-arm-8"'), 'shipped hand shader uses native gh-arm-8');
+  assert.ok(source.includes('e.customProgramCacheKey=()=>"gh-arm-10"'));
+  assert.ok(source.includes('ghThenar=e.userData.thenar??{value:[0,0]}'), 'uncalibrated hands use the original surface');
+  const pad = source.indexOf('ghPad( ghPos, objectNormal');
+  assert.ok(pad > source.indexOf('objectNormal + aNrm2') && pad < source.indexOf('int ja = int( aBend.x'));
   assert.ok(!source.includes('gh-arm-9'), 'legacy wrist-bulge shader gh-arm-9 must not be present');
   assert.ok(!source.includes('wristDepth'), 'palm-side wrist inflation displacement must not be present');
   assert.ok(
@@ -64,6 +67,7 @@ test('rifle grip stages upgrade the previous bundle and reject missing or duplic
   assert.notEqual(previous, source);
   assert.equal(adaptViewmodel(previous), source);
   assert.throws(() => adaptViewmodel(previous.replace('YJ(d),bO(d)', 'bO(d)')), /rifle grip stage/);
+  assert.throws(() => adaptViewmodel(source.replace('ghPad( ghPos', 'missing( ghPos')), /rifle grip stage/);
   assert.throws(() => adaptViewmodel(previous + previous), /rifle grip stage/);
 });
 
@@ -99,6 +103,13 @@ test('native rifle clips capture the configured grip once and return to it after
   const rifle = buildGun('ar', { build, configureGrip });
   const { arms, clips } = rifle;
   rifle.resetPose();
+  const pad = arms.L.material.userData.thenar;
+  assert.equal(arms.R.material.userData.thenar, undefined);
+  const held = [...pad.value];
+  assert.ok(held.every(w => w > 0));
+  arms.clip.L.pos.x += .0125;
+  assert.ok(pad.value.every((w, i) => Math.abs(w - held[i] / 2) < 1e-6));
+  arms.clip.L.pos.copy(arms.rest.L.pos);
   assert.ok(arms.L.wrist.swing < .65, 'left wrist bends less than 38 degrees');
   assert.ok(arms.rest.L.pos.y < 0, 'the palm comes up under the handguard');
   assert.ok(arms.rest.R.pos.z > .20, 'right hand stays behind the receiver');
@@ -110,7 +121,9 @@ test('native rifle clips capture the configured grip once and return to it after
     const clip = clips[key];
     clip.apply(clip.duration / 2);
     assert.ok(arms.clip.L.pos.distanceTo(arms.rest.L.pos) > .01, key + ' releases the grip');
+    assert.deepEqual([...pad.value], [0, 0], key + ' relaxes the thumb pad');
     clip.apply(clip.duration);
+    assert.deepEqual([...pad.value], held, key + ' restores contact');
     for (const side of ['L', 'R']) {
       const hand = arms.clip[side], home = arms.rest[side];
       assert.ok(hand.pos.distanceTo(home.pos) < 1e-6, key + ' returns both wrists');
@@ -119,6 +132,8 @@ test('native rifle clips capture the configured grip once and return to it after
     assert.deepEqual(arms.clip.L.pose, fingers, key + ' restores the fingers');
   }
   const stock = buildGun('ar', { build });
+  assert.equal(stock.arms.L.material.userData.thenar, undefined);
+  assert.equal(stock.arms.L.mesh.geometry, arms.L.mesh.geometry, 'rifles share the original mesh');
   assert.ok(stock.arms.rest.L.pos.distanceTo(arms.rest.L.pos) > .04);
   assert.notEqual(stock.arms.cfg, arms.cfg);
   assert.equal(buildGun('ar', { detail: 'world', build, configureGrip }).arms, undefined);

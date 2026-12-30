@@ -64,6 +64,27 @@ function restoreNativeHandsAndPistolSprint(source) {
   return out;
 }
 
+// Shape the glove in the unmirrored bind pose before the thumb and wrist
+// rotate. The inverse transpose of I + delta * gradient^T carries both
+// the glove and web normals through the same smooth deformation.
+const thenarShader = `uniform vec2 ghThenar;
+void ghPad( inout vec3 p, inout vec3 n, vec3 center, vec3 radius, vec3 delta ) {
+  vec3 q = ( p - center ) / radius;
+  float r = dot( q, q );
+  if ( r >= 1.0 ) return;
+  float s = 1.0 - r;
+  vec3 gradient = ( -12.0 * r * s ) * q / radius;
+  n = normalize( n - gradient * ( dot( n, delta ) / ( 1.0 + dot( gradient, delta ) ) ) );
+  p += delta * ( s * s * ( 1.0 + 2.0 * r ) );
+}`;
+
+const thenarPose = `  if ( ghThenar.x + ghThenar.y > 0.0 && position.y > 0.0 && position.y < 0.080 && position.x > 0.0 ) {
+    ghPad( ghPos, objectNormal, vec3( 0.0285, 0.046, 0.025 ), vec3( 0.023, 0.027, 0.029 ),
+           vec3( -0.0027, 0.0053, 0.0001 ) * ghThenar.x );
+    ghPad( ghPos, objectNormal, vec3( 0.037, 0.038, 0.015 ), vec3( 0.021, 0.030, 0.027 ),
+           vec3( 0.0058, 0.0005, 0.0014 ) * ghThenar.y );
+  }`;
+
 // The rifle builder owns a fresh rig and hip transform here. Resolve the
 // per-model grip after either bake path and before bO snapshots animation keys.
 const gripStages = [
@@ -75,6 +96,19 @@ const gripStages = [
     'd.arms=new hf(d,KJ),d.hands={right:d.arms.R.root,left:d.arms.L.root},YJ(d),bO(d)',
     'd.arms=new hf(d,KJ),d.hands={right:d.arms.R.root,left:d.arms.L.root},YJ(d),o.configureGrip?.(d),bO(d)',
   ],
+  [
+    'varying vec2 vGhUv;\nvec3 ghRot(',
+    `varying vec2 vGhUv;\n${thenarShader}\nvec3 ghRot(`,
+  ],
+  [
+    '1.05 ) );\n  int ja = int( aBend.x',
+    `1.05 ) );\n${thenarPose}\n  int ja = int( aBend.x`,
+  ],
+  [
+    'n.uniforms.ghWatch=e.userData.watch,n.uniforms.ghThumbRef=',
+    'n.uniforms.ghWatch=e.userData.watch,n.uniforms.ghThenar=e.userData.thenar??{value:[0,0]},n.uniforms.ghThumbRef=',
+  ],
+  ['e.customProgramCacheKey=()=>"gh-arm-8"', 'e.customProgramCacheKey=()=>"gh-arm-10"'],
 ];
 
 function configureRifleBuilder(source) {
@@ -88,8 +122,7 @@ function configureRifleBuilder(source) {
 }
 
 export function adaptViewmodel(source) {
-  source = configureRifleBuilder(source);
-  if (source.includes(marker)) return restoreNativeHandsAndPistolSprint(source);
+  if (source.includes(marker)) return configureRifleBuilder(restoreNativeHandsAndPistolSprint(source));
   const patches = [
     [
       'a.root.visible=!1,a.root.traverse(r=>{r.isMesh&&(r.frustumCulled=!1,r.castShadow=!1,r.receiveShadow=!1)}),this.clip.add(a.root)',
@@ -120,7 +153,7 @@ export function adaptViewmodel(source) {
     if (count !== 1) throw Error('Expected one viewmodel adaptation match (' + count + '): ' + before);
     source = source.replace(before, after);
   }
-  return marker + '\n' + restoreNativeHandsAndPistolSprint(source);
+  return marker + '\n' + configureRifleBuilder(restoreNativeHandsAndPistolSprint(source));
 }
 function rekeyBinaryHeader(buf, isGHSP, oldSource, newSource) {
   const hdrOffset = 8;
