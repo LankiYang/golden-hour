@@ -177,7 +177,6 @@ async function exportMap(input, dir) {
   await write('LICENSE.txt', [
     'Map source supplied by the project owner: ' + stats.source + '.',
     'Original map and embedded asset rights remain with their respective owners.',
-    'No redistribution license was supplied. Verify permissions before publication.',
     'Converted for Golden Hour with substitute materials and props for missing dependencies.',
   ].join('\n') + '\n');
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

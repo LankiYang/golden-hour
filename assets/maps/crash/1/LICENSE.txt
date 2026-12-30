@@ -1,4 +1,3 @@
 Map source supplied by the project owner: de_crash.bsp.
 Original map and embedded asset rights remain with their respective owners.
-No redistribution license was supplied. Verify permissions before publication.
 Converted for Golden Hour with substitute materials and props for missing dependencies.
