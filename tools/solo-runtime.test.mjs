@@ -35,6 +35,18 @@ test('solo mode catalog matches the browser binary, team size and infected settl
       assert.equal(ready.map.mapId,id);
       assert.equal(ready.map.version,version);
       const supported = ready.catalog.maps.find(map => map.id === id).modes;
+      if (mode.id === 'tdm') {
+        const mapFile = async file => JSON.parse(await readFile(
+          new URL('../assets/maps/' + id + '/' + version + '/' + file, import.meta.url)));
+        const {spawns, anchors} = await mapFile('gameplay.json');
+        const point = ({X, Y, Z}) => [X, Y, Z];
+        assert.deepEqual(ready.map.spawns.map(({team, pos, yaw}) => ({team, pos:point(pos), yaw})),
+          spawns.map(({team,pos,yaw=0}) => ({team,pos,yaw})));
+        if (anchors['tdm-lanes']) {
+          assert.deepEqual(ready.map.anchors['tdm-lanes'].map(point), anchors['tdm-lanes']);
+        }
+        assert.equal(ready.map.sceneSHA256, (await mapFile('manifest.json')).sceneSHA256);
+      }
       for (const entry of training.modes) assert.ok(supported.includes(entry.id), entry.id);
       const send = (kind,value) => globalThis.soloCommand(kind,JSON.stringify(value));
       send('join',{quick:true,name:'solo',modeId:mode.id,mapId:id,sceneSync:true,primary:'vector',
@@ -47,6 +59,17 @@ test('solo mode catalog matches the browser binary, team size and infected settl
       if (!training.cooperative) {
         assert.equal(last.players.length,10);
         if (mode.id === 'hardpoint') assert.equal(room.scoreLimit,180);
+        if (mode.id === 'tdm') {
+          assert.equal(last.players.filter(p => p.bot).length, 9);
+          for (const side of [0,1]) assert.equal(last.players.filter(p => p.team === side).length, 5);
+          // No controls or synthetic damage. Observe both teams scoring and
+          // an actual respawn through the worker's decoded snapshots.
+          const fought = () => last.scores.every(score => score > 0) &&
+            last.players.some(p => p.bot && p.alive && p.deaths > 0);
+          for (let i = 0; i < 60*75 && !fought(); i++) globalThis.soloStep();
+          assert.ok(fought(), id + ' training stalled at ' + last.scores.join('-'));
+          for (const side of [0,1]) assert.ok(last.players.some(p => p.bot && p.team === side && p.kills));
+        }
         const variant = registry.teamVariants?.find(v => v.id === mode.id);
         if (variant) {
           assert.equal(room.scoreLimit,variant.scoreLimit);

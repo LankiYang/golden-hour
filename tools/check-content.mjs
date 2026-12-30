@@ -10,7 +10,7 @@ import { trainingByMap } from "../client/maps/training-catalog.js";
 import { WEAPON_IDS } from "../client/weapon-catalog.js";
 import { balance, botWeaponStats } from "./weapon-source/balance.mjs";
 import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
-import { validateStartupAssets } from "./package-toy.mjs";
+import { trainingRelease, validateStartupAssets } from "./package-toy.mjs";
 import { mapPublicFiles } from "./map-bundles.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -34,8 +34,8 @@ export function verifyContent(server, training) {
   if (server.weapons.length !== WEAPON_IDS.length ||
       server.weapons.some((weapon, i) => weapon.id !== WEAPON_IDS[i])) throw Error("Weapon wire order mismatch");
   if (!training) return;
-  const field = byID.get(training.field.id);
-  if (!field || field.version !== training.field.version) throw Error("Training stadium mismatch");
+  const field = training.field && byID.get(training.field.id);
+  if (training.field && (!field || field.version !== training.field.version)) throw Error("Training stadium mismatch");
   const assigned = trainingByMap(training.profiles, byID);
   for (const [id, profile] of assigned) {
     const map = byID.get(id);
@@ -46,7 +46,7 @@ export function verifyContent(server, training) {
         throw Error("Unsupported training mode " + entry.id + " on " + id);
     }
   }
-  if (!assigned.has(field.id)) throw Error("Missing stadium training profile");
+  if (field && !assigned.has(field.id)) throw Error("Missing stadium training profile");
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
@@ -63,7 +63,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     if (metadata.source !== hash) throw Error("Stale renderer metadata: " + asset);
   }
   const catalog = JSON.parse(execFileSync("go", args, {cwd: root}));
-  verifyContent(catalog, field ? JSON.parse(await read("assets/training/catalog.json")) : null);
+  verifyContent(catalog, trainingRelease(JSON.parse(await read("assets/training/catalog.json")), field));
   for (const {id, version, modes} of catalog.maps) console.log(id + "@" + version, modes.join(", "));
   console.log("Verified", catalog.maps.length, "maps,", catalog.modes.length, "modes and", catalog.weapons.length, "weapon slots.");
 }

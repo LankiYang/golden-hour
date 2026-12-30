@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/LankiYang/golden-hour/assets"
 	"github.com/LankiYang/golden-hour/internal/game"
 )
 
@@ -114,14 +116,21 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 		t.Fatalf("retired operator overlay is still public: %d", asset.Code)
 	}
 	var registry struct {
-		Maps []struct{ ID, Version string }
+		Maps     []struct{ ID, Version string }
+		Training map[string]json.RawMessage
 	}
 	if err := json.Unmarshal(get("/assets/maps/catalog.json", "", "").Body.Bytes(), &registry); err != nil {
 		t.Fatal(err)
 	}
-	mapResources := []string{"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt"}
+	if registry.Training["arena"] == nil || registry.Training["survival"] != nil {
+		t.Fatal("default browser catalog must expose team training without the stadium")
+	}
+	mapResources := []string{
+		"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
+		"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt", "client/solo-worker.js",
+	}
 	for _, ref := range registry.Maps {
-		for _, file := range []string{"manifest.json", "scene.glb", "LICENSE.txt"} {
+		for _, file := range []string{"manifest.json", "world.json", "gameplay.json", "scene.glb", "LICENSE.txt"} {
 			mapResources = append(mapResources, "assets/maps/"+ref.ID+"/"+ref.Version+"/"+file)
 		}
 	}
@@ -134,6 +143,44 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	for _, name := range []string{"/tools/map-source/sublevel-07.js", "/assets/maps/sublevel-07/3/props.glb", "/assets/maps/sublevel-07/2/scene.glb"} {
 		if get(name, "", "").Code != 404 {
 			t.Fatalf("exposed authoring asset %s", name)
+		}
+	}
+}
+
+func TestSoloStaticCatalog(t *testing.T) {
+	base, err := assets.Maps.ReadFile("maps/catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "assets/maps/catalog.json"
+	for _, field := range []bool{false, true} {
+		files := map[string][]byte{name: base}
+		if err := loadSoloStatic("../..", files, field); err != nil {
+			t.Fatal(err)
+		}
+		var registry struct {
+			Maps     []struct{ ID string }
+			Training map[string]struct {
+				Maps  []string
+				Modes []struct {
+					ID     string
+					Native bool
+				}
+			}
+		}
+		if err := json.Unmarshal(files[name], &registry); err != nil {
+			t.Fatal(err)
+		}
+		arena := registry.Training["arena"]
+		if !slices.Equal(arena.Maps, []string{"killhouse", "rust", "crash"}) ||
+			len(arena.Modes) != 1 || arena.Modes[0].ID != "tdm" || arena.Modes[0].Native {
+			t.Fatalf("field=%v: expected solo team simulation, got %+v", field, arena)
+		}
+		_, survival := registry.Training["survival"]
+		if survival != field || slices.ContainsFunc(registry.Maps, func(m struct{ ID string }) bool {
+			return m.ID == "cordon-field"
+		}) != field {
+			t.Fatalf("field=%v: inconsistent cooperative playlist", field)
 		}
 	}
 }

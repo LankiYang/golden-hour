@@ -15,7 +15,7 @@ type BotState struct {
 	AimYaw, AimPitch, Strafe, StrafeAt, CrouchAt    float64
 	HeardAt, HuntUntil, NextShotAt, BurstPauseUntil float64
 	Burst                                           int
-	Crouch                                          bool
+	Crouch, AimHigh                                 bool
 	Mode                                            string
 }
 
@@ -113,49 +113,6 @@ func (w *World) visible(from, to Vec) bool {
 	return length < .01 || w.Ray(from, d.Mul(1/length), length) >= length-.05
 }
 
-// Dijkstra visits only the next closest node. Scratch space is bounded by the
-// navigation graph and reused within a room, never across concurrent queries.
-// Equal distances still visit the lowest node index, as in the original scan.
-func (w *World) route(from, to Vec) []int {
-	start, goal := w.nearestNode(from), w.nearestNode(to)
-	if start < 0 || goal < 0 {
-		return nil
-	}
-	s := &w.routes
-	s.reset(len(w.Nodes))
-	s.dist[start] = 0
-	s.offer(start)
-	for len(s.heap) > 0 {
-		u := s.pop()
-		if u == goal {
-			break
-		}
-		for _, v := range w.Nodes[u].Links {
-			if v < 0 || v >= len(w.Nodes) {
-				continue
-			}
-			d := w.Nodes[u].Vec().Sub(w.Nodes[v].Vec())
-			cost := s.dist[u] + math.Sqrt(d.Dot(d))
-			if cost < s.dist[v] {
-				s.dist[v], s.prev[v] = cost, u
-				s.offer(v)
-			}
-		}
-	}
-	if start != goal && s.prev[goal] < 0 {
-		return nil
-	}
-	n := 1
-	for v := goal; v != start; v = s.prev[v] {
-		n++
-	}
-	path := make([]int, n)
-	for v, i := goal, n-1; i >= 0; v, i = s.prev[v], i-1 {
-		path[i] = v
-	}
-	return path
-}
-
 func botHeight(p *Player) float64 {
 	if p.Motion.Sliding {
 		return .95
@@ -191,28 +148,24 @@ func turnAngle(from, to, rate float64) float64 {
 // samples, target preference, and fresh reaction/aim error after reacquisition.
 func (h *Hub) botPerceive(r *Room, p *Player) {
 	a, eye := p.AI, botEye(p)
+	world, mode := h.world(r), h.mode(r)
+	sin, cos := math.Sincos(a.AimYaw)
 	best, cost := uint32(0), math.MaxFloat64
+	aimHigh := false
 	for _, q := range r.Players {
-		if q == p || h.mode(r).Friendly(p, q) || !q.Alive || (q.Bot && h.Now-q.SpawnAt < 1.2) {
+		if q == p || mode.Friendly(p, q) || !q.Alive || h.Now < q.ProtectedUntil || (q.Bot && h.Now-q.SpawnAt < 1.2) {
 			continue
 		}
 		d := q.Motion.Pos.Sub(p.Motion.Pos)
 		distance := math.Hypot(d.X, d.Z)
-		if distance > 60 || math.Abs(d.Y) > 9 {
+		// A fixed height cutoff makes a visible rooftop opponent invulnerable.
+		// Use the sight range in 3D. Walls and floors still block both rays.
+		if d.Dot(d) > 60*60 {
 			continue
 		}
 		heard := h.Now-q.LastShotAt < .6 && distance < 34 || !q.Bot && q.Input.Buttons&ButtonSprint != 0 && distance < 9
-		forward := (-d.X*math.Sin(a.AimYaw) - d.Z*math.Cos(a.AimYaw)) / math.Max(distance, 1e-9)
+		forward := (-d.X*sin - d.Z*cos) / math.Max(distance, 1e-9)
 		if forward < .25 && distance > 3.5 && !heard && q.ID != a.Target {
-			continue
-		}
-		height := botHeight(q)
-		chest := 1.25
-		if height <= 1.3 {
-			chest = height * .6
-		}
-		world := h.world(r)
-		if !world.visible(eye, q.Motion.Pos.Add(Vec{0, chest, 0})) && !world.visible(eye, q.Motion.Pos.Add(Vec{0, height - .12, 0})) {
 			continue
 		}
 		score := distance
@@ -222,8 +175,12 @@ func (h *Hub) botPerceive(r *Room, p *Player) {
 		if heard {
 			score -= 4
 		}
-		if score < cost || score == cost && (best == 0 || q.ID < best) {
-			best, cost = q.ID, score
+		// Skip both rays if this candidate cannot beat an already visible one.
+		if score > cost || score == cost && q.ID >= best {
+			continue
+		}
+		if high, visible := world.botSight(eye, q); visible {
+			best, cost, aimHigh = q.ID, score, high
 		}
 	}
 	if best != 0 {
@@ -231,11 +188,9 @@ func (h *Hub) botPerceive(r *Room, p *Player) {
 			a.Seen, a.Settle = 0, 0
 			a.ErrorX, a.ErrorY = (a.random()*2-1)*1.6, (a.random()*2-1)*1.6
 		}
-		a.Target, a.LastSeen, a.Mode = best, r.Players[best].Motion.Pos, "engage"
+		a.Target, a.AimHigh, a.LastSeen, a.Mode = best, aimHigh, r.Players[best].Motion.Pos, "engage"
 	} else if a.Target != 0 {
-		a.Target, a.Mode, a.HuntUntil, a.RouteAt = 0, "hunt", h.Now+4+a.random()*3, 0
-		a.Seen, a.Settle = 0, 0
-		a.Goal = a.LastSeen
+		a.loseTarget(h.Now)
 	}
 }
 
@@ -245,12 +200,7 @@ func (h *Hub) botAim(p, target *Player, difficulty botDifficulty) bool {
 	a := p.AI
 	a.Seen += Step
 	a.Settle = math.Min(1, a.Settle+Step*.9)
-	height := botHeight(target)
-	aimHeight := 1.28
-	if height <= 1.3 {
-		aimHeight = height * .62
-	}
-	d := target.Motion.Pos.Add(Vec{0, aimHeight, 0}).Sub(botEye(p))
+	d := botAimPoint(target, a.AimHigh).Sub(botEye(p))
 	distance := math.Sqrt(d.Dot(d))
 	speed := math.Hypot(target.Motion.Vel.X, target.Motion.Vel.Z)
 	air := 1.0
@@ -277,7 +227,16 @@ func (h *Hub) botAim(p, target *Player, difficulty botDifficulty) bool {
 }
 
 func (h *Hub) botReload(r *Room, p *Player) {
-	if p.ReloadAt > 0 {
+	if p.ReloadAt > 0 || !p.Bot && p.Reserve[p.Weapon] <= 0 {
+		return
+	}
+	if !p.Bot {
+		// A disconnected player's autopilot keeps their actual magazine,
+		// reserve and reload time. Only filler bots get unlimited reserves.
+		h.startReload(r, p, 0)
+		if p.ReloadAt > 0 {
+			p.AI.Burst = 0
+		}
 		return
 	}
 	w := p.botWeapon()
@@ -296,19 +255,36 @@ func (h *Hub) botReload(r *Room, p *Player) {
 }
 
 func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
-	a, w := p.AI, p.botWeapon()
+	a := p.AI
 	if p.Ammo[p.Weapon] <= 0 {
 		h.botReload(r, p)
 		return
 	}
-	if a.Burst <= 0 && h.Now >= a.BurstPauseUntil {
+	if h.Now+1e-6 < a.NextShotAt || h.Now+1e-6 < p.FireAt || p.ReloadAt > 0 || a.Burst <= 0 && h.Now < a.BurstPauseUntil {
+		return
+	}
+	// A target may duck behind cover between perception updates. Check only
+	// on a ready trigger, before spending ammunition or advancing the burst.
+	q := r.Players[a.Target]
+	if q == nil || !q.Alive || h.Now < q.ProtectedUntil || h.mode(r).Friendly(p, q) {
+		a.loseTarget(h.Now)
+		return
+	}
+	high, visible := h.world(r).botSight(botEye(p), q)
+	if !visible {
+		a.loseTarget(h.Now)
+		return
+	}
+	if high != a.AimHigh {
+		a.AimHigh = high
+		return
+	}
+	w := p.botWeapon()
+	if a.Burst <= 0 {
 		a.Burst = 1
 		if w.Auto {
 			a.Burst = int(math.Floor((3+a.random()*5)*difficulty.Burst + .5))
 		}
-	}
-	if a.Burst <= 0 || h.Now+1e-6 < a.NextShotAt || h.Now+1e-6 < p.FireAt || p.ReloadAt > 0 {
-		return
 	}
 	spread := .9 + difficulty.Aim*.9
 	if w.Pellets > 1 {
@@ -337,43 +313,6 @@ func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
 	}
 }
 
-func (h *Hub) botPickGoal(r *Room, p *Player) {
-	if d, ok := r.Mode.(*defusal); ok {
-		goal := d.botObjective(r, p)
-		if delta := goal.Sub(p.AI.Goal); delta.Dot(delta) > .01 {
-			p.AI.Goal, p.AI.RouteAt = goal, 0
-		}
-		return
-	}
-	if hp, ok := r.Mode.(*hardpoint); ok {
-		goal := hp.botObjective(r, p)
-		if delta := goal.Sub(p.AI.Goal); delta.Dot(delta) > 1.0 {
-			p.AI.Goal, p.AI.RouteAt = goal, 0
-		}
-		return
-	}
-	a := p.AI
-	var nearest *Player
-	distance := math.MaxFloat64
-	for _, q := range r.Players {
-		if h.mode(r).Friendly(p, q) || !q.Alive {
-			continue
-		}
-		d := q.Motion.Pos.Sub(p.Motion.Pos)
-		if v := d.Dot(d); v < distance {
-			nearest, distance = q, v
-		}
-	}
-	if nearest != nil && a.random() < .72 {
-		a.Goal = nearest.Motion.Pos.Add(Vec{a.random()*18 - 9, 0, a.random()*18 - 9})
-	} else if world := h.world(r); len(world.Nodes) > 0 {
-		a.Goal = world.Nodes[int(a.random()*float64(len(world.Nodes)))%len(world.Nodes)].Vec()
-	} else {
-		a.Goal = p.Motion.Pos
-	}
-	a.RouteAt = 0
-}
-
 func (h *Hub) botInput(r *Room, p *Player) {
 	if p.AI == nil {
 		a := &BotState{Seed: p.ID*747796405 + 2891336453, LastPos: p.Motion.Pos, StuckAt: h.Now,
@@ -393,10 +332,9 @@ func (h *Hub) botInput(r *Room, p *Player) {
 	}
 	p.Input = Input{Yaw: p.Yaw, Pitch: p.Pitch}
 	q := r.Players[a.Target]
-	if q != nil && !q.Alive {
-		a.Target, q = 0, nil
-		a.Seen, a.Settle = 0, 0
-		a.Mode, a.Goal, a.HuntUntil, a.RouteAt = "hunt", a.LastSeen, h.Now+4+a.random()*3, 0
+	if a.Target != 0 && (q == nil || !q.Alive) {
+		a.loseTarget(h.Now)
+		q = nil
 	}
 	worldX, worldZ := 0.0, 0.0
 	if q != nil {
@@ -437,36 +375,7 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		}
 	} else {
 		a.Seen, a.Settle = 0, 0
-		if a.Mode == "hunt" && (h.Now > a.HuntUntil || math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .55 && math.Abs(a.Goal.Y-p.Motion.Pos.Y) < 1.2) {
-			a.Mode, a.Path = "patrol", nil
-		}
-		if d, ok := r.Mode.(*defusal); ok && (d.planted || d.dropped && p.Team == 0) {
-			// React immediately to a lost or planted objective, even mid-route.
-			a.Mode = "patrol"
-			h.botPickGoal(r, p)
-		} else if a.Mode == "patrol" && (math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .8 || a.Path == nil && h.Now >= a.RouteAt) {
-			h.botPickGoal(r, p)
-		}
-		if h.Now >= a.RouteAt {
-			a.RouteAt = h.Now + 4 + a.random()*3
-			a.Path = h.world(r).route(p.Motion.Pos, a.Goal)
-		}
-		goal := a.Goal
-		for len(a.Path) > 0 {
-			n := h.world(r).Nodes[a.Path[0]].Vec()
-			if math.Hypot(n.X-p.Motion.Pos.X, n.Z-p.Motion.Pos.Z) < .55 && math.Abs(n.Y-p.Motion.Pos.Y) < 1.2 {
-				a.Path = a.Path[1:]
-			} else {
-				goal = n
-				break
-			}
-		}
-		d := goal.Sub(p.Motion.Pos)
-		// Arriving at an objective must let velocity settle for planting or
-		// defusing. Repath only on the normal timer or an actual goal change.
-		if inDefusal(r) && math.Hypot(a.Goal.X-p.Motion.Pos.X, a.Goal.Z-p.Motion.Pos.Z) < .6 && math.Abs(a.Goal.Y-p.Motion.Pos.Y) < .5 {
-			d = Vec{}
-		}
+		d := h.botWaypoint(r, p).Sub(p.Motion.Pos)
 		if length := math.Hypot(d.X, d.Z); length > .1 {
 			worldX, worldZ = d.X/length, d.Z/length
 			a.AimYaw = turnAngle(a.AimYaw, math.Atan2(-worldX, -worldZ), 6)
@@ -488,9 +397,13 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		h.botReload(r, p)
 	}
 	if h.Now-a.StuckAt > 1 {
-		if math.Hypot(p.Motion.Pos.X-a.LastPos.X, p.Motion.Pos.Z-a.LastPos.Z) < .45 && math.Hypot(worldX, worldZ) > .1 {
+		if delta := a.LastPos.Sub(p.Motion.Pos); delta.Dot(delta) < .45*.45 && math.Hypot(worldX, worldZ) > .1 {
 			p.Input.Buttons |= ButtonJump
 			a.RouteAt = 0
+			if q == nil && r.Map != nil && len(r.Map.lanes) > 0 {
+				// Don't keep replanning the same blocked approach.
+				a.Mode, a.Path = "patrol", nil
+			}
 		}
 		a.LastPos, a.StuckAt = p.Motion.Pos, h.Now
 	}

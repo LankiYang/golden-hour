@@ -477,7 +477,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		if seat == nil || !q.Alive || defusalRoom && (seat.ID == d.carrier || seat.ID == d.actionPlayer) {
 			seat = q
 		}
-		if !defusalRoom || !q.Alive {
+		if !q.Alive {
 			break
 		}
 	}
@@ -821,19 +821,31 @@ func (h *Hub) startRound(r *Room) {
 }
 func (h *Hub) spawn(r *Room, p *Player) {
 	h.spawnState(r, p)
-	h.broadcastSpawn(r, p)
+	if p.Alive {
+		h.broadcastSpawn(r, p)
+	}
 }
 func (h *Hub) spawnState(r *Room, p *Player) {
 	p.applyPendingLoadout()
-	best, ok := h.mode(r).ChooseSpawn(h, r, p)
+	mode := h.mode(r)
+	best, ok := mode.ChooseSpawn(h, r, p)
 	if !ok {
+		// The first authored point can be in the opponent's base. Wait for
+		// space on our own side, without giving one-life modes a new life.
+		if mode.Rules().TeamCount == 2 {
+			p.Alive, p.HP, p.RespawnAt = false, 0, 0
+			if _, respawns := mode.RespawnDelay(h, r, p); respawns {
+				p.RespawnAt = h.Now + .25
+			}
+			return
+		}
 		spawns := h.mapSpawns(r)
 		if len(spawns) == 0 {
 			return
 		}
 		best = spawns[0]
 	}
-	p.Motion = Motion{Pos: best.Pos.Add(Vec{0, .01, 0}), Ground: true}
+	p.Motion = Motion{Pos: best.feet(), Ground: true}
 	p.Yaw = best.Yaw
 	p.Pitch = 0
 	p.Input = Input{Yaw: best.Yaw}
@@ -959,7 +971,7 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 			}
 			if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
 				w := p.weapon(p.Weapon)
-				if p.AI != nil && (p.Bot || p.Peer == nil) {
+				if p.Bot {
 					w.Mag = p.botWeapon().Mag
 				}
 				n := min(w.Mag-p.Ammo[p.Weapon], p.Reserve[p.Weapon])
@@ -1235,7 +1247,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	victim.Motion.Vel = Vec{}
 	killerID := uint32(0)
 	kills := 0
-	killEvent := Event{"type": "kill", "progressRound": progressionRound(r), "round": r.Round, "killer": uint32(0), "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3, "scores": r.Scores}
+	killEvent := Event{"type": "kill", "progressRound": progressionRound(r), "round": r.Round, "killer": uint32(0), "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3}
 	if killer != nil {
 		killerID = killer.ID
 		killer.Kills++
@@ -1270,6 +1282,7 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	}
 	killEvent["kills"], killEvent["killer"] = kills, killerID
 	h.mode(r).OnElimination(h, r, victim, killer, head, weapon)
+	killEvent["scores"] = r.Scores
 	h.broadcast(r, killEvent)
 	if h.mode(r).ShouldEnd(r) {
 		h.end(r)

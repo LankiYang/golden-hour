@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from navigation import build_navigation
+from navigation import build_navigation, team_anchors
 
 
 def _model_brushes(bsp):
@@ -213,4 +213,4 @@ def build_physics(bsp, prop_boxes):
         raise ValueError(f'{bsp.id}: too many colliders ({len(colliders)})')
     bounds, nodes, spawns = build_navigation(bsp, colliders)
     stats.update(colliders=len(colliders), nodes=len(nodes), spawns=len(spawns))
-    return {'bounds': bounds, 'colliders': colliders, 'nodes': nodes}, {'spawns': spawns, 'anchors': {}}, stats
+    return {'bounds': bounds, 'colliders': colliders, 'nodes': nodes}, {'spawns': spawns, 'anchors': team_anchors(bsp.id, nodes)}, stats

@@ -68,3 +68,51 @@ func (s *routeSearch) pop() int {
 	s.heap[i], s.positions[last] = last, i
 	return node
 }
+
+// Dijkstra visits only the next closest node. Scratch space is bounded by the
+// navigation graph and reused within a room, never across concurrent queries.
+// Equal distances still visit the lowest node index, as in the original scan.
+func (w *World) route(from, to Vec) []int {
+	start, goal := w.nearestNode(from), w.nearestNode(to)
+	if start < 0 || goal < 0 {
+		return nil
+	}
+	s := &w.routes
+	s.search(w.Nodes, start, goal)
+	if start != goal && s.prev[goal] < 0 {
+		return nil
+	}
+	n := 1
+	for v := goal; v != start; v = s.prev[v] {
+		n++
+	}
+	path := make([]int, n)
+	for v, i := goal, n-1; i >= 0; v, i = s.prev[v], i-1 {
+		path[i] = v
+	}
+	return path
+}
+
+// Pass -1 as goal to build a complete tree rooted at start.
+func (s *routeSearch) search(nodes []NavNode, start, goal int) {
+	s.reset(len(nodes))
+	s.dist[start] = 0
+	s.offer(start)
+	for len(s.heap) > 0 {
+		u := s.pop()
+		if u == goal {
+			break
+		}
+		for _, v := range nodes[u].Links {
+			if v < 0 || v >= len(nodes) {
+				continue
+			}
+			d := nodes[u].Vec().Sub(nodes[v].Vec())
+			cost := s.dist[u] + math.Sqrt(d.Dot(d))
+			if cost < s.dist[v] {
+				s.dist[v], s.prev[v] = cost, u
+				s.offer(v)
+			}
+		}
+	}
+}

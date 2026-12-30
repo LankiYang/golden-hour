@@ -27,7 +27,7 @@ const publicFiles = [
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
-  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
+  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
   "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
@@ -63,8 +63,13 @@ async function canonicalDestination(destination) {
   }
 }
 
-// Share the cooperative scene and ship the offline simulation only with the field.
-async function fieldAssets(root, solo) {
+// Keep the browser playlists in sync with loadSoloStatic in the Go server.
+export function trainingRelease({ field, profiles }, includeField) {
+  if (includeField) return { field, profiles };
+  return { profiles: Object.fromEntries(Object.entries(profiles).filter(([, profile]) => !profile.cooperative)) };
+}
+
+async function fieldAssets(root) {
   const prefix = 'assets/maps/cordon-field/1/';
   const assets = new Map();
   const read = async file => {
@@ -78,8 +83,6 @@ async function fieldAssets(root, solo) {
   if (scene.id !== 'cordon-field' || scene.version !== '1' || scene.sceneAsset !== prefix + 'scene.glb')
     throw Error('Wrong cooperative map');
   assets.set(prefix + 'manifest.json', Buffer.from(JSON.stringify(scene)));
-  for (const name of ['assets/training/solo.bin','assets/training/wasm_exec.js','assets/training/GO-LICENSE.txt','client/solo-worker.js'])
-    assets.set(name, solo?.get(name) ?? await fs.readFile(path.join(root, name)));
   const actors = await read('actors.json');
   const meta = JSON.parse(actors);
   assets.set(prefix + 'actors.json', actors);
@@ -133,7 +136,14 @@ export async function packageToy({
 
   // Validate every input before touching an existing output.
   const files = [...publicFiles, ...await mapPublicFiles(root)];
-  const extras = field ? await fieldAssets(root, rebuildSolo ? await buildSolo() : null) : new Map();
+  const extras = field ? await fieldAssets(root) : new Map();
+  // The default package uses the checked-in simulator, without requiring Go
+  // or a restored cooperative map. Field releases rebuild it from source.
+  const simulation = field && rebuildSolo ? await buildSolo() : null;
+  for (const name of ['assets/training/solo.bin', 'assets/training/wasm_exec.js', 'assets/training/GO-LICENSE.txt']) {
+    if (simulation) extras.set(name, simulation.get(name));
+    else files.push(name);
+  }
   // Include cards only for maps actually shipped, never every local preview.
   for (const file of [...files, ...extras.keys()]) {
     const match = /^assets\/maps\/([^/]+)\/[^/]+\/scene\.glb$/.exec(file);
@@ -146,15 +156,13 @@ export async function packageToy({
       throw Error(`Public input must be a regular, non-symlink file: ${name}`);
   }
   files.push(...extras.keys());
-  if (field) {
-    const name = 'assets/maps/catalog.json';
-    const registry = JSON.parse(await fs.readFile(path.join(root, name)));
-    const solo = JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json')));
-    registry.maps.push(solo.field);
-    trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])));
-    registry.training = solo.profiles;
-    extras.set(name, Buffer.from(JSON.stringify(registry)));
-  }
+  const catalog = 'assets/maps/catalog.json';
+  const registry = JSON.parse(await fs.readFile(path.join(root, catalog)));
+  const solo = trainingRelease(JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json'))), field);
+  if (field) registry.maps.push(solo.field);
+  trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])));
+  registry.training = solo.profiles;
+  extras.set(catalog, Buffer.from(JSON.stringify(registry)));
   const bundle = await fs.readFile(path.join(root, "dist/game.js"));
   const pack = await fs.readFile(path.join(root, "assets/startup-pack.bin"));
   const bundleHash = validateStartupAssets(bundle, pack);

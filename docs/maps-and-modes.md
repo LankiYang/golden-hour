@@ -89,13 +89,13 @@ GLB 内采用标准 PBR 材质。原自定义地面的标线和湿润颜色/粗�
 
 ## 单人训练与模式复用
 
-包含运动场的版本读取 [训练目录](../assets/training/catalog.json)。先选地图，再按地图显示可用模式和难度。原生团队死斗使用原有训练逻辑、角色和进度生命周期。运动场不提供团队死斗，使用单人感染者模式的三档难度。酒店和核弹小镇的热点争夺使用 1 名玩家、9 名人机和 180 分目标。
+普通版和运动场版均读取[训练目录](../assets/training/catalog.json)。先选地图，再按地图显示可用模式和难度。训练仓库、锈蚀地带、坠机之地在 `arena` 组中共用联机的 Go 团队死斗模拟。这里的 `native: false` 表示启用 Go Worker。标为 `native: true` 的团队死斗继续使用原有 JavaScript 训练逻辑。运动场不提供团队死斗，使用单人感染者模式的三档难度。酒店和核弹小镇的热点争夺使用 1 名玩家、9 名人机和 180 分目标。
 
 - `client/solo-session.js` 为本地对局创建独立的 `RoomSession`，复用 `RoomScene`、模式适配器、输入、快照和结算。退场时终止 Worker，释放模拟内存并恢复联机连接对象。
 - `client/solo-worker.js` 在首次进入对应模式时加载模拟器。每个 Worker 只解析选中的地图，按 60 Hz 运行 Go 逻辑。暂停时停止推进，恢复时丢弃暂停期间的时间。地图和视觉资源仍需首次下载。
 - `cmd/solo/main_js.go` 将浏览器输入转给 `internal/game`，通过本地消息传输事件与快照。单人局不创建远程房间，不发送联机成绩。正式 Toy 入口沿用已有账号授权策略。
 
-修改 Go 规则、运动场数据或单人支持的地图版本后，运行 `node tools/build-solo.mjs` 再重新编译本地服务并使用 `-cordon-field` 启动。构建需要本地运动场数据和 Go 工具链。执行 `node tools/package-toy.mjs --cordon-field` 会自动重建单人模拟器。配套的 `wasm_exec.js` 与 Go 版本必须一致。
+修改 Go 规则、运动场数据或单人支持的地图版本后，运行 `node tools/build-solo.mjs` 再重新编译本地服务。需要运动场时加上 `-cordon-field` 启动。构建需要本地运动场数据和 Go 工具链。执行 `node tools/package-toy.mjs --cordon-field` 会自动重建单人模拟器。配套的 `wasm_exec.js` 与 Go 版本必须一致。
 
 运行 `node --test tools/solo-runtime.test.mjs tools/package-toy.test.mjs` 验证压缩二进制和发布包。新增单人模式时，先在 Go 目录注册模式与兼容地图，再配置训练目录，并让构建脚本包含所需的地图元数据。若只适用于联机，无需修改训练目录。
 
@@ -173,6 +173,6 @@ GLTFLoader、BufferGeometryUtils 和 MeshoptDecoder 本地随包提供，各自�
 
 爆破人机保留原有难度、感知和瞄准规则，在此基础上选择包点、安放和拆除。只有目标变化才使缓存路线失效，到目标附近停止移动；不再每帧重算同一个目标的路线。复跑命令和验证边界见 [本地整合测试](../tools/qa-local/README.md)。
 
-TDM 选择出生点时优先避开存活角色占用的位置，再比较敌方距离。新一轮先清除上一轮的存活占位，逐个重新出生，避免同队人机在倒计时堆叠到玩家镜头中。这项规则属于模式，不改变地图模型或人机交火参数。
+TDM 跳过已占用和无支撑的位置，优先选择有掩护的本队出生点，兼顾敌方距离和队内间距。分路和复活机制见[三张团队死斗地图](source-maps.md#团队死斗规则)。新一轮先清除上一轮的存活占位，逐个重新出生，避免同队人机在倒计时堆叠到玩家镜头中。这项规则属于模式，不改变地图模型或人机交火参数。
 
 SUBLEVEL 07 来源于 [fable52-fps-repro 的 04 FPS 演示](https://github.com/wquguru/fable52-fps-repro/tree/main/demos/04-fps)，保留 MIT 许可和作者声明，详见 `docs/third-party/fable52-fps-repro-MIT.txt`。

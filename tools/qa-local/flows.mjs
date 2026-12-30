@@ -98,6 +98,24 @@ try {
   const before=await profile(host);
   await startRoom(host);await Promise.all([live(host),live(guest)]);
   console.log('both clients live',map);
+  const roster=(await room(host)).players;
+  assert.equal(roster.filter(p=>p.bot).length,8);
+  for (const team of [0,1]) assert.equal(roster.filter(p=>p.team===team).length,5);
+  // Check an actual, scored bot kill on both clients before fast-forwarding
+  // the scoreboard. IDs are unique across rooms on this server.
+  const bots=roster.filter(p=>p.bot).map(p=>p.id);
+  const kills=await Promise.all([host,guest].map(async page=>{
+   const first=await page.waitForFunction(ids=>qa.events.find(e=>e.type==='kill'&&ids.includes(e.killer)),
+    bots,{timeout:90000,polling:250});
+   return first.jsonValue();
+  }));
+  const kill=kills[0];
+  assert.equal(kill.killer,kills[1].killer);
+  assert.equal(kill.victim,kills[1].victim);
+  assert.deepEqual(kill.scores,kills[1].scores);
+  const side=id=>roster.find(p=>p.id===id).team;
+  assert.notEqual(side(kill.killer),side(kill.victim));
+  assert.ok(kill.scores[side(kill.killer)]>0);
   await checkScenes(r.clientScene === 'hotel');
   const visual=await host.evaluate(()=>({weapon:GH.debug.ctx.vm.id, meshes:GH.debug.gfx.renderer.info.render.triangles,state:GH.G.state,page:GH.debug.ctx.hud.menus.page}));
   assert.ok(visual.meshes>100);assert.equal(visual.state,'playing');
@@ -111,7 +129,7 @@ try {
   const after=await profile(host);assert.equal(after.matches,before.matches+1);
   const endCount=await host.evaluate(()=>qa.end);await host.waitForTimeout(300);assert.equal(await host.evaluate(()=>qa.end),endCount);
   const transports = await Promise.all([host,guest].map(page=>page.evaluate(()=>GH.debug.network.transport)));
-  report.maps.push({map,visual,matches:after.matches,transports});
+  report.maps.push({map,visual,botKill:{weapon:kill.weapon,scores:kill.scores},matches:after.matches,transports});
   await leave(guest);await leave(host);
   await checkScenes(false);
   console.log('verified TDM',map);

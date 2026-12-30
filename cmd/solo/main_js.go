@@ -6,13 +6,16 @@ package main
 import (
 	"embed"
 	"encoding/json"
-	"github.com/LankiYang/golden-hour/internal/game"
+	"io/fs"
 	"syscall/js"
 	"time"
+
+	"github.com/LankiYang/golden-hour/assets"
+	"github.com/LankiYang/golden-hour/internal/game"
 )
 
 //go:embed maps docs .local/cordon/poses.json
-var data embed.FS
+var fieldData embed.FS
 
 type peer struct{}
 
@@ -33,7 +36,14 @@ func (peer) Snapshot(b []byte) {
 func (peer) Close(reason string) { peer{}.Send(game.Event{"type": "failed", "message": reason}) }
 
 func main() {
-	h, err := game.NewSoloHub(data, js.Global().Get("soloMap").String(), js.Global().Get("soloVersion").String())
+	// Use the exact same versioned map registry and data embedded in the server.
+	// Only the optional cooperative field has its own asset source.
+	id := js.Global().Get("soloMap").String()
+	var files fs.FS = assets.Maps
+	if id == "cordon-field" {
+		files = fieldData
+	}
+	h, err := game.NewSoloHub(files, id, js.Global().Get("soloVersion").String())
 	if err != nil {
 		peer{}.Close(err.Error())
 		return

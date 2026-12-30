@@ -45,7 +45,10 @@ func TestSourceTeamDeathmatchMaps(t *testing.T) {
 					if enemy.Team == spawn.Team {
 						continue
 					}
-					if w.visible(spawn.Pos.Add(Vec{Y: 1.55}), enemy.Pos.Add(Vec{Y: 1.55})) {
+					observer := Motion{Pos: spawn.feet(), Ground: true}
+					target := Player{Motion: Motion{Pos: enemy.feet(), Ground: true}}
+					eye := observer.combatEye()
+					if _, visible := w.botSight(eye, &target); visible || w.visible(eye, target.Motion.combatEye()) {
 						t.Errorf("exposed spawns %v to %v", spawn.Pos, enemy.Pos)
 					}
 					path := w.route(spawn.Pos, enemy.Pos)

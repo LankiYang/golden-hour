@@ -24,6 +24,21 @@ async function files(directory, prefix = "") {
   return result.sort();
 }
 
+async function checkTraining(base) {
+  const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
+  const catalog = await loadTrainingCatalog(async url => new Response(await fs.readFile(url)));
+  for (const id of ['killhouse', 'rust', 'crash']) {
+    const map = catalog.maps.find(entry => entry.id === id);
+    assert.deepEqual(map.training.modes, [{ id: 'tdm', name: '团队死斗', native: false }], id);
+    assert.equal(map.training.defaultDifficulty, 'regular');
+  }
+  for (const id of ['hotel', 'nuketown']) {
+    const map = catalog.maps.find(entry => entry.id === id);
+    assert.deepEqual(map.training.modes.map(mode => mode.id), ['tdm', 'hardpoint']);
+  }
+  return catalog;
+}
+
 // Exercise the package as a static host would, including a versioned Toy prefix.
 async function serve(t, directory) {
   const prefix = "/toy/golden-hour/version-7/";
@@ -77,7 +92,7 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   assert.ok(names.includes('assets/first-light.mp3'));
@@ -85,6 +100,13 @@ test("Toy package serves complete public resources below a versioned path with a
   const { fetchAsset, packedBuild } = await import(pathToFileURL(path.join(out, 'client/packed-assets.js')));
   assert.equal(packedBuild, true);
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  const training = await checkTraining(base);
+  assert.ok(!training.maps.some(map => map.id === 'cordon-field'));
+  for (const name of ['assets/training/solo.bin', 'assets/training/wasm_exec.js', 'assets/training/GO-LICENSE.txt', 'client/solo-worker.js']) {
+    const asset = await fetch(new URL(name, pageURL));
+    assert.equal(asset.status, 200, name);
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()), await fs.readFile(path.join(root, name)));
+  }
   // Import the built entry so a missing transitive engine module fails packaging tests.
   const { Engine } = await import(new URL("client/engine.js", base));
   assert.equal(typeof Engine, "function");
@@ -208,9 +230,7 @@ test('field candidate serves hashed actor URLs without exposing the second map',
   assert.ok(names.includes('client/maps/previews/cordon-field.webp'));
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
   const { fetchAsset } = await import(new URL('client/packed-assets.js', base));
-  const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
-  const read = async url => new Response(await fs.readFile(url));
-  const catalog = await loadTrainingCatalog(read);
+  const catalog = await checkTraining(base);
   const field = catalog.maps.find(map => map.id === 'cordon-field');
   assert.ok(field);
   assert.deepEqual(field.training.modes.map(mode => mode.id), ['cordon','cordon-relay']);

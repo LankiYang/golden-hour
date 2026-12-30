@@ -113,3 +113,23 @@ def build_navigation(bsp, colliders):
     bounds = {'minX': float(lo[:, 0].min()), 'maxX': float(hi[:, 0].max()),
               'minZ': float(lo[:, 2].min()), 'maxZ': float(hi[:, 2].max())}
     return bounds, nodes, spawns
+
+
+# Shared meeting points on separate approaches. Both sides must be able to
+# reach each one from their own starts. Store the graph's actual floor height.
+_TDM_LANES = {
+    'killhouse': [(-8, 0, 3), (3, 0, 3), (12, 0, 2)],
+    'rust': [(-22, 0, 16), (9, 0, -10), (24, 0, -24)],
+    'crash': [(3, 3, -8), (5, 3, 2), (4, 4, 21)],
+}
+
+
+def team_anchors(map_id, nodes):
+    lanes = []
+    for x, y, z in _TDM_LANES[map_id]:
+        targets = [node['pos'] for node in nodes if len(node['links']) >= 6
+                   and node['pos'][0] == x and node['pos'][2] == z and abs(node['pos'][1]-y) <= .6]
+        if len(targets) != 1:
+            raise ValueError(f'{map_id}: missing or ambiguous TDM lane at {x}, {z}')
+        lanes.append(targets[0])
+    return {'tdm-lanes': lanes}
