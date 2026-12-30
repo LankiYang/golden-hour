@@ -21,23 +21,11 @@ func (h *Hub) melee(r *Room, p *Player, c Command) {
 		p.MeleeAt = h.Now + z.rules.Combat.PlayerMelee.IntervalSeconds
 	}
 	// Native melee interrupts a reload and works with an empty magazine.
-	p.pendingShot = nil
-	if p.ReloadAt > 0 {
-		p.ReloadAt = 0
-		p.FireAt = h.Now + meleeRecovery
-	} else {
-		p.FireAt = math.Max(p.FireAt, h.Now+meleeRecovery)
-	}
+	p.interruptWeaponUntil(h.Now + meleeRecovery)
 	p.ProtectedUntil = h.Now
 	p.Yaw, p.Pitch = math.Remainder(c.Yaw, 2*math.Pi), clamp(c.Pitch, -1.5, 1.5)
-	eye := 1.62
-	if p.Motion.Sliding {
-		eye = .72
-	} else if p.Motion.Crouch {
-		eye = 1.04
-	}
-	origin := p.Motion.Pos.Add(Vec{0, eye, 0})
-	dir := Vec{-math.Sin(p.Yaw) * math.Cos(p.Pitch), math.Sin(p.Pitch), -math.Cos(p.Yaw) * math.Cos(p.Pitch)}
+	origin := p.Motion.combatEye()
+	dir := newAimFrame(p.Yaw, p.Pitch).forward
 	if z, coop := r.Mode.(*zombieCoop); coop {
 		z.melee(h, r, p, origin, dir)
 		return

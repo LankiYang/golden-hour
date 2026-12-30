@@ -62,7 +62,8 @@ func (p *Player) m200Movement() (float64, float64) {
 	if p.weaponBuildField() != "m200Build" {
 		return 1, 1
 	}
-	mobility, adsMove := .78, .62
+	base := weaponCatalog[p.Weapon]
+	mobility, adsMove := base.mobility, base.adsMove
 	if p.M200Build.Underbarrel == "m200light" {
 		mobility *= 1.06
 		adsMove *= 1.05
@@ -84,7 +85,7 @@ func (p *Player) updateM200Aim(now float64, buttons uint8) {
 		p.M200ADS = 0
 		return
 	}
-	adsTime := .42
+	adsTime := weaponCatalog[p.Weapon].adsTime
 	switch p.M200Build.Optic {
 	case "m200prism":
 		adsTime *= .84
@@ -117,7 +118,9 @@ func (p *Player) updateM200Aim(now float64, buttons uint8) {
 }
 
 func (p *Player) m200Spread(now float64) float64 {
-	spread := 3.2 + math.Max(0, (6.5-3.2)*.24-(now-p.LastShotAt)*(6.5-3.2)*3.2)
+	base := weaponCatalog[p.Weapon]
+	bloom := base.hipMax - base.hipMin
+	spread := base.hipMin + math.Max(0, bloom*.24-(now-p.LastShotAt)*bloom*3.2)
 	spread += math.Hypot(p.Motion.Vel.X, p.Motion.Vel.Z) / 6.9 * 1.3
 	if !p.Motion.Ground {
 		spread += 2.2
@@ -130,7 +133,7 @@ func (p *Player) m200Spread(now float64) float64 {
 	}
 	spread = math.Min(spread, 9)
 	ads := p.M200ADS * p.M200ADS * (3 - 2*p.M200ADS)
-	precision := .1
+	precision := base.adsPrecision
 	if !p.Motion.Ground {
 		precision += .6
 	}

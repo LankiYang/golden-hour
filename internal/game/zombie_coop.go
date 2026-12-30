@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"sort"
+	"time"
 )
 
 var zombieKinds = [3]string{"walker", "runner", "brute"}
@@ -519,6 +520,30 @@ func (z *zombieCoop) startWave(h *Hub, r *Room) {
 		z.deadline = h.Now + z.rules.Timing.ExfilSeconds
 	}
 }
+func (z *zombieCoop) reconnectGrace() time.Duration {
+	return time.Duration(z.rules.Room.ReconnectGraceSeconds * float64(time.Second))
+}
+
+// Late arrivals have no seat until the next wave. They cannot clear the
+// current one. Only a disconnected squad member can return to finish it.
+func (z *zombieCoop) squadPresence(r *Room) (online, reserved bool) {
+	for id := range z.seats {
+		if p := r.Players[id]; p != nil {
+			if p.Peer != nil {
+				online = true
+			} else {
+				reserved = true
+			}
+		}
+	}
+	return
+}
+
+func (z *zombieCoop) acceptsLateJoin(r *Room) bool {
+	online, _ := z.squadPresence(r)
+	return online
+}
+
 func (z *zombieCoop) Tick(h *Hub, r *Room) {
 	connected := false
 	for _, p := range r.Players {
@@ -532,6 +557,12 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 	}
 	z.emptySince = 0
 	if r.Phase != "live" || z.result != "" {
+		return
+	}
+	if online, reserved := z.squadPresence(r); !online {
+		if !reserved {
+			z.result = "小队已离场"
+		}
 		return
 	}
 	if h.Now >= z.missionStart+z.rules.Timing.MissionDeadlineSeconds {
@@ -556,13 +587,12 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 			}
 		}
 	}
-	standing, canRevive, online := 0, false, 0
+	standing, canRevive := 0, false
 	for id, seat := range z.seats {
 		p := r.Players[id]
 		if p == nil || p.Peer == nil {
 			continue
 		}
-		online++
 		if seat.downUntil > 0 && h.Now >= seat.downUntil {
 			seat.downUntil = 0
 			p.Deaths++
@@ -586,7 +616,7 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 			z.grantAmmo(p, weaponSlots["pistol"], 1)
 		}
 	}
-	if online > 0 && standing == 0 && !canRevive {
+	if standing == 0 && !canRevive {
 		// A wipe can end the round before the last bleed-out timer expires.
 		if z.cordon != nil {
 			for id, seat := range z.seats {
@@ -1226,6 +1256,31 @@ func (z *zombieCoop) selfState(h *Hub, r *Room, p *Player, seat *coopSeat) Event
 	}
 	return self
 }
+func (z *zombieCoop) reviveTarget(h *Hub, r *Room, p *Player) uint32 {
+	// Lock the original teammate for the whole channel, but keep validating
+	// range, sight line and bleed-out. A different target needs a new action.
+	locked := z.actions[p.ID].target
+	var best uint32
+	nearest := z.rules.Recovery.ReviveRange
+	for id, target := range r.Players {
+		if locked != 0 && id != locked {
+			continue
+		}
+		other := z.seats[id]
+		if other == nil || other.downUntil <= h.Now || target.Peer == nil || target.Alive {
+			continue
+		}
+		distance := flatDistance(target.Motion.Pos, p.Motion.Pos)
+		if distance > nearest || distance == nearest && best != 0 && id > best {
+			continue
+		}
+		if h.world(r).visible(p.Motion.Pos.Add(Vec{Y: .7}), target.Motion.Pos.Add(Vec{Y: .7})) {
+			best, nearest = id, distance
+		}
+	}
+	return best
+}
+
 func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (string, uint32, float64) {
 	if !p.Alive {
 		if seat.downUntil > h.Now && seat.selfRevives > 0 {
@@ -1233,13 +1288,8 @@ func (z *zombieCoop) interaction(h *Hub, r *Room, p *Player, seat *coopSeat) (st
 		}
 		return "", 0, 0
 	}
-	for id, target := range r.Players {
-		other := z.seats[id]
-		if other != nil && other.downUntil > h.Now && target.Peer != nil &&
-			flatDistance(target.Motion.Pos, p.Motion.Pos) <= z.rules.Recovery.ReviveRange &&
-			h.world(r).visible(p.Motion.Pos.Add(Vec{Y: .7}), target.Motion.Pos.Add(Vec{Y: .7})) {
-			return "救援队友", id, z.difficulty.ReviveSeconds
-		}
+	if id := z.reviveTarget(h, r, p); id != 0 {
+		return "救援队友", id, z.difficulty.ReviveSeconds
 	}
 	near := func(name string) bool {
 		points := r.Map.Anchors[name]

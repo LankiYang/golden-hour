@@ -16,7 +16,7 @@ export const ATTRIBUTE_FILTERS = {
 const LOSSLESS_MATERIALS = new Set(['nuketown-sky']);
 const FILTER_TOLERANCE = { POSITION: 0.02, TEXCOORD_0: 0.005, COLOR_0: 0.005 };
 
-export async function compressGlbWithStats(bytes, { lossy = false } = {}) {
+export async function compressGlbWithStats(bytes, { lossy = false, losslessUV = false } = {}) {
   await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
   const jsonLength = bytes.readUInt32LE(12), gltf = JSON.parse(bytes.subarray(20, 20 + jsonLength));
   if (gltf.buffers.length !== 1 || gltf.buffers[0].uri) throw Error('Expected one embedded, uncompressed GLB buffer');
@@ -48,7 +48,7 @@ export async function compressGlbWithStats(bytes, { lossy = false } = {}) {
     const count = source.length / stride, mode = view.target === 34962 ? 'ATTRIBUTES' : 'INDICES';
     let payload = source, filter, floats = null;
     const spec = lossy && view.target === 34962 && accessor?.componentType === 5126 ? ATTRIBUTE_FILTERS[info.kind] : null;
-    if (spec && !LOSSLESS_MATERIALS.has(info.material)) {
+    if (spec && !(losslessUV && info.kind === 'TEXCOORD_0') && !LOSSLESS_MATERIALS.has(info.material)) {
       floats = new Float32Array(source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength));
       if (spec.int8) {
         const q = new Int8Array(count * 4);

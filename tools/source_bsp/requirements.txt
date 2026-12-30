@@ -1,0 +1,5 @@
+# Offline map authoring only. Web clients and Go servers use baked assets.
+numpy==2.3.5
+Pillow==13.0.0
+embreex==4.4.0.post1
+python-fcl==0.7.0.11

@@ -2,7 +2,10 @@ package game
 
 // The wire slot is also the index into per-player state and history arrays.
 type weaponRegistration struct {
-	id, model, buildField string
+	id, model, buildField        string
+	adsTime, mobility, adsMove   float64
+	hipMin, hipMax, adsPrecision float64
+	botDistance                  float64
 }
 
 const numWeapons = len(weaponCatalog)

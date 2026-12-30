@@ -1,5 +1,5 @@
 import { attachRotatedTrainingGlass, glassCollider, paneRotated } from '../glass.js';
-import { World, clamp, colliderBoundsXZ, colliderOverlaps, localXZ, wallSlide } from '../simulation.js';
+import { World, canClimb, clamp, colliderBoundsXZ, colliderOverlaps, localXZ, wallSlide } from '../simulation.js';
 
 // K9's hotel graph is small enough for a precomputed all-pairs table. The
 // asset maps have thousands of nodes, so compute routes only to active goals.
@@ -180,9 +180,31 @@ function orientedQueries(colliders) {
 
 // Native movement owns stepping, glass and ground snapping. Recover only
 // short, level steps that lost progress against a rotated face.
-function trainingMove(move) {
+function trainingMove(move, ladders, player) {
   return function (actor, dx, dy, dz, options) {
     const { x, y, z, r, h } = actor;
+    if (ladders.length && actor === player.e && player.mode === 'normal' && h > 1.7) {
+      // A long frame can carry a sprinter underneath a raised first rung.
+      // Stop within reach before the next vertical sweep.
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .13));
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        if (!canClimb(ladders, x + dx*t, y, z + dz*t, player.yaw, r, h)) continue;
+        const { input } = player.ctx, { vel } = player;
+        const forward = Number(input.any(['KeyW', 'ArrowUp'])) - Number(input.any(['KeyS', 'ArrowDown'])) +
+          (input.enabled ? input.touchForward : 0);
+        const right = Number(input.any(['KeyD', 'ArrowRight'])) - Number(input.any(['KeyA', 'ArrowLeft'])) +
+          (input.enabled ? input.touchRight : 0);
+        const speed = Math.hypot(vel.x, vel.y, vel.z);
+        if (forward <= .25 || Math.abs(right) >= .5 || !speed) break;
+        if (i) return move.call(this, actor, dx*t, dy, dz*t, options);
+        // Native movement receives velocity times a variable time step.
+        const dt = Math.hypot(dx, dy, dz) / speed;
+        vel.x = vel.z = 0;
+        vel.y = 4;
+        return move.call(this, actor, 0, vel.y * dt, 0, options);
+      }
+    }
     const result = move.call(this, actor, dx, dy, dz, options);
     const wall = actor.hitWall?.shape;
     if (!wall?.yaw || Math.abs(actor.y-y) > .002 || dx*dx+dz*dz > .04) return result;
@@ -323,9 +345,10 @@ export function prepareTrainingWorld(engine, data) {
     if (panes.length) swap(glass, { world });
     swap(ctx, { spawns, resetWorld: () => glass.reset() });
     swap(world, { cols: collision.cols, grid: collision.grid, _q: collision._q, _stamp: 0, groundCol: null });
-    if (colliders.some(box => box.yaw) || panes.some(pane => pane.yaw)) {
+    const ladders = colliders.filter(c => c.ladder && !c.noMove && !c.yaw);
+    if (ladders.length || colliders.some(box => box.yaw) || panes.some(pane => pane.yaw)) {
       swap(world, orientedQueries(colliders));
-      if (world.move) swap(world, { move: trainingMove(world.move) });
+      if (world.move) swap(world, { move: trainingMove(world.move, ladders, debug.player) });
     }
     if (physics._step) swap(physics, trainingPhysics(physics, world, colliders));
     swap(nav, { nodes: pathing.nodes, islands: [] });

@@ -29,7 +29,7 @@ To extend the registry, append a slot and a new supported count to `WEAPON_PROTO
 3. Reliable frames are UTF-8 JSON lines, capped at 16 KiB. The initial hello is capped at 2 KiB and must arrive within 10 seconds.
 4. `welcome` contains the server-assigned player ID, room identifier, unpredictable resume credential, and canonical weapon configuration. Never include the resume credential in an invitation URL.
 5. Datagram input contains intent only. The 60 Hz server clock advances simulation; additional packets do not advance time. At 30 Hz a new snapshot replaces any older pending snapshot instead of blocking the tick.
-6. Disconnects retain human seats for 20 seconds and AI controls them during that grace period. Resume increments the binding generation, so an older connection's disconnect cannot remove the restored player.
+6. PvP reserves disconnected human seats for 20 seconds under AI control. CORDON reserves seats for 60 seconds and closes the room after 30 consecutive seconds without any connected players. Resume increments the binding generation, so an older connection's disconnect cannot remove the restored player.
 
 ## Online identity and admission
 
@@ -54,7 +54,7 @@ expiring ban. Ban writes use a temporary file and an atomic rename.
 
 The server advertises nonzero `SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI` (`0x2b65`), `SETTINGS_WT_INITIAL_MAX_STREAMS_UNI` (`0x2b64`) and `SETTINGS_WT_INITIAL_MAX_DATA` (`0x2b61`), in addition to `SETTINGS_WT_MAX_SESSIONS`. Initial session limits are 4 bidirectional streams, 4 unidirectional streams and 256 KiB of incoming data. QUIC connection limits alone do not grant session credit: Safari can complete the CONNECT handshake but wait indefinitely before opening the room stream if session credit is absent. Peers without session flow control retain the library's legacy behavior.
 
-The client detects either `datagrams.writable` or the newer `datagrams.createWritable()` API. Incoming snapshot buffers can be typed arrays or ArrayBuffers; their wire format is identical. Capability checks precede scene activation. Config retrieval has a 5-second deadline; one 12-second deadline covers transport readiness, bidirectional stream creation, the hello write and welcome. Leaving has a 500-millisecond deadline covering both the write and confirmation, then releases local state even if the browser never resolves its write. A late stream from a timed-out attempt cannot restore that session.
+The client detects either `datagrams.writable` or the newer `datagrams.createWritable()` API. Incoming snapshot buffers can be typed arrays or ArrayBuffers with the same wire format. Capability checks precede scene activation. Config retrieval has a 5-second deadline. On initial join, each transport has 12 seconds for readiness, bidirectional stream creation, the hello write and welcome. Leaving has a 500-millisecond deadline covering both the write and confirmation, then releases local state even if the browser never resolves its write. A late stream from a timed-out attempt cannot restore that session.
 
 Tests inspect initial credit SETTINGS received over real HTTP/3, run a match with modern flow-controlled and legacy peers, and exercise stalled connection stages, bounded cleanup, retries and the newer datagram API with ArrayBuffer snapshots.
 
@@ -62,7 +62,7 @@ Manual verification on macOS Safari 27.0 at `http://localhost:8080/`: created a 
 
 ## WebRTC fallback
 
-`/api/config` includes `rtc.url` (same-origin `/api/rtc/offer`) and `rtc.iceServers`. A browser without WebTransport selects RTC immediately. A failed WebTransport connection attempts RTC, while application errors such as an invalid room do not trigger fallback. Each attempt has the same 12-second deadline, including ICE gathering, signaling, channel readiness and welcome. Aborting closes the peer connection and pending fetch/listeners. `?transport=webrtc` forces this path for manual testing.
+`/api/config` includes `rtc.url` (same-origin `/api/rtc/offer`) and `rtc.iceServers`. On initial join a browser without WebTransport selects RTC immediately. A failed WebTransport connection attempts RTC, while application errors such as an invalid room do not trigger fallback. The initial 12-second RTC deadline includes ICE gathering, signaling, channel readiness and welcome. Aborting closes the peer connection and pending fetch/listeners. `?transport=webrtc` prefers this path for manual testing.
 
 The browser creates an RTCPeerConnection and two channels, both with protocol `gh-pvp-v1`:
 
@@ -81,7 +81,7 @@ Manual RTC verification on macOS Safari 27.0 at `http://localhost:8080/?transpor
 
 ## HTTPS fallback
 
-The client tries WebSocket only after the available UDP transport attempts fail, or when resuming a room already joined over WebSocket. An application error such as an expired room still ends the attempt. The client requires `websocket: true` in `/api/config` and builds `/api/socket` from the same approved backend. The endpoint checks the usual Origin allowlist and uses subprotocol `gh-pvp-v1`.
+On initial join the client tries WebSocket after the available UDP transport attempts fail. On resume it tries the previous transport first, then WebSocket if available and still untried, then the remaining supported transports. An application error such as an expired room ends the attempt. The client requires `websocket: true` in `/api/config` and builds `/api/socket` from the same approved backend. The endpoint checks the usual Origin allowlist and uses subprotocol `gh-pvp-v1`.
 
 The socket carries JSON command and event messages as text, and the existing input and snapshot packets as binary frames. All transports share the game hub and room credentials. The server keeps one unsent snapshot per socket and bounds reliable messages and writes. TCP retransmission can still delay snapshots on lossy connections, so the public client keeps WebRTC first.
 
@@ -130,7 +130,9 @@ An RPK `kill` event also reports server-computed `range` in meters, whether the 
 
 `hello.quick:true` atomically selects and occupies a joinable public room while holding the hub lock. Candidates must have a connected human and fewer than ten reserved human seats, and match requested map/mode filters. Quick join skips unstarted or settled host-policy rooms; fuller eligible rooms take priority, then older creation time and room identifier. If no candidate exists, quick join creates one public automatic room and immediately starts its countdown with filler bots. `create:true` always creates a listed host-policy room and waits for the host's `start`. The server no longer stores a public/private flag. Clients still send constant `public:true` for compatibility with older deployed servers, and room events retain constant `public:true` for older clients. Explicit directory-selected joins never fall back to another room and do not auto-start a host lobby.
 
-Resume credentials take precedence over quick/create flags. An expired or unknown credential returns a session error, never a fresh match. After welcome, the browser caches the assigned room and resume credential with `quick:false, create:false`. Disconnected human seats remain reserved for 20 seconds, including for directory capacity and matchmaking.
+Resume credentials take precedence over quick/create flags. An expired or unknown credential returns a session error, never a fresh match. After welcome, the browser caches the assigned room and resume credential with `quick:false, create:false`. Reserved seats count toward directory capacity and matchmaking.
+
+Once an interruption is detected, all recovery attempts share 14 seconds, including retry delays of 0.5, 1, 2 and 4 seconds. Each transport gets at most 12 seconds or its share of the remaining time, whichever is shorter. Recovery requires a valid snapshot containing the local player after `welcome`. If it does not arrive within 5 seconds or the transport deadline, the client tries the next path. Receiving that first snapshot resets the retry budget. The server applies its own seat expiry independently.
 
 The `hello.uid` field is populated only from the B站 Toy SDK profile and is the account key used for one active seat, resume checks, kicks, bans and admission limits. The browser never falls back to nickname, URL data, local storage or player input. Production admission validates the SDK account identifier format before room creation; clients outside the official Toy host cannot enter a protected room.
 
@@ -168,7 +170,7 @@ The mode emits reliable `defusal-planted` and `defusal-halftime` notifications. 
 
 ## Input datagrams
 
-Current clients send exactly **25 bytes**, normally 30 packets/second (750 bytes/second of input payload, excluding QUIC/IP overhead). Little-endian wire format:
+Current clients send exactly **25 bytes**, normally 30 packets/second (750 bytes/second of input payload, excluding QUIC/IP overhead). While a write is in flight, the client keeps only the newest pending input so a pause can still send its neutral input. Disconnecting discards pending input. Little-endian wire format:
 
 | Offset | Type | Meaning |
 |---|---|---|

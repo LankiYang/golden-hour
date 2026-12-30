@@ -16,20 +16,32 @@ export class RoomSession {
   constructor({ net, engine, account, onlineKills, loading, getMap, config, authorize, createUI, timeout = 45000 }) {
     Object.assign(this, { net, engine, account, onlineKills, loading, config, authorize, timeout });
     this.phase = "idle";
+    this.recovering = false;
     const ui = this.ui = createUI(this);
     this.reports = new MatchReportGate();
+    const syncRoom = () => {
+      if (this.scene.ready && !this.recovering) this.setup?.resolve();
+      ui.render();
+    };
     this.scene = new RoomScene({
       net, engine, loading, getMap, catalog: options => ui.catalog(options),
-      onReady: () => { this.setup?.resolve(); ui.render(); },
+      onReady: syncRoom,
       onError: error => this.fail(Error("地图资源加载失败：" + error.message)),
     });
     net.addEventListener("event", ({ detail }) => this.event(detail));
     net.addEventListener("snapshot", ({ detail }) => this.snapshot(detail));
     net.addEventListener("interrupted", () => {
       if (!this.accepting) return;
+      this.recovering = true;
       this.scene.baseline();
       loading.hide();
       if (this.inMatch) engine.pause();
+      ui.render();
+    });
+    net.addEventListener("recovered", () => {
+      if (!this.accepting) return;
+      this.recovering = false;
+      syncRoom();
     });
     net.addEventListener("status", ({ detail }) => {
       if (!this.accepting) return;
@@ -46,6 +58,10 @@ export class RoomSession {
   get accepting() { return this.phase === "joining" || this.phase === "joined"; }
   get inMatch() { return this.room?.phase === "live" || this.room?.phase === "countdown"; }
   get current() { return this.room?.players.find(p => p.id === this.net.id); }
+  get canStart() {
+    return this.phase === "joined" && !this.recovering && !!this.net.writer && this.scene.ready &&
+      !!this.room && !this.inMatch && this.current?.id === this.room.host;
+  }
 
   async join(mode, roomID, deploying = mode === "quick") {
     if (this.phase !== "idle") return;
@@ -132,6 +148,7 @@ export class RoomSession {
       this.scene.reset();
       this.engine.exit();
       this.engine.loadoutKey = null;
+      this.recovering = false;
       this.phase = "idle";
       this.ui.left(error && friendlyError(error));
     }
@@ -150,8 +167,7 @@ export class RoomSession {
     this.ui.error(friendlyError(error));
   }
   start() {
-    if (this.phase !== "joined" || this.inMatch || !this.room || this.current?.id !== this.room.host ||
-        !this.net.writer || !this.scene.ready) return;
+    if (!this.canStart) return;
     this.engine.prepareDeployment();
     this.loading.begin(this.room.mapName || this.room.mapId, this.room.modeName || this.room.modeId);
     this.loading.update(94, "正在等待服务器开战");

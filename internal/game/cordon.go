@@ -81,7 +81,7 @@ func NewFieldHub(root string) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := bundledCatalog(Hotel(), maps, cordonModes(mode))
+	catalog, err := bundledCatalog(nil, maps, cordonModes(mode))
 	if err != nil {
 		return nil, err
 	}

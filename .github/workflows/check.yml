@@ -1,0 +1,38 @@
+name: Engine checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node tools/field-assets.mjs
+      - run: make check
+      - run: go test ./...
+      - run: npm test
+      - name: Check both map catalogs and generated assets
+        run: |
+          npm run check-content
+          npm run check-content -- --cordon-field
+          npm run optimize
+          git diff --exit-code -- dist assets internal/game
+      - name: Build offline package and verify the bundled simulator
+        run: |
+          npm run package-toy -- --cordon-field --out bin/ci
+          cmp <(gzip -dc assets/training/solo.bin) <(gzip -dc bin/ci/assets/training/solo.bin)
+          cmp assets/training/wasm_exec.js bin/ci/assets/training/wasm_exec.js

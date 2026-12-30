@@ -1,0 +1,95 @@
+# Golden Hour FPS 引擎扩展指南
+
+联机房间由 Go 服务端裁决。八图和九图发行包都能在浏览器 Worker 里运行同一套 Go 模拟。训练仓库、锈蚀地带和坠机之地的单人团队死斗采用这条路径。标有 `native: true` 的单人团队死斗仍由原生渲染器模拟。改命中、移动或武器后，两条训练路径都需要试玩。
+
+## 从哪里改
+
+| 目标 | 编辑入口 | 负责校验或执行的模块 |
+| --- | --- | --- |
+| 地图版本、可用模式、热点轮换 | [地图目录](../assets/maps/catalog.json) | [地图加载](../internal/game/map_assets.go)、[Catalog](../internal/game/catalog.go) |
+| 团队死斗变体 | 地图目录顶层的 `teamVariants` | [变体规则和热点配置](../internal/game/content.go) |
+| 新目标、复活条件、胜负规则 | 新建实现 `ModeRuntime` 的 Go 文件 | 每个房间由 `ModeRegistration.New` 创建独立实例 |
+| 枪械参数 | [武器数值](../tools/weapon-source/balance.mjs) | [生成器](../tools/sync-weapon-catalog.mjs) 与渲染器适配脚本 |
+| 枪械槽位、模型、配件与解锁 | [武器目录](../client/weapon-catalog.js) | Go 武器表、客户端枪匠与存档 |
+| 地图场景、HUD 和大厅 | [适配器注册](../client/content-adapters.js) | [RoomScene](../client/room-scene.js) 负责装载和释放 |
+| 单人可选玩法 | [训练目录](../assets/training/catalog.json) | [浏览器训练入口](../client/maps/training-catalog.js)、[Go 单人房间](../internal/game/solo.go) |
+
+服务端启动时读入目录，检查默认组合、模式 ID、出生点和目标位置。`/api/catalog` 与入房校验共用同一份兼容关系。浏览器用适配器筛选可展示的内容。地图和规则配置随 Go 构建生效，修改后要重新构建并重启服务。
+
+## 示例一　给酒店加一个 120 秒、12 分的速战模式
+
+把以下字段合入 `assets/maps/catalog.json` 的顶层，与 `maps` 同级。
+
+```json
+{
+  "teamVariants": [
+    { "id": "blitz", "name": "速战", "timeLimit": 120, "scoreLimit": 12 }
+  ]
+}
+```
+
+将现有酒店条目的 `modes` 改为 `["tdm", "hardpoint", "blitz"]`，保留已有的 `hardpoints`。运行 `npm run check-content`，输出中只有酒店应出现 `blitz`。重新启动本机服务，在大厅选择酒店和速战。新模式沿用 5 对 5、人机补位、出生策略和团队 HUD。时间以秒计，分数为 1 到 65535 的整数。仓库默认目录没有启用此示例。
+
+如果要在酒店单人训练中启用速战，先从原训练组的 `maps` 移出酒店，再复制该组为独立组，只保留酒店，并在组内 `modes` 追加 `{"id":"blitz","name":"速战"}`。每张图仅能属于一个训练组，组内所有地图都要支持所列玩法。仅原生团队死斗可以标为 `native: true`。未登记训练组且不支持 `tdm` 的地图会从训练列表隐藏。
+
+## 示例二　接入一张地图
+
+1. 按[地图包规范](maps-and-modes.md#地图包)准备 `assets/maps/<id>/<version>/`。在同一坐标系导出场景、碰撞、导航、双方出生点和锚点。发布过的版本保留，修改几何时新建版本目录。
+2. 在 `maps` 中追加类似 `{"id":"arena","version":"1","modes":["tdm"]}` 的条目。地图和模式 ID 使用小写字母、数字、下划线或短横线，以字母或数字开头，最多 32 个字符。每张发布地图都显式列出允许的玩法。
+3. 常规 GLB 使用 `clientScene: "gltf"`。需要地图卡片时在 `client/maps/map-profiles.js` 登记预览资源，核对 Go 静态白名单和 Toy 包。新场景类型通过 `registerMapScene` 注册，单人训练还需要 `prepareTrainingWorld`。
+4. 启用热点时把 `hardpoint` 加入该图的 `modes`。以下片段展示轮换顺序，前两项各引用 `gameplay.json` 中唯一的锚点，第三项直接使用地图坐标。实际位置必须匹配新图，至少设三个互异的中心点，半径须大于零。
+
+```json
+{
+  "hardpoints": [
+    { "name": "北门", "anchor": "hp-1", "radius": 5 },
+    { "name": "中庭", "anchor": "hp-2", "radius": 6 },
+    { "name": "南楼", "pos": [2, 3.8, 12], "radius": 4.5 }
+  ]
+}
+```
+
+团队死斗每队至少提供 5 个互不重叠、可站立的出生点。需要人机分路时，在 `gameplay.json` 的 `anchors` 中设置 `tdm-lanes` 数组，放入 2 至 8 个导航节点的精确三维坐标。所有出生点都要能走到每个交战点。进入目录时统一校验并构建路径表，详见[人机寻路](../internal/game/bot_navigation.go)。Source 导入器在 [navigation.py](../tools/source_bsp/navigation.py) 中保存选点，重新烘焙会核对高度和连接数。
+
+运行 `npm run check-maps` 和 `npm run check-content`。启动一局，检查出生方向、楼层高度、遮挡、导航连通、占点顺序和退出后的资源释放。
+
+## 新增一类玩法
+
+参考 [热点争夺](../internal/game/hardpoint.go)。在 `ModeRuntime` 中实现地图约束、阵营、出生、目标更新、命令处理、复活、结算和快照。将每局计时器和占领进度放在实例中。需要定制掉线保留和中途加入策略时，实现 [reconnectPolicy 或 lateJoinPolicy](../internal/game/room_admission.go)。
+
+在 `mapRegistry.teamModes()` 注册对战玩法的工厂。独立合作地图沿用 `NewFieldHub` 和 `cordonModes` 的入口。当前房间校验上限为 10 人、2 队。复用已有 HUD 时填写对应的 `ClientAdapter`，新 HUD 通过 `registerModeAdapter` 注册。适配器的 `prepare(context)` 响应取消信号并返回释放函数。新增浏览器文件时同步检查 `internal/transport/static.go` 和 `tools/package-toy.mjs` 的资源清单。
+
+至少测试两个房间互不影响、强制加入不支持的地图被拒绝、断线恢复、切出场景后无残留，以及胜负条件只结算一次。目录示例覆盖在 [content_test.go](../internal/game/content_test.go)。
+
+## 新增或调整武器
+
+1. 调数值时编辑 `balance`。例如 `stats.dmg` 为近远伤害，`stats.range` 为衰减起止距离，`stats.rpm` 为每分钟射速。`reach`、`reload`、`spread` 描述 Go 模拟的最远射程、换弹秒数及散布。`botDistance` 是人机偏好的交战距离，单位为米。配件修正、后坐轨迹和原生换弹动画仍需分别核对。
+2. 新枪在 `WEAPON_CATALOG` 末尾分配从未使用的 `wireId`，补齐配件、模型装配、解锁和旧档默认值。保留已发布的槽位和协议上限 `[4, 6, 10]`。增加第 11 把枪时要扩展协议版本、客户端声明、服务端允许范围及旧客户端回退测试。
+3. 渲染器只有打包后的 `dist/game.js`。新增枪型仍需安装模型和原生武器定义，确保适配器能唯一定位该定义。请保留可重复运行的脚本，不直接维护生成的 `weapon_catalog_gen.go`。
+4. 运行以下命令。渲染器有变化时，按预烘焙工具输出打开本机地址，等其完成再进行下一步。提交变更前核对 AI、握枪、缩略图和启动包均由新构建生成。
+
+```sh
+npm run sync-weapons
+npm run optimize
+npm run export-bots
+npm run bake-startup
+node tools/bake-startup-pack.mjs
+```
+
+## 构建和回归
+
+建议使用 Go 1.26.12、Node.js 24 和锁文件安装依赖。首次恢复运动场后，修改 Go 模拟、地图目录或训练内容时，重新生成仓库内供本机服务使用的离线文件。
+
+```sh
+npm ci
+node tools/field-assets.mjs
+npm run build-solo
+npm run check-content
+npm run check-content -- --cordon-field
+make check
+go test ./...
+npm test
+npm run package-toy -- --cordon-field --out bin/verify
+```
+
+`check-content` 读取真实 Go 目录并对照客户端场景、模式、训练组合、武器顺序与渲染资源指纹。九图命令行打包从当次源码重新编译离线程序，结果直接写入产物目录。示例未指定联机地址，发布联机版前请按 [Toy 说明](toy.md) 设置后端。浏览器双人联机、武器存档和触屏布局的手动验收入口见 [本地整合测试](../tools/qa-local/README.md)。

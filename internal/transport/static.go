@@ -154,6 +154,10 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 			return nil, err
 		}
 	}
+	_, field := catalog.Map("cordon-field")
+	if err := loadSoloStatic(root, files, field); err != nil {
+		return nil, err
+	}
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
@@ -250,6 +254,53 @@ func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
 }
 
+// Solo team modes use the same simulation as live rooms, even without the
+// optional cooperative assets. Only the browser catalog gets the playlists.
+func loadSoloStatic(root string, files map[string][]byte, field bool) error {
+	for _, name := range []string{"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt"} {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return err
+		}
+		if len(data) == 0 {
+			return fmt.Errorf("empty training asset: %s", name)
+		}
+		files[name] = data
+	}
+	const name = "assets/maps/catalog.json"
+	var registry map[string]json.RawMessage
+	if err := json.Unmarshal(files[name], &registry); err != nil {
+		return err
+	}
+	var solo struct {
+		Field    json.RawMessage
+		Profiles map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(assets.SoloCatalog, &solo); err != nil {
+		return err
+	}
+	if field {
+		var maps []json.RawMessage
+		if err := json.Unmarshal(registry["maps"], &maps); err != nil {
+			return err
+		}
+		registry["maps"], _ = json.Marshal(append(maps, solo.Field))
+	} else {
+		for key, data := range solo.Profiles {
+			var profile struct{ Cooperative bool }
+			if err := json.Unmarshal(data, &profile); err != nil {
+				return err
+			}
+			if profile.Cooperative {
+				delete(solo.Profiles, key)
+			}
+		}
+	}
+	registry["training"], _ = json.Marshal(solo.Profiles)
+	files[name], _ = json.Marshal(registry)
+	return nil
+}
+
 func loadCoopStatic(root string, files map[string][]byte, definition game.MapDefinition) error {
 	prefix := path.Dir(definition.SceneAsset) + "/"
 	bundle := "grayharbor"
@@ -263,33 +314,6 @@ func loadCoopStatic(root string, files map[string][]byte, definition game.MapDef
 			files[prefix+name] = data
 		}
 		return data, err
-	}
-	if definition.ID == "cordon-field" && prefix == "assets/maps/cordon-field/1/" {
-		// Extend only the browser catalog, never the authoritative mode list.
-		for _, name := range []string{"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt"} {
-			data, err := os.ReadFile(filepath.Join(root, name))
-			if err != nil {
-				return err
-			}
-			files[name] = data
-		}
-		const name = "assets/maps/catalog.json"
-		var registry map[string]json.RawMessage
-		if err := json.Unmarshal(files[name], &registry); err != nil {
-			return err
-		}
-		var maps []json.RawMessage
-		if err := json.Unmarshal(registry["maps"], &maps); err != nil {
-			return err
-		}
-		var solo struct{ Field, Profiles json.RawMessage }
-		if err := json.Unmarshal(assets.SoloCatalog, &solo); err != nil {
-			return err
-		}
-		maps = append(maps, solo.Field)
-		registry["training"] = solo.Profiles
-		registry["maps"], _ = json.Marshal(maps)
-		files[name], _ = json.Marshal(registry)
 	}
 	for _, name := range []string{"scene.glb", "actors.json"} {
 		if _, err := read(name); err != nil {

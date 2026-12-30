@@ -27,6 +27,28 @@
       "difficultyLabel": "尸潮难度",
       "defaultDifficulty": "normal"
     },
+    "arena": {
+      "maps": [
+        "killhouse",
+        "rust",
+        "crash"
+      ],
+      "modes": [
+        {
+          "id": "tdm",
+          "name": "团队死斗",
+          "native": false
+        }
+      ],
+      "difficulties": [
+        "recruit",
+        "regular",
+        "hardened",
+        "veteran"
+      ],
+      "difficultyLabel": "人机难度",
+      "defaultDifficulty": "regular"
+    },
     "team": {
       "maps": [
         "hotel",

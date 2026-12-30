@@ -21,7 +21,7 @@ func TestSocketThroughHTTPSProxy(t *testing.T) {
 	world := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
 	world.Build()
 	hub := game.NewHub(world)
-	s := New(hub, Config{Root: "../..", Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
+	s := bundledServer(t, hub, Config{Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
 	defer s.Close()
 	origin := httptest.NewServer(s.TCP.Handler)
 	defer origin.Close()
@@ -121,7 +121,7 @@ func TestSocketM200LoadoutAndExtendedSnapshot(t *testing.T) {
 	world := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
 	world.Build()
 	hub := game.NewHub(world)
-	s := New(hub, Config{Root: "../..", Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
+	s := bundledServer(t, hub, Config{Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
 	defer s.Close()
 	server := httptest.NewServer(s.TCP.Handler)
 	defer server.Close()

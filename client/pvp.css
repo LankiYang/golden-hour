@@ -499,6 +499,24 @@ body.touch-device #pg-toy-unlock :is(button, .btn) { min-height: 44px; }
   cursor: pointer;
 }
 #pg-training .map-card { height: clamp(86px, 21vh, 210px); }
+/* Long catalogs scroll within the briefing, leaving the room controls in place. */
+#online-map.map-grid-long {
+  --map-height: clamp(76px, 12vh, 144px);
+  --map-gap: clamp(5px, 1vw, 14px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, clamp(136px, 14vw, 230px)), 1fr));
+  gap: var(--map-gap);
+  max-height: calc(2 * var(--map-height) + var(--map-gap));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#ui #online-map.map-grid-long .map-card { height: var(--map-height); }
+.map-grid-long .map-card-copy { min-width: 0; }
+.map-grid-long small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .map-card img,
 .map-card::before {
   position: absolute;

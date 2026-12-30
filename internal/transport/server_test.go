@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +57,7 @@ func TestRoomEventsBoundWritesAndReleaseWatcherOnFlushFailure(t *testing.T) {
 
 func TestProductionEntryRedirectKeepsOnlyGameAPIsAndTransports(t *testing.T) {
 	const playerURL = "https://www.bilibili.com/toy/golden-hour/index.html"
-	s := New(game.NewHub(nil), Config{Root: "../..", PlayerURL: playerURL, TLS: &tls.Config{}})
+	s := bundledServer(t, game.NewHub(nil), Config{PlayerURL: playerURL, TLS: &tls.Config{}})
 	request := func(method, target string) *httptest.ResponseRecorder {
 		out := httptest.NewRecorder()
 		s.TCP.Handler.ServeHTTP(out, httptest.NewRequest(method, target, nil))
@@ -79,7 +78,7 @@ func TestProductionEntryRedirectKeepsOnlyGameAPIsAndTransports(t *testing.T) {
 }
 
 func TestRTCOfferRequiresHostedToyOrigin(t *testing.T) {
-	s := New(game.NewHub(nil), Config{Root: "../..", Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
+	s := bundledServer(t, game.NewHub(nil), Config{Origins: []string{toyTestOrigin}, TLS: &tls.Config{}})
 	for _, origin := range []string{"", "https://attacker.example"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/rtc/offer", strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -164,11 +163,7 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	w := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
 	w.Build()
 	hub := game.NewHub(w)
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := New(hub, Config{Addr: addr, PublicURL: origin, Root: root, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin, toyTestOrigin}})
+	s := bundledServer(t, hub, Config{Addr: addr, PublicURL: origin, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin, toyTestOrigin}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -455,15 +450,10 @@ func runTransportMatch(t *testing.T, mixed bool) {
 }
 
 func TestAPICORS(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
 	world := game.Hotel()
 	origin := "https://hotel.example:8008"
-	server := New(game.NewHub(world), Config{
+	server := bundledServer(t, game.NewHub(world), Config{
 		PublicURL: origin,
-		Root:      root,
 		TLS:       &tls.Config{MinVersion: tls.VersionTLS13},
 		Origins:   []string{toyTestOrigin},
 	})

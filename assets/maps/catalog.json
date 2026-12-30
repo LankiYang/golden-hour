@@ -5,23 +5,148 @@
   "maps": [
     {
       "id": "hotel",
-      "version": "3"
+      "version": "3",
+      "modes": [
+        "tdm",
+        "hardpoint"
+      ],
+      "hardpoints": [
+        {
+          "name": "大堂中庭",
+          "pos": [
+            0,
+            0,
+            2
+          ],
+          "radius": 5.5
+        },
+        {
+          "name": "南侧露台",
+          "pos": [
+            0,
+            0,
+            17
+          ],
+          "radius": 5.5
+        },
+        {
+          "name": "二楼东廊",
+          "pos": [
+            15,
+            3.8,
+            -6
+          ],
+          "radius": 5
+        },
+        {
+          "name": "二楼西厅",
+          "pos": [
+            -15,
+            3.8,
+            -6
+          ],
+          "radius": 5
+        }
+      ]
     },
     {
       "id": "sublevel-07",
-      "version": "4"
+      "version": "4",
+      "modes": [
+        "tdm"
+      ]
     },
     {
       "id": "shipment",
-      "version": "3"
+      "version": "3",
+      "modes": [
+        "tdm"
+      ]
     },
     {
       "id": "terminal",
-      "version": "4"
+      "version": "4",
+      "modes": [
+        "tdm",
+        "hardpoint"
+      ],
+      "hardpoints": [
+        {
+          "anchor": "hp-1",
+          "name": "中心候机厅",
+          "radius": 6.5
+        },
+        {
+          "anchor": "hp-2",
+          "name": "下层值机厅",
+          "radius": 6.5
+        },
+        {
+          "anchor": "hp-3",
+          "name": "客机机舱",
+          "radius": 5.5
+        },
+        {
+          "anchor": "hp-4",
+          "name": "汉堡快餐区",
+          "radius": 6.2
+        },
+        {
+          "anchor": "hp-5",
+          "name": "东翼候机廊",
+          "radius": 6.2
+        }
+      ]
     },
     {
       "id": "nuketown",
-      "version": "3"
+      "version": "3",
+      "modes": [
+        "tdm",
+        "hardpoint"
+      ],
+      "hardpoints": [
+        {
+          "anchor": "hp-1",
+          "name": "回车场",
+          "radius": 6.0
+        },
+        {
+          "anchor": "hp-2",
+          "name": "西屋客厅",
+          "radius": 3.4
+        },
+        {
+          "anchor": "hp-3",
+          "name": "东屋客厅",
+          "radius": 3.6
+        },
+        {
+          "anchor": "hp-4",
+          "name": "西屋二层",
+          "radius": 3.4
+        },
+        {
+          "anchor": "hp-5",
+          "name": "出口道路",
+          "radius": 5.0
+        }
+      ]
+    },
+    {
+      "id": "killhouse",
+      "version": "1",
+      "modes": ["tdm"]
+    },
+    {
+      "id": "rust",
+      "version": "1",
+      "modes": ["tdm"]
+    },
+    {
+      "id": "crash",
+      "version": "1",
+      "modes": ["tdm"]
     }
   ]
 }

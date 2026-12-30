@@ -34,36 +34,11 @@ type hardpoint struct {
 	now        float64
 }
 
-// hillMetaByMap names and sizes the hp-* anchors of each map. Interior zones use a
-// radius that stays inside the room; maps without an entry get neutral names.
-var hillMetaByMap = map[string]map[string]struct {
-	name   string
-	radius float64
-}{
-	"terminal": {
-		"hp-1": {name: "中心候机厅", radius: 6.5},
-		"hp-2": {name: "下层值机厅", radius: 6.5},
-		"hp-3": {name: "客机机舱", radius: 5.5},
-		"hp-4": {name: "汉堡快餐区", radius: 6.2},
-		"hp-5": {name: "东翼候机廊", radius: 6.2},
-	},
-	"sublevel-07-defusal": {
-		"hp-1": {name: "变电大厅", radius: 4.5},
-		"hp-2": {name: "西侧开关场", radius: 4.5},
-		"hp-3": {name: "冷却管廊", radius: 3.8},
-		"hp-4": {name: "东侧泵房", radius: 4.0},
-		"hp-5": {name: "西长廊", radius: 3.5},
-	},
-	"nuketown": {
-		"hp-1": {name: "回车场", radius: 6.0},
-		"hp-2": {name: "西屋客厅", radius: 3.4},
-		"hp-3": {name: "东屋客厅", radius: 3.6},
-		"hp-4": {name: "西屋二层", radius: 3.4},
-		"hp-5": {name: "出口道路", radius: 5.0},
-	},
-}
-
 func hardpointHillsForMap(m MapDefinition) []hardpointHill {
+	if len(m.hardpoints) > 0 {
+		return m.hardpoints
+	}
+	// Unconfigured maps retain the legacy hp-* anchor convention.
 	keys := make([]string, 0, 6)
 	for k, pts := range m.Anchors {
 		if strings.HasPrefix(k, "hp-") && len(pts) > 0 {
@@ -74,27 +49,9 @@ func hardpointHillsForMap(m MapDefinition) []hardpointHill {
 		sort.Strings(keys)
 		out := make([]hardpointHill, 0, len(keys))
 		for i, k := range keys {
-			meta := hillMetaByMap[m.ID][k]
-			name := meta.name
-			if name == "" {
-				name = fmt.Sprintf("热点 P%d", i+1)
-			}
-			radius := meta.radius
-			if radius <= 0 {
-				radius = 6.0
-			}
-			out = append(out, hardpointHill{Name: name, Pos: m.Anchors[k][0], Radius: radius})
+			out = append(out, hardpointHill{Name: fmt.Sprintf("热点 P%d", i+1), Pos: m.Anchors[k][0], Radius: 6})
 		}
 		return out
-	}
-	// Built-in 4-hill rotation for Solstice Hotel so Hardpoint works on both large maps.
-	if m.ID == "hotel" && m.World != nil {
-		return []hardpointHill{
-			{Name: "大堂中庭", Pos: Vec{0, 0, 2}, Radius: 5.5},
-			{Name: "南侧露台", Pos: Vec{0, 0, 17}, Radius: 5.5},
-			{Name: "二楼东廊", Pos: Vec{15, 3.8, -6}, Radius: 5.0},
-			{Name: "二楼西厅", Pos: Vec{-15, 3.8, -6}, Radius: 5.0},
-		}
 	}
 	return nil
 }

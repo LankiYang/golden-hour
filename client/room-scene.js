@@ -90,15 +90,18 @@ export class RoomScene {
         signal.throwIfAborted();
         const context = { engine: this.engine, room: this.room, map: adapters.map, mapData: data, signal,
           onProgress: progress => { if (!signal.aborted) this.loading.progress(progress); } };
-        let scene, mode;
-        const cleanup = () => { disposeAdapter(mode); disposeAdapter(scene); };
+        // Release mounted layers before engine.exit restores the native HUD,
+        // even if the mode is still loading. A late result drains only itself.
+        const disposers = [];
+        const cleanup = () => { while (disposers.length) disposeAdapter(disposers.pop()); };
+        this.cleanup = cleanup;
         try {
-          scene = await adapters.scene.prepare(context);
+          disposers.push(await adapters.scene.prepare(context));
           signal.throwIfAborted();
-          mode = await adapters.adapter.prepare(context);
+          disposers.push(await adapters.adapter.prepare(context));
           signal.throwIfAborted();
-          this.cleanup = cleanup;
         } catch (error) {
+          if (this.cleanup === cleanup) this.cleanup = null;
           cleanup();
           throw error;
         }

@@ -7,6 +7,9 @@ const profiles = new Map([
   ['shipment', { title: '集装箱近战', new: true }],
   ['terminal', { title: '双层航站楼 · 客机', new: true }],
   ['nuketown', { title: '两屋对向 · 回车场', new: true, trimBatches: true }],
+  ['killhouse', { title: 'Killhouse · 室内训练场', new: true }],
+  ['rust', { title: 'Rust · 沙地高塔', new: true }],
+  ['crash', { title: 'Crash · 街巷与残骸', new: true }],
   ['dust2', { title: '爆破模式 · A / B', new: true, trimBatches: true }],
   ['cordon-field', {
     title: '球场看台 · 医疗营地', new: true, shortName: true, actorSet: 'cordon',

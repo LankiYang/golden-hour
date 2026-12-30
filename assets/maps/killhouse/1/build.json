@@ -1,0 +1,32 @@
+{
+  "source": "de_killhouse.bsp",
+  "sourceSHA256": "1738cc9b59782bd962f287e471f4cf8607e9b8d8c48a29acde5ecea3ed5a0678",
+  "bspVersion": 21,
+  "textures": {
+    "embedded": 0,
+    "procedural": 30
+  },
+  "props": {
+    "procedural": 139,
+    "triangles": 21924,
+    "replacedLadders": 1,
+    "unavailable": 9,
+    "coverBoxes": 78,
+    "checkedInstances": 139,
+    "adjustedInstances": 40
+  },
+  "physics": {
+    "brushBoxes": 4406,
+    "terrainBoxes": 0,
+    "colliders": 4484,
+    "nodes": 2720,
+    "spawns": 20
+  },
+  "batches": 45,
+  "triangles": 64139,
+  "compressionErrors": {
+    "POSITION": 0.015625,
+    "NORMAL": 0.3153108324359305,
+    "COLOR_0": 0.0037500858306884766
+  }
+}

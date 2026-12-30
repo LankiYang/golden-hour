@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Connection, decodeCosmeticEvent, decodeSnapshot } from "./net.js";
+import { loadApiConfig } from "./api-config.js";
 import { World, motion, SPRINT, CROUCH, SLIDE } from "./simulation.js";
 
 test("reject malformed, truncated, future-version and nonfinite snapshots", () => {
@@ -226,6 +227,150 @@ function mockTransport(t, { ready, open, write, inputWrite, close, modernDatagra
 }
 const hello = { name: "test", create: true };
 const config = { url: "https://localhost:8443/connect" };
+function playerFrame(id, tick = 1) {
+  const bytes = new Uint8Array(88), view = new DataView(bytes.buffer);
+  bytes.set([0x48, 0x47, 1, 2]);
+  view.setUint32(4, tick, true);
+  bytes[13] = 1;
+  view.setUint32(24, id, true);
+  return bytes;
+}
+
+test("a resume welcome without local snapshots cannot replenish the retry budget", { timeout: 2000 }, async t => {
+  const transports = mockTransport(t, { write(transport, command) {
+    if (command.type !== "hello") return;
+    transport.event({ type: "welcome", id: 7, room: "ABCD1234", resume: "keep-seat" });
+    transport.snapshots.enqueue(playerFrame(command.resume ? 99 : 7));
+  } });
+  const connection = new Connection({ snapshotTimeoutMs: 20 });
+  t.after(() => connection.leave());
+  connection.recovery.delays = [0, 0];
+  const stopped = new Promise(resolve => connection.addEventListener("disconnected", resolve, { once: true }));
+  await connection.connect(hello, config);
+  connection.fail(connection.generation);
+  await stopped;
+  assert.equal(connection.metrics.snapshots, 1);
+  assert.equal(transports.length, 3);
+  assert.ok(transports.every(transport => transport.didClose));
+  assert.equal(connection.writer, null);
+  assert.equal(connection.recovery.timer, null);
+});
+
+test("a failed UDP resume reserves time for socket fallback within the same deadline", async t => {
+  mockTransport(t);
+  const approved = await loadApiConfig(undefined, "https://test.invalid", async () => ({
+    ok: true, json: async () => ({ ...config, websocket: true }),
+  }));
+  const socket = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: class {} });
+  t.after(() => socket ? Object.defineProperty(globalThis, "WebSocket", socket) : delete globalThis.WebSocket);
+  const connection = new Connection();
+  const attempts = [], retries = [];
+  let now = 0;
+  connection.recovery.now = () => now;
+  connection.recovery.schedule = (fn, delay) => { retries.push(fn); now += delay; return fn; };
+  connection.config = approved;
+  connection.hello = { resume: "keep-seat" };
+  connection.metrics.transport = "webtransport";
+  connection.intentional = false;
+  connection.connectAttempt = async (message, config, kind, { timeoutMs }) => {
+    assert.equal(message.resume, "keep-seat");
+    attempts.push({ kind, at: now, timeoutMs });
+    now += timeoutMs;
+    connection.generation += 2;
+    throw Error("timeout");
+  };
+  const failures = [];
+  connection.addEventListener("disconnected", e => failures.push(e.detail));
+  connection.reconnect(0);
+  await retries.shift()();
+  assert.deepEqual(attempts.map(a => a.kind), ["webtransport", "websocket"]);
+  assert.ok(attempts[1].timeoutMs > 0 && attempts[1].at < 12000);
+  assert.ok(now + 6000 <= 20000);
+  assert.equal(failures.length, 1);
+  assert.equal(retries.length, 0);
+});
+
+test("resuming waits for this seat before announcing success and leave cancels the wait", async t => {
+  const transports = mockTransport(t);
+  const connection = new Connection();
+  const statuses = [];
+  connection.addEventListener("status", e => statuses.push(e.detail));
+  await connection.connect(hello, config);
+  const retries = [];
+  connection.recovery.schedule = fn => { retries.push(fn); return fn; };
+  connection.fail(connection.generation);
+  const first = retries.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  transports[1].snapshots.enqueue(playerFrame(9, 10));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(connection.recovery.attempt, 1);
+  assert.equal(connection.latestTick, 0);
+  assert.notEqual(statuses.at(-1), "已连接");
+  transports[1].snapshots.enqueue(playerFrame(7));
+  await first;
+  assert.equal(statuses.at(-1), "已连接");
+  assert.equal(connection.recovery.attempt, 0);
+  assert.equal(connection.latestTick, 1);
+
+  connection.fail(connection.generation);
+  const second = retries.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  await connection.leave();
+  await second;
+  assert.equal(connection.writer, null);
+  assert.equal(connection.recovery.timer, null);
+  assert.equal(retries.length, 0);
+  assert.equal(statuses.filter(s => s === "已连接").length, 2);
+});
+
+test("scene-synced recovery waits for both a fresh room and a local snapshot in either order", async t => {
+  const transports = mockTransport(t);
+  const connection = new Connection();
+  t.after(() => connection.leave());
+  const retries = [], recovered = [];
+  connection.recovery.schedule = fn => { retries.push(fn); return fn; };
+  connection.addEventListener("recovered", () => recovered.push(connection.generation));
+  await connection.connect({ ...hello, sceneSync: true }, config);
+  for (const roomFirst of [true, false]) {
+    connection.fail(connection.generation);
+    const retry = retries.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    const transport = transports.at(-1);
+    const room = () => transport.event({ type: "room", room: "ABCD1234", host: 7 });
+    const snapshot = () => transport.snapshots.enqueue(playerFrame(7));
+    const [first, second] = roomFirst ? [room, snapshot] : [snapshot, room];
+    first();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(connection.writer);
+    assert.equal(recovered.includes(connection.generation), false);
+    second();
+    await retry;
+    assert.equal(recovered.at(-1), connection.generation);
+  }
+  assert.equal(recovered.length, 2);
+});
+
+test("a missing room after resume expires even when snapshots are arriving", { timeout: 2000 }, async t => {
+  mockTransport(t, { write(transport, command) {
+    if (command.type !== "hello") return;
+    transport.event({ type: "welcome", id: 7, room: "ABCD1234", resume: "keep-seat" });
+    if (command.resume) transport.snapshots.enqueue(playerFrame(7));
+  } });
+  const connection = new Connection({ snapshotTimeoutMs: 20 });
+  t.after(() => connection.leave());
+  const retries = [], transitions = [];
+  connection.recovery.delays = [0];
+  connection.recovery.schedule = fn => { retries.push(fn); return fn; };
+  for (const name of ["interrupted", "recovered", "disconnected"])
+    connection.addEventListener(name, () => transitions.push(name));
+  await connection.connect({ ...hello, sceneSync: true }, config);
+  connection.fail(connection.generation);
+  await retries.shift()();
+  assert.equal(connection.metrics.snapshots, 1);
+  assert.deepEqual(transitions, ["interrupted", "disconnected"]);
+  assert.equal(connection.writer, null);
+});
 
 test("quick welcome pins reconnect to the accepted room; expired resume cannot rematch", async (t) => {
   const hellos = [];
@@ -371,6 +516,29 @@ test("a single stalled reliable write times out and closes its transport", async
   await connection.leave();
 });
 
+test("a busy datagram lane coalesces movement and sends a final neutral pause input", async t => {
+  const packets = [];
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  mockTransport(t, { inputWrite: async (_, bytes) => {
+    await wait;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    packets.push([view.getUint32(4, true), view.getFloat32(8, true), view.getUint8(24)]);
+  } });
+  const connection = new Connection();
+  await connection.connect(hello, config);
+  const first = connection.input({ seq: 1, forward: 1, buttons: SPRINT });
+  await connection.input({ seq: 2, forward: -1 });
+  await connection.input({ seq: 3, forward: 0, buttons: 0 });
+  release();
+  await first;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(packets, [[1, 1, SPRINT], [3, 0, 0]]);
+  assert.equal(connection.metrics.inputDropped, 1);
+  assert.equal(connection.metrics.inputPackets, 2);
+  await connection.leave();
+});
+
 test("a hung datagram write cannot freeze inputs or mutate packets after reconnect", async (t) => {
   const writes = [];
   mockTransport(t, { inputWrite(_transport, bytes) {
@@ -379,6 +547,7 @@ test("a hung datagram write cannot freeze inputs or mutate packets after reconne
   const connection = new Connection();
   await connection.connect(hello, config);
   const oldInput = connection.input({ seq: 1, forward: 1 });
+  await connection.input({ seq: 2, forward: 0 });
   await new Promise(resolve => setImmediate(resolve));
   await connection.leave();
   await connection.connect(hello, config);

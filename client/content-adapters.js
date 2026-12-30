@@ -15,8 +15,9 @@ const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const modes = new Map();
 
 export function registerModeAdapter(id, adapter) {
-  if (!ID.test(id) || !adapter || typeof adapter.prepare !== "function")
+  if (typeof id !== "string" || !ID.test(id) || !adapter || typeof adapter.prepare !== "function")
     throw Error("无效的客户端模式适配器。");
+  if (modes.has(id)) throw Error("重复的模式适配器 " + id);
   modes.set(id, adapter);
 }
 

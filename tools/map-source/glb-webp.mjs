@@ -2,10 +2,11 @@ import sharp from 'sharp';
 
 // Re-encode embedded JPEG/PNG textures to WebP when that is smaller (EXT_texture_webp).
 // Normal maps get a higher quality than colour maps; alpha stays lossless.
-export async function reencodeGlbImagesToWebp(bytes, { quality = 82, normalQuality = 90 } = {}) {
+export async function reencodeGlbImagesToWebp(bytes, { quality = 82, normalQuality = 90, opaqueImages } = {}) {
   const jsonLength = bytes.readUInt32LE(12);
   const gltf = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'));
   const bin = bytes.subarray(28 + jsonLength);
+  const solid = new Set((gltf.textures || []).filter(t => opaqueImages?.has(t.name)).map(t => t.source));
   const normalImages = new Set();
   for (const material of gltf.materials || []) {
     const index = material.normalTexture?.index;
@@ -30,7 +31,9 @@ export async function reencodeGlbImagesToWebp(bytes, { quality = 82, normalQuali
       // Textures with an alpha channel (cut-out lettering) stay lossless so the colour under
       // transparent texels cannot bleed into the letter edges when the texture is filtered.
       const meta = await sharp(src).metadata();
-      const options = meta.hasAlpha
+      // Canvas exports RGBA even for solid colour textures. Permit an author to
+      // mark these explicitly so the encoder can compress their colour channels.
+      const options = meta.hasAlpha && !solid.has(imageIndex)
         ? { lossless: true, effort: 5 }
         : { quality: normalImages.has(imageIndex) ? normalQuality : quality, alphaQuality: 100, effort: 5 };
       const webpBytes = await sharp(src).webp(options).toBuffer();

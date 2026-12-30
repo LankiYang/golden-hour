@@ -1,3 +1,6 @@
+import { buildSolo } from "./build-solo.mjs";
+import { rendererWeapons } from "./weapon-source/balance.mjs";
+import { parseStartupPackHeader } from "../client/startup-pack.js";
 import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
 import { MODEL_WEAPONS } from '../client/weapon-catalog.js';
 import { previewFile } from '../client/maps/map-profiles.js';
@@ -8,6 +11,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { apiOrigin } from "../client/api-config.js";
+import { trainingByMap } from "../client/maps/training-catalog.js";
 import { mapPublicFiles } from './map-bundles.mjs';
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -23,7 +27,7 @@ const publicFiles = [
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
-  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
+  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
   "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
@@ -59,7 +63,12 @@ async function canonicalDestination(destination) {
   }
 }
 
-// Share the cooperative scene and ship the offline simulation only with the field.
+// Keep the browser playlists in sync with loadSoloStatic in the Go server.
+export function trainingRelease({ field, profiles }, includeField) {
+  if (includeField) return { field, profiles };
+  return { profiles: Object.fromEntries(Object.entries(profiles).filter(([, profile]) => !profile.cooperative)) };
+}
+
 async function fieldAssets(root) {
   const prefix = 'assets/maps/cordon-field/1/';
   const assets = new Map();
@@ -74,8 +83,6 @@ async function fieldAssets(root) {
   if (scene.id !== 'cordon-field' || scene.version !== '1' || scene.sceneAsset !== prefix + 'scene.glb')
     throw Error('Wrong cooperative map');
   assets.set(prefix + 'manifest.json', Buffer.from(JSON.stringify(scene)));
-  for (const name of ['assets/training/solo.bin','assets/training/wasm_exec.js','assets/training/GO-LICENSE.txt','client/solo-worker.js'])
-    assets.set(name, await fs.readFile(path.join(root, name)));
   const actors = await read('actors.json');
   const meta = JSON.parse(actors);
   assets.set(prefix + 'actors.json', actors);
@@ -93,8 +100,18 @@ async function fieldAssets(root) {
   return assets;
 }
 
+export function validateStartupAssets(bundle, pack) {
+  const hash = createHash("sha256").update(bundle).digest("hex");
+  parseStartupPackHeader(pack.buffer.slice(pack.byteOffset, pack.byteOffset + pack.length), hash);
+  const source = bundle.toString("utf8");
+  for (const [id, definition] of Object.entries(rendererWeapons)) {
+    if (!source.includes(definition)) throw Error("Renderer weapon balance is out of date: " + id);
+  }
+  return hash;
+}
+
 export async function packageToy({
-  root = projectRoot, field = false, out = "bin/toy", apiOrigin: configuredOrigin = (process.env.GH_API_ORIGIN ?? defaultApiOrigin).trim(), preferredTransport,
+  root = projectRoot, field = false, rebuildSolo = false, out = "bin/toy", apiOrigin: configuredOrigin = (process.env.GH_API_ORIGIN ?? defaultApiOrigin).trim(), preferredTransport,
 } = {}) {
   await checkWeaponCatalog();
   root = await fs.realpath(root);
@@ -120,6 +137,13 @@ export async function packageToy({
   // Validate every input before touching an existing output.
   const files = [...publicFiles, ...await mapPublicFiles(root)];
   const extras = field ? await fieldAssets(root) : new Map();
+  // The default package uses the checked-in simulator, without requiring Go
+  // or a restored cooperative map. Field releases rebuild it from source.
+  const simulation = field && rebuildSolo ? await buildSolo() : null;
+  for (const name of ['assets/training/solo.bin', 'assets/training/wasm_exec.js', 'assets/training/GO-LICENSE.txt']) {
+    if (simulation) extras.set(name, simulation.get(name));
+    else files.push(name);
+  }
   // Include cards only for maps actually shipped, never every local preview.
   for (const file of [...files, ...extras.keys()]) {
     const match = /^assets\/maps\/([^/]+)\/[^/]+\/scene\.glb$/.exec(file);
@@ -132,16 +156,17 @@ export async function packageToy({
       throw Error(`Public input must be a regular, non-symlink file: ${name}`);
   }
   files.push(...extras.keys());
-  if (field) {
-    const name = 'assets/maps/catalog.json';
-    const registry = JSON.parse(await fs.readFile(path.join(root, name)));
-    const solo = JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json')));
-    registry.maps.push(solo.field);
-    registry.training = solo.profiles;
-    extras.set(name, Buffer.from(JSON.stringify(registry)));
-  }
+  const catalog = 'assets/maps/catalog.json';
+  const registry = JSON.parse(await fs.readFile(path.join(root, catalog)));
+  const solo = trainingRelease(JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json'))), field);
+  if (field) registry.maps.push(solo.field);
+  trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])));
+  registry.training = solo.profiles;
+  extras.set(catalog, Buffer.from(JSON.stringify(registry)));
   const bundle = await fs.readFile(path.join(root, "dist/game.js"));
-  const bundleHash = createHash("sha256").update(bundle).digest("hex");
+  const pack = await fs.readFile(path.join(root, "assets/startup-pack.bin"));
+  const bundleHash = validateStartupAssets(bundle, pack);
+  extras.set("assets/startup-pack.bin", pack);
   let html = await fs.readFile(path.join(root, "index.html"), "utf8");
   if (!/<html\b[^>]*\bdata-bundle="[^"]*"/i.test(html)) throw Error("index.html is missing its data-bundle attribute.");
   html = html.replace(/<html\b[^>]*>/i, tag => tag
@@ -208,9 +233,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     }, allowPositionals: false });
     if (values.help) console.log(help);
     else {
-      if (values["cordon-field"]) await import("./build-solo.mjs");
       console.log(JSON.stringify(await packageToy({
-        field: values["cordon-field"], out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
+        field: values["cordon-field"], rebuildSolo: true, out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
       }), null, 2));
     }
   } catch (error) {

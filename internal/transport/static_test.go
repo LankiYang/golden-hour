@@ -6,20 +6,39 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/LankiYang/golden-hour/assets"
+	"github.com/LankiYang/golden-hour/internal/game"
 )
 
+// These tests all serve the same bundled maps. Validate and compress the
+// actual assets once per HTML variant, while each server owns its own hub,
+// routes and transports. Custom asset roots or catalogs must use New.
+var bundledAssets = map[bool]func() (*staticFiles, error){
+	false: sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, false) }),
+	true:  sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, true) }),
+}
+
+func testAssets(t *testing.T, dev bool) *staticFiles {
+	t.Helper()
+	assets, err := bundledAssets[dev]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return assets
+}
+
+func bundledServer(t *testing.T, hub *game.Hub, c Config) *Server {
+	t.Helper()
+	return newServer(hub, c, testAssets(t, c.Dev && !c.RequireUID))
+}
+
 func TestVersionedAssetCachingAndCompression(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	assets, err := loadStatic(root, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	assets := testAssets(t, false)
 	get := func(url, encoding, etag string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", url, nil)
 		req.Header.Set("Accept-Encoding", encoding)
@@ -32,10 +51,7 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
 	}
-	devAssets, err := loadStatic(root, nil, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	devAssets := testAssets(t, true)
 	devOut := httptest.NewRecorder()
 	devAssets.ServeHTTP(devOut, httptest.NewRequest("GET", "/", nil))
 	if !strings.Contains(devOut.Body.String(), `data-local-dev="1"`) {
@@ -100,14 +116,21 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 		t.Fatalf("retired operator overlay is still public: %d", asset.Code)
 	}
 	var registry struct {
-		Maps []struct{ ID, Version string }
+		Maps     []struct{ ID, Version string }
+		Training map[string]json.RawMessage
 	}
 	if err := json.Unmarshal(get("/assets/maps/catalog.json", "", "").Body.Bytes(), &registry); err != nil {
 		t.Fatal(err)
 	}
-	mapResources := []string{"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt"}
+	if registry.Training["arena"] == nil || registry.Training["survival"] != nil {
+		t.Fatal("default browser catalog must expose team training without the stadium")
+	}
+	mapResources := []string{
+		"client/vendor/gltf-loader.js", "client/vendor/three-core.js", "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
+		"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt", "client/solo-worker.js",
+	}
 	for _, ref := range registry.Maps {
-		for _, file := range []string{"manifest.json", "scene.glb", "LICENSE.txt"} {
+		for _, file := range []string{"manifest.json", "world.json", "gameplay.json", "scene.glb", "LICENSE.txt"} {
 			mapResources = append(mapResources, "assets/maps/"+ref.ID+"/"+ref.Version+"/"+file)
 		}
 	}
@@ -120,6 +143,44 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	for _, name := range []string{"/tools/map-source/sublevel-07.js", "/assets/maps/sublevel-07/3/props.glb", "/assets/maps/sublevel-07/2/scene.glb"} {
 		if get(name, "", "").Code != 404 {
 			t.Fatalf("exposed authoring asset %s", name)
+		}
+	}
+}
+
+func TestSoloStaticCatalog(t *testing.T) {
+	base, err := assets.Maps.ReadFile("maps/catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "assets/maps/catalog.json"
+	for _, field := range []bool{false, true} {
+		files := map[string][]byte{name: base}
+		if err := loadSoloStatic("../..", files, field); err != nil {
+			t.Fatal(err)
+		}
+		var registry struct {
+			Maps     []struct{ ID string }
+			Training map[string]struct {
+				Maps  []string
+				Modes []struct {
+					ID     string
+					Native bool
+				}
+			}
+		}
+		if err := json.Unmarshal(files[name], &registry); err != nil {
+			t.Fatal(err)
+		}
+		arena := registry.Training["arena"]
+		if !slices.Equal(arena.Maps, []string{"killhouse", "rust", "crash"}) ||
+			len(arena.Modes) != 1 || arena.Modes[0].ID != "tdm" || arena.Modes[0].Native {
+			t.Fatalf("field=%v: expected solo team simulation, got %+v", field, arena)
+		}
+		_, survival := registry.Training["survival"]
+		if survival != field || slices.ContainsFunc(registry.Maps, func(m struct{ ID string }) bool {
+			return m.ID == "cordon-field"
+		}) != field {
+			t.Fatalf("field=%v: inconsistent cooperative playlist", field)
 		}
 	}
 }

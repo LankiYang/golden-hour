@@ -1,0 +1,32 @@
+{
+  "source": "dm_rust.bsp",
+  "sourceSHA256": "0941895d76a0626d416653e0759bf83c8a505a22502f0e1bcfe2bcd006e8761e",
+  "bspVersion": 21,
+  "textures": {
+    "embedded": 0,
+    "procedural": 32
+  },
+  "props": {
+    "replacedLadders": 5,
+    "unavailable": 87,
+    "procedural": 314,
+    "triangles": 35368,
+    "omitted": 3,
+    "coverBoxes": 63,
+    "checkedInstances": 314,
+    "adjustedInstances": 30
+  },
+  "physics": {
+    "brushBoxes": 2782,
+    "terrainBoxes": 1186,
+    "colliders": 4035,
+    "nodes": 3808,
+    "spawns": 32
+  },
+  "batches": 38,
+  "triangles": 84031,
+  "compressionErrors": {
+    "POSITION": 0.015625,
+    "NORMAL": 0.37425724747749156
+  }
+}

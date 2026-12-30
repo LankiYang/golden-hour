@@ -29,7 +29,8 @@ func (p *Player) rpkWeapon(w Weapon) Weapon {
 }
 
 func (p *Player) rpkMovement() (float64, float64) {
-	mobility, adsMove := .80, .66
+	base := weaponCatalog[p.Weapon]
+	mobility, adsMove := base.mobility, base.adsMove
 	if p.RPKBuild.Underbarrel == "rpkfold" {
 		mobility *= 1.04
 	}
@@ -48,7 +49,7 @@ func (p *Player) updateRPKAim(_ float64, buttons uint8) {
 		p.RPKADS = 0
 		return
 	}
-	adsTime := .31
+	adsTime := weaponCatalog[p.Weapon].adsTime
 	if p.RPKBuild.Optic == "rpkprism" {
 		adsTime *= .88
 	} else if p.RPKBuild.Optic == "rpkscope" {
@@ -68,7 +69,8 @@ func (p *Player) updateRPKAim(_ float64, buttons uint8) {
 }
 
 func (p *Player) rpkSpread(now float64) float64 {
-	spread := 2.0 + math.Hypot(p.Motion.Vel.X, p.Motion.Vel.Z)/6.9*1.6
+	base := weaponCatalog[p.Weapon]
+	spread := base.hipMin + math.Hypot(p.Motion.Vel.X, p.Motion.Vel.Z)/6.9*1.6
 	if now-p.LastShotAt < .7 {
 		spread += math.Max(0, .7-(now-p.LastShotAt)) * 2.4
 	}
@@ -83,7 +85,7 @@ func (p *Player) rpkSpread(now float64) float64 {
 	}
 	spread = math.Min(spread, 11)
 	ads := p.RPKADS * p.RPKADS * (3 - 2*p.RPKADS)
-	precision := .10
+	precision := base.adsPrecision
 	if !p.Motion.Ground {
 		precision += .7
 	}

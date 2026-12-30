@@ -11,6 +11,31 @@ async function readJSON(url, signal, fetcher) {
   return response.json();
 }
 
+// The browser and release checks must reject the same malformed playlists.
+// A map belongs to at most one profile, independent of JSON key order.
+export function trainingByMap(profiles, maps) {
+  const index = new Map();
+  const key = id => typeof id === 'string' && ID.test(id);
+  for (const profile of Object.values(profiles ?? {})) {
+    if (!profile || !Array.isArray(profile.maps) || !profile.maps.length ||
+        !Array.isArray(profile.modes) || !profile.modes.length ||
+        !profile.modes.every(mode => key(mode?.id) && typeof mode.name === 'string' && mode.name &&
+          (mode.native === undefined || mode.native === false || (mode.native === true && mode.id === 'tdm'))) ||
+        new Set(profile.modes.map(mode => mode.id)).size !== profile.modes.length ||
+        !Array.isArray(profile.difficulties) || !profile.difficulties.includes(profile.defaultDifficulty) ||
+        !profile.difficulties.every(key) || !profile.difficultyLabel)
+      throw Error('单人训练模式配置无效。');
+    for (const id of profile.maps) {
+      if (!maps.has(id) || index.has(id)) throw Error('单人训练地图缺失或重复 ' + id);
+      const allowed = maps.get(id).modes;
+      if (allowed !== undefined && (!Array.isArray(allowed) || profile.modes.some(mode => !allowed.includes(mode.id))))
+        throw Error('单人训练模式与地图不兼容 ' + id);
+      index.set(id, profile);
+    }
+  }
+  return index;
+}
+
 export async function loadTrainingCatalog(fetcher = fetch) {
   const signal = AbortSignal.timeout(8000);
   const registry = await readJSON(new URL('catalog.json', base), signal, fetcher);
@@ -18,29 +43,28 @@ export async function loadTrainingCatalog(fetcher = fetch) {
       new Set(registry.maps.map(map => map?.id)).size !== registry.maps.length ||
       !registry.maps.every(map => ID.test(map?.id) && VERSION.test(map.version)))
     throw Error('单人训练地图目录无效。');
+  const refs = new Map(registry.maps.map(map => [map.id, map]));
+  const profiles = trainingByMap(registry.training, refs);
   const maps = await Promise.all(registry.maps.map(async ({ id, version }) => {
-    const training = Object.values(registry.training ?? {}).find(profile => profile.maps.includes(id));
+    const training = profiles.get(id);
     const manifest = await readJSON(new URL(id + '/' + version + '/manifest.json', base), signal, fetcher);
     if (manifest.schema !== 1 || manifest.id !== id || manifest.version !== version || !manifest.name ||
         manifest.worldAsset !== 'world.json' || manifest.gameplayAsset !== 'gameplay.json' ||
         !validSceneDescriptor(manifest))
       throw Error('单人训练地图配置无效。');
-    if (training !== undefined) {
-      if (!Array.isArray(training.modes) || !training.modes.length ||
-          !training.modes.every(mode => ID.test(mode?.id) && mode.name) ||
-          !Array.isArray(training.difficulties) || !training.difficulties.includes(training.defaultDifficulty) ||
-          !training.difficulties.every(id => ID.test(id)) || !training.difficultyLabel)
-        throw Error('单人训练模式配置无效。');
-      manifest.training = training;
-    }
+    if (training) manifest.training = training;
     return manifest;
   }));
   const available = maps.filter(map => {
     const adapter = mapSceneAdapter(map.clientScene);
+    // Maps without an explicit solo profile only support native TDM.
+    const modes = refs.get(map.id).modes;
+    if (!map.training && modes !== undefined && (!Array.isArray(modes) || !modes.includes('tdm'))) return false;
     return map.training !== false && (adapter === nativeScene || typeof adapter?.prepareTrainingWorld === 'function');
   });
-  if (!available.some(map => map.id === registry.defaultMap)) throw Error('缺少默认训练地图。');
-  return { defaultMap: registry.defaultMap, maps: available };
+  if (!refs.has(registry.defaultMap) || !available.length) throw Error('缺少默认训练地图。');
+  const first = available.find(map => map.id === registry.defaultMap) ?? available[0];
+  return { defaultMap: first.id, maps: available };
 }
 
 export async function loadTrainingMap(map, signal, fetcher = fetch) {
