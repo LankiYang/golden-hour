@@ -126,17 +126,17 @@ function resetShadows(scene) {
   });
 }
 
-export function installWebGLRecovery(gh, suspend) {
-  const gfx = gh.debug.gfx;
+export function installWebGLRecovery(runtime, suspend) {
+  const gfx = runtime.gfx;
   const canvas = gfx.renderer.domElement;
   if (recoveries.has(canvas)) return recoveries.get(canvas);
   const record = contexts.get(canvas);
   if (!record?.context) throw Error("WebGL recovery requires the shared context factory");
   const render = gfx.render;
-  const callbacks = gh.debug.ctx.hud.menus.cb;
+  const callbacks = runtime.ctx.hud.menus.cb;
   const resume = callbacks.onResume;
   let revision = 0;
-  const resumeNote = gh.debug.ctx.hud.menus.pages?.pause?.querySelector('[data-act="resume"] em');
+  const resumeNote = runtime.ctx.hud.menus.pages?.pause?.querySelector('[data-act="resume"] em');
   const originalResumeNote = resumeNote?.textContent;
   let disposed = false;
   let restoring = false;
@@ -149,7 +149,7 @@ export function installWebGLRecovery(gh, suspend) {
   };
   const guardedRender = function (dt) {
     if (available()) return render.call(gfx, dt);
-    if (gh.G.state === "playing") suspend("webgl-unavailable");
+    if (runtime.game.state === "playing") suspend("webgl-unavailable");
   };
   const guardedResume = function (...args) {
     if (!available()) {

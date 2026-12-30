@@ -115,17 +115,17 @@ test("desktop hook cancels only bound gameplay keys; modifier keyup and blur can
   Object.assign(doc, { defaultView: win, hidden: false, hasFocus: () => true });
   canvas.ownerDocument = doc; canvas.style = {};
   Object.assign(i, { el: canvas, unlock() {} });
-  const gh = { G: { state: "playing" }, debug: { input: i, ctx: { hud: { show() {} }, match: {} } } };
+  const runtime = { game: { state: "playing" }, input: i, ctx: { hud: { show() {} }, match: {} } };
   const b = new KeyBindings(); b.assign("forward", 0, "KeyI");
-  installDesktopInput(gh, b);
+  installDesktopInput(runtime, b);
   const event = (code, rest = {}) => { const e = new Event("keydown", { cancelable: true }); Object.assign(e, { code, ...rest }); win.dispatchEvent(e); return e; };
   assert.equal(event("KeyI").defaultPrevented, true);
   assert.equal(event("KeyW").defaultPrevented, false);
   i.handleKeyboard(event("KeyI"), true); assert.ok(i.keys.has("KeyW"));
   i.handleKeyboard({ code: "KeyI", metaKey: true }, false); assert.equal(i.keys.size, 0);
   i.handleKeyboard(event("KeyI"), true); win.dispatchEvent(new Event("blur"));
-  assert.equal(i.keys.size, 0); assert.equal(i.boundInput.held.size, 0); assert.equal(gh.G.state, "paused");
-  gh.G.state = "playing";
+  assert.equal(i.keys.size, 0); assert.equal(i.boundInput.held.size, 0); assert.equal(runtime.game.state, "paused");
+  runtime.game.state = "playing";
   b.capturing = true; i.handleKeyboard(event("KeyI"), true); assert.equal(i.keys.size, 0);
 });
 

@@ -40,7 +40,7 @@ test('entering and leaving authored maps invalidates cached nodes on reused acto
   const match = { actors: [player, bot], bots: [bot], k9 };
   const engine = {
     ctx: {},
-    debug: {
+    training: {
       player, match, nav, world: new World(), physics: { reset() {} },
       glass: { panes: [], reset() {} }, hotel: { inPool() {} }, fx: {},
     },
@@ -67,7 +67,7 @@ test('training queries stop at the real face of a rotated wall and restore the n
   const wall = { min: [-4, 0, -.1], max: [4, 3, .1], yaw: theta };
   const floor = { min: [-6, -.4, -6], max: [6, 0, 6] };
   const step = { min: [1, 0, 2], max: [2.2, .2, 4], yaw: theta };
-  const physics = engine.debug.physics;
+  const physics = engine.training.physics;
   const nativeStep = body => {
     const [x, , z] = body.x;
     const boxes = physics.world.query(x-.3, z-.3, x+.3, z+.3, physics._cands);
@@ -114,7 +114,7 @@ function nativeFixture() {
   const nav = { constructor: class { nodes = []; add() {} }, add() {} };
   const engine = {
     ctx: {},
-    debug: {
+    training: {
       player: { e: {} }, match: { actors: [], bots: [], k9: { navDistance() {} } },
       nav, world, physics: { reset() {} }, glass: { panes: [], reset() {} },
       hotel: { inPool() {} }, fx: {},
@@ -163,20 +163,20 @@ test('training flight uses the native solver at a stable rate and bounces on phy
   assert.ok(source, 'native physics must be available');
   const Physics = new Function('xr','DD','X2','return '+source)(new Vector3(),9.81,{});
   const {engine, world} = nativeFixture();
-  const physics = engine.debug.physics = Object.assign(Object.create(Physics.prototype), {
+  const physics = engine.training.physics = Object.assign(Object.create(Physics.prototype), {
     world, scene:new Group(), reset(){}, _cands:[], bodies:[], h:1/90,
     hooks:{audio:{grenadeBounce(){}},fx:{}},
   });
-  engine.debug.gfx = {camera:new PerspectiveCamera(),renderer:{domElement:{height:480}}};
+  engine.training.gfx = {camera:new PerspectiveCamera(),renderer:{domElement:{height:480}}};
   const original = physics._step, launch = physics.throwGrenade;
   const floor = { min:[-10,-1,-10], max:[10,0,10] };
   const wall = { min:[2,0,-4], max:[2.04,4,4], noRay:true };
   const run = (yaw, schedule) => {
     const restoreWorld = prepareTrainingWorld(engine, { colliders:[floor,{...wall,yaw}], nodes:[],spawns:[] });
-    const restore = prepareTrainingFlight(engine.debug);
+    const restore = prepareTrainingFlight(engine.training);
     const model = new Group();
     const start = new Vector3(0,1,0);
-    const body = physics.throwGrenade(model,start,new Vector3(8,1,0),2,engine.debug.player);
+    const body = physics.throwGrenade(model,start,new Vector3(8,1,0),2,engine.training.player);
     assert.deepEqual(model.position.toArray(),start.toArray());
     assert.equal(model.parent,physics.scene);
     const frames = [];
@@ -208,7 +208,7 @@ test('Source ladders lead onto the same landings in prediction and native traini
   for (const id of new Set(routes.map(r => r.map))) {
     const { colliders, bounds } = JSON.parse(readFileSync(new URL(`../assets/maps/${id}/1/world.json`, import.meta.url)));
     const prediction = new World(colliders, bounds);
-    const { engine, world } = nativeFixture(), player = engine.debug.player;
+    const { engine, world } = nativeFixture(), player = engine.training.player;
     const restore = prepareTrainingWorld(engine, { colliders, nodes: [], spawns: [] });
     try {
       for (const route of routes.filter(r => r.map === id)) {

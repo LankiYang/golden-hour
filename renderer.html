@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11171a">
+  <title>场景漫游 · Golden Hour</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./client/renderer.css">
+  <link rel="modulepreload" href="./client/vendor/three-module-180.js">
+  <link rel="modulepreload" href="./client/vendor/three-core-180.js">
+  <script type="module" src="./client/renderer.js"></script>
+</head>
+<body>
+  <canvas tabindex="0" aria-label="三维地图，拖动环视，滚轮前进或后退"></canvas>
+  <header class="panel">
+    <svg class="mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M3 18a13 13 0 0 1 26 0M1 19h30M6 24h20M12 29h8" stroke="currentColor" stroke-width="2.6"/>
+      <path d="M8 15a8.3 8.3 0 0 1 16 0Z" fill="currentColor"/>
+    </svg>
+    <div><small>GOLDEN HOUR</small><select id="maps" aria-label="切换地图" disabled><option>场景漫游</option></select></div>
+  </header>
+  <aside class="panel">
+    <select id="quality" aria-label="画质" title="画质" disabled>
+      <option value="low">低</option><option value="medium">中</option><option value="high" selected>高</option><option value="ultra">极高</option>
+    </select>
+    <button type="button" id="reset" title="重置视角 (R)" aria-label="重置视角">
+      <svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 .5 6"/></svg>
+    </button>
+    <button type="button" id="expand" title="全屏" aria-label="全屏">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+    </button>
+    <button type="button" id="hide" title="隐藏界面 (H)" aria-label="隐藏界面">
+      <svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+  </aside>
+  <footer class="panel"><span>拖动环视</span><span>滚轮推拉</span><span><kbd>WASD</kbd> 移动</span><span><kbd>Q E</kbd> 升降</span><span><kbd>Shift</kbd> 加速</span><span><kbd>H</kbd> 界面</span></footer>
+  <section role="status"><output>正在初始化渲染器</output><progress></progress><button id="retry" hidden>重新加载</button></section>
+</body>
+</html>

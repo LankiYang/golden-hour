@@ -1,8 +1,8 @@
 import { isKnownWeapon } from "./weapon-catalog.js";
 
 // Observe the native match objects; no timer or bundle patch is needed.
-export function installTrainingKills({ gh, account, isOnline, progression }) {
-  const { match, player, hud } = gh.debug.ctx;
+export function installTrainingKills({ runtime, account, isOnline, progression }) {
+  const { match, player, hud } = runtime.ctx;
   const callbacks = hud.menus.cb;
   let active = !isOnline() && ["countdown", "live", "ending"].includes(match.state);
   const streaks = new Map();
@@ -54,7 +54,7 @@ export function installTrainingKills({ gh, account, isOnline, progression }) {
       if (active && killer === player && victim !== player) {
         const weapon = shot?.weapon;
         if (isKnownWeapon(weapon)) {
-          const time = gh.debug.ctx.time?.() ?? 0;
+          const time = runtime.ctx.time?.() ?? 0;
           const previous = streaks.get(weapon);
           const multikill = !!previous && time - previous.lastAt <= 4;
           streaks.set(weapon, { count: multikill ? previous.count + 1 : 1, lastAt: time });

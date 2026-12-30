@@ -257,7 +257,7 @@ function createActors(engine, assets) {
       nextLod = time + .18;
       candidates.length = 0;
       const quality = engine.ctx.gfx.quality;
-      const light = quality === 'low' || !!globalThis.GHBoot?.policy?.mobile;
+      const light = quality === 'low' || !!engine.runtime?.policy?.mobile;
       const budget = cordon ? (light ? 2 : quality === 'medium' ? 3 : 4) : quality === 'low' ? 0 : quality === 'medium' ? 4 : 6;
       if (budget) {
         for (const actor of active.values()) {
@@ -447,7 +447,7 @@ function prepareHud({ engine, room }, onInteract) {
   return {
     marker,
     render(state, now, cue) {
-      const playing = engine.gh.G.state === 'playing' && engine.phase === 'live';
+      const playing = engine.game.state === 'playing' && engine.phase === 'live';
       block.hidden = !playing || !state;
       interact.hidden = block.hidden || !state.self?.interaction && !state.self?.acting;
       if (block.hidden) {
@@ -489,7 +489,7 @@ function prepareHud({ engine, room }, onInteract) {
 
 export async function prepareZombies(context) {
   const { engine, mapData } = context;
-  const assets = await loadRigs(context, !!globalThis.GHBoot?.policy?.mobile);
+  const assets = await loadRigs(context, !!engine.runtime?.policy?.mobile);
   const previousFrame = engine.modeFrame;
   let actors, hud, state, cue, supplies;
   const events = new AbortController();
@@ -506,7 +506,7 @@ export async function prepareZombies(context) {
     const markerPosition = new assets.THREE.Vector3();
     const projected = new assets.THREE.Vector3();
     const interact = () => {
-      if (engine.gh.G.state !== 'playing' || !state?.self?.interaction || state.self.acting) return false;
+      if (engine.game.state !== 'playing' || !state?.self?.interaction || state.self.acting) return false;
       engine.net.send({ type: 'coop-interact' }).catch(() => {});
       return true;
     };
@@ -524,7 +524,7 @@ export async function prepareZombies(context) {
     engine.modeFrame = dt => {
       actors.update(dt);
       supplies?.update(state, dt);
-      const playing = engine.gh.G.state === 'playing' && engine.phase === 'live';
+      const playing = engine.game.state === 'playing' && engine.phase === 'live';
       const time = performance.now() / 1000;
       hud.render(state, time, cue && cue.until > time ? cue : null);
       const keyPressed = engine.input.down.has('KeyH') || engine.input.touchDown.has('KeyH');
@@ -604,7 +604,7 @@ function createSupplies(engine, { THREE, props }, mapId) {
   torch.target.position.set(.02, -.03, -12);
   engine.ctx.gfx.camera.add(torch, torch.target);
   const toggleTorch = event => {
-    if (event.code !== 'KeyL' || event.repeat || engine.phase !== 'live' || engine.gh.G.state !== 'playing') return;
+    if (event.code !== 'KeyL' || event.repeat || engine.phase !== 'live' || engine.game.state !== 'playing') return;
     torch.intensity = torch.intensity ? 0 : 150;
   };
   window.addEventListener('keydown', toggleTorch);

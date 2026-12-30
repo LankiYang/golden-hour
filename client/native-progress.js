@@ -4,9 +4,9 @@ import { isKnownWeapon, mergeUnlockedAttachments, mergeUnlockedWeapons } from ".
 
 // Native rR/yI/vI remain the source of rank, XP, weapon mastery and camo rules.
 // Authenticated saves go to account-scoped pending components, never the guest key.
-export function installNativeProgress({ gh, account, onLoadoutChange, bridge = globalThis.GHProgress }) {
+export function installNativeProgress({ runtime, account, onLoadoutChange, bridge = globalThis.GHProgress }) {
   if (!bridge) throw Error("原型缺少成长存档接入，请重新运行 optimize。");
-  const menus = gh.debug.ctx.hud.menus;
+  const menus = runtime.ctx.hud.menus;
   let applying = false, pending = 0, epoch = 0, wasReady = false;
   const initialProfile = bridge.readProfile();
   let guestLoadout = loadout(bridge.readLoadout());
@@ -208,7 +208,7 @@ export function installNativeProgress({ gh, account, onLoadoutChange, bridge = g
       if (isKnownWeapon(weapon)) {
         const beforeChallenges = structuredClone(bridge.readProfile().weapons[weapon]);
         const unlocked = bridge.recordKill(weapon, !!head, delta === 1 ? challenge : null);
-        for (const camo of unlocked) gh.debug.ctx.hud.unlock?.(weapon, camo);
+        for (const camo of unlocked) runtime.ctx.hud.unlock?.(weapon, camo);
         const afterChallenges = bridge.readProfile().weapons[weapon];
         const handled = challenge && ["adsKills", "hipfireKills", "longshots", "multikills"].some(key => afterChallenges[key] !== beforeChallenges[key]);
         if (!handled && delta === 1) recordWeaponChallenges(weapon, challenge);

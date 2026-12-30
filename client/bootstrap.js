@@ -1,3 +1,4 @@
+import { bindThree } from "./three-runtime.js";
 import { installFieldKit } from "./operator-field-kit.js";
 import { installOperatorMotion } from "./operator-motion.js";
 import "./touch-controls.js";
@@ -445,6 +446,7 @@ const boot = (globalThis.GHBoot = {
 // Browser HTTP cache can fetch/parse the stable, versioned bundle while local
 // material data and pre-baked icons load in parallel.
 const game = new URL("dist/game.js", base);
+const getHost = () => globalThis.GH;
 // Fetch while the renderer builds the renderer; only join at the operator stage.
 // On constrained connections, use the procedural fallback and reserve
 // bandwidth for the script needed to reach the home screen.
@@ -457,7 +459,7 @@ const startupPackJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("a
 }).then(async response => {
   if (!response.ok) throw Error(`startup-pack HTTP ${response.status}`);
   const buffer = await response.arrayBuffer();
-  if (globalThis.GH?.ready) return;
+  if (getHost()?.ready) return;
   boot.startup = await decodeStartupPack(buffer, version, { textureLimit: policy.textureLimit });
   stats.startupPack = "prebaked";
 }).catch(async () => {
@@ -472,7 +474,7 @@ const startupPackJob = !usePrebakedAssets ? Promise.resolve() : fetch(new URL("a
     });
     if (!response.ok) return;
     const buffer = await response.arrayBuffer();
-    if (globalThis.GH?.ready) return;
+    if (getHost()?.ready) return;
     boot.operators = decodeOperators(buffer, version);
     boot.grips = boot.operators.grips;
     boot.actorMaterialPack = boot.operators.materials;
@@ -527,33 +529,39 @@ else if (usePrebakedAssets) {
   // Bound the wait on slow networks while the renderer downloads in parallel.
   await Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, policy.mobile ? 700 : 350))]);
 }
+let runtime;
 const ghReadyMs = await presentInitialMenu(async () => {
   let load;
   const renderer = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = game.href;
     script.onload = () => {
-      if (useLobby && !lowData && globalThis.GH?.three) load = preloadDefaultWeapon();
-      resolve();
+      try {
+        bindThree(getHost()?.three);
+        if (useLobby && !lowData) load = preloadDefaultWeapon();
+        resolve();
+      } catch (error) { reject(error); }
     };
     script.onerror = () => reject(Error("游戏资源加载失败，请刷新重试"));
     document.body.append(script);
   });
-  // pvp.js awaits Engine.ready() and installs the menu, routes and actions
-  // before its module resolves. Renderer readiness alone cannot open the UI.
-  await Promise.all([renderer, import("./telemetry.js"), import("./pvp.js")]);
+  const [, { installTelemetry }, { startGame }, { createNativeRuntime }] = await Promise.all([
+    renderer, import("./telemetry.js"), import("./pvp.js"), import("./native-runtime.js"),
+  ]);
+  runtime = await createNativeRuntime({ getHost, nativeScene, policy });
+  installTelemetry(runtime.diagnostics, { stats, policy }).catch(error => console.error("Performance controller:", error));
+  await startGame(runtime);
   const readyMs = performance.now();
-  const gh = globalThis.GH;
   if (useLobby) document.getElementById("ltxt").textContent = "正在准备大厅";
-  installNativeRaycast(gh.debug.world);
+  installNativeRaycast(runtime.training.world);
   let primary;
   if (!baking) {
-    installOperatorGloves(gh.debug);
-    installFieldKit(gh);
-    installOperatorMotion(gh.debug);
-    primary = installCombatModels(gh, { load, schedule: callback => requestAnimationFrame(callback) });
+    installOperatorGloves(runtime.models);
+    installFieldKit(runtime.models);
+    installOperatorMotion(runtime.models);
+    primary = installCombatModels(runtime.models, { load, schedule: callback => requestAnimationFrame(callback) });
   }
-  await nativeScene.install(gh);
+  await nativeScene.install(runtime);
   if (useLobby) {
     // Avoid swapping in a second weapon on the first visible frame. Both
     // assets are optional and must not hold up entry on a slow connection.
@@ -561,11 +569,12 @@ const ghReadyMs = await presentInitialMenu(async () => {
       Promise.all([preloadApron(), primary]),
       new Promise(resolve => setTimeout(resolve, 450)),
     ]);
-    await installOperatorLobby(gh);
+    await installOperatorLobby(runtime.models, policy);
   }
-  const desktop = installDesktopInput(gh);
-  globalThis.GHInput?.bind(gh, desktop.suspend);
-  installWebGLRecovery(gh, desktop.suspend);
+  const desktop = installDesktopInput(runtime);
+  runtime.devices?.bind(runtime, desktop.suspend);
+  runtime.touch?.bind(runtime);
+  installWebGLRecovery(runtime, desktop.suspend);
   return readyMs;
 });
 // Geometry actually used by the renderer owns its buffers. Release unused
@@ -582,6 +591,7 @@ if (boot.startup) {
 }
 if (benchMode) {
   nativeScene.benchmark({
+    diagnostics: runtime.diagnostics, stats,
     mode: useBakedScene ? "baked" : "procedural",
     clearCache: clearCacheMode,
     bootReadyMs: ghReadyMs,

@@ -164,7 +164,7 @@ export function applyCombatFeedback(scene, e) {
   if (e.type === "damage" && samePlayer(e.id, scene.net.id)) {
     p.health = e.hp;
     feedback(() => p.addShake(0.25));
-    feedback(() => { scene.debug.gfx.uniforms.uDamage.value = 0.6; });
+    feedback(() => scene.runtime.damageFlash());
     feedback(() => scene.ctx.audio.hurt(0.4));
     feedback(() => scene.ctx.fx?.playerHurt?.(e.amount || 20));
   }

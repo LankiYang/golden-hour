@@ -57,7 +57,7 @@ export function prepareTeamSpectator(engine, canWatch = () => true) {
 
   engine.modeSpectate = () => {
     const { player, lastSnapshot } = engine;
-    if (engine.gh.G.state !== 'playing' || engine.phase !== 'live' || player.alive || !lastSnapshot || !canWatch()) {
+    if (engine.game.state !== 'playing' || engine.phase !== 'live' || player.alive || !lastSnapshot || !canWatch()) {
       hide();
       return;
     }

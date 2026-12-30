@@ -15,18 +15,18 @@ function harness({ mode = "gamepad", handheld = false } = {}) {
   let pads = [pad];
   const input = { lock() {}, enabled: true, keys: new Set(), down: new Set(), up: new Set(),
     touchKeys: new Set(), touchDown: new Set(), touchUp: new Set(), touchForward: 0, touchRight: 0, touchMx: 0, touchMy: 0 };
-  const menu = [], gh = { G: { state: "playing" }, debug: { input, player: { alive: true }, ctx: {
+  const menu = [], runtime = { game: { state: "playing" }, input, player: { alive: true }, ctx: {
     settings: { sens: 1 }, arsenal: { cur: 0 }, match: { state: "live" },
-    hud: { show() {}, menus: { cb: { onResume() { gh.G.state = "playing"; } } } },
-  } } };
-  input.onLockChange = active => { if (!active) gh.G.state = "paused"; };
+    hud: { show() {}, menus: { cb: { onResume() { runtime.game.state = "playing"; } } } },
+  } };
+  input.onLockChange = active => { if (!active) runtime.game.state = "paused"; };
   input.held = code => input.enabled && (input.keys.has(code) || input.touchKeys.has(code));
   const manager = new InputDevices({ storage, handheld, getPads: () => pads });
-  manager.bind(gh);
+  manager.bind(runtime);
   const controller = manager.gamepad;
   controller.menu = action => menu.push(action);
   const button = (index, pressed) => { pad.buttons[index] = { pressed, value: pressed ? 1 : 0 }; };
-  return { manager, controller, input, pad, gh, button, menu, entries, pads: value => { pads = value; } };
+  return { manager, controller, input, pad, runtime, button, menu, entries, pads: value => { pads = value; } };
 }
 
 test("manual device choice survives reload and cannot be overwritten by touch, keyboard or controller activity", () => {
@@ -111,20 +111,20 @@ test("disconnect and resumed held triggers cannot leave fire/movement stuck or s
   const h=harness();h.controller.poll(0);h.button(7,true);h.pad.axes[1]=-1;h.controller.poll(16);
   assert.ok(h.input.touchKeys.has("Mouse0"));
   h.pads([]);h.controller.poll(32);
-  assert.equal(h.gh.G.state,"paused");
+  assert.equal(h.runtime.game.state,"paused");
   assert.equal(h.input.touchKeys.size,0);assert.equal(h.input.touchForward,0);
   h.pads([h.pad]);h.controller.poll(48);
-  h.gh.G.state="playing";h.manager.activate();h.controller.poll(64);
+  h.runtime.game.state="playing";h.manager.activate();h.controller.poll(64);
   assert.equal(h.input.touchKeys.size,0);
   h.button(7,false);h.pad.axes[1]=0;h.controller.poll(80);
   h.button(7,true);h.controller.poll(96);
   assert.ok(h.input.touchKeys.has("Mouse0"));
   h.controller.suspend();
-  assert.equal(h.gh.G.state,"paused");assert.equal(h.input.touchKeys.size,0);
+  assert.equal(h.runtime.game.state,"paused");assert.equal(h.input.touchKeys.size,0);
 });
 
 test("pad menus consume button edges once, repeat navigation and keep game actions empty", () => {
-  const h=harness();h.gh.G.state="menu";h.controller.poll(0);
+  const h=harness();h.runtime.game.state="menu";h.controller.poll(0);
   h.button(0,true);h.controller.poll(16);h.controller.poll(32);
   h.button(0,false);h.button(13,true);h.controller.poll(48);h.controller.poll(100);h.controller.poll(448);
   h.button(13,false);h.button(1,true);h.controller.poll(470);
@@ -153,7 +153,7 @@ test("aim settings preserve each device's defaults and saved choices", () => {
 });
 
 test("remapped keyboard fire requests ADS independently of a manual toggle", () => {
-  const { manager, input, gh } = harness({ mode: "keyboard" });
+  const { manager, input, runtime } = harness({ mode: "keyboard" });
   manager.keyBindings.assign("ads", 0, "KeyI");
   manager.keyBindings.assign("fire", 0, "KeyJ");
   manager.save({ aim: { ...manager.preferences.aim, keyboard: { mode: "toggle", auto: true } } });
@@ -169,9 +169,9 @@ test("remapped keyboard fire requests ADS independently of a manual toggle", () 
   keyboard.release("KeyJ"); input.down.clear();
   assert.equal(input.aim.requested(), false);
   keyboard.press("KeyI"); keyboard.release("KeyI");
-  gh.debug.player.alive = false;
+  runtime.player.alive = false;
   input.aim.endFrame();
-  gh.debug.player.alive = true;
+  runtime.player.alive = true;
   assert.equal(input.aim.requested(), false);
 });
 

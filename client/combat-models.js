@@ -10,7 +10,7 @@ export { m200FactorySight, m200Sights } from './weapon-rigs.js';
 const models = new URL('../assets/models/', import.meta.url);
 const nativeShell = new Set(['metal', 'poly', 'furn', 'hardware', 'marks']);
 
-function installCarbine(GH, scene, id) {
+function installCarbine(models, scene, id) {
   const parts = Object.fromEntries(['Frame', 'Magazine', 'Stock', 'Muzzle'].map(name => [name, scene.getObjectByName(name)]));
   if (Object.values(parts).some(part => !part)) throw Error('卡宾枪模型缺少外观部件。');
   function apply(gun) {
@@ -40,7 +40,7 @@ function installCarbine(GH, scene, id) {
     }
     return gun;
   }
-  GH.lobbyCarbine = scene;
+  models.lobbyCarbine = scene;
   return apply;
 }
 
@@ -63,7 +63,7 @@ export function m200ScopeState(adsK, active = true) {
   };
 }
 
-function attachM200OcularPortal(GH, model, sight) {
+function attachM200OcularPortal(models, model, sight) {
   const opticGroup = model.getObjectByName('Optic');
   if (!opticGroup) return null;
   let lensMesh = null;
@@ -81,7 +81,7 @@ function attachM200OcularPortal(GH, model, sight) {
   }
   let apertureMask = null;
   let lensVeil = null;
-  const T = GH?.three;
+  const T = models?.three;
   if (T?.CircleGeometry && T?.Mesh && T?.MeshBasicMaterial) {
     const maskGeo = new T.CircleGeometry(sight.lensR, 32);
     maskGeo.clearGroups();
@@ -124,7 +124,7 @@ function attachM200OcularPortal(GH, model, sight) {
   };
 }
 
-function installM200Scope(GH, vm) {
+function installM200Scope(models, vm) {
   const doc = globalThis.document;
   const hud = doc?.getElementById('hud');
   if (!vm.update) return;
@@ -156,7 +156,7 @@ function installM200Scope(GH, vm) {
     if (vm.id === 'm200' && Number.isFinite(vm.adsArc)) {
       vm.adsArc *= 1 - .58 * smoothStep(.32, .85, player?.adsK ?? 0);
     }
-    const active = vm.id === 'm200' && Boolean(player?.alive) && GH.G?.state === 'playing';
+    const active = vm.id === 'm200' && Boolean(player?.alive) && models.game?.state === 'playing';
     const state = m200ScopeState(player?.adsK ?? 0, active);
     const portal = active ? vm.gun?.m200Portal ?? null : null;
     if (lastPortal && lastPortal !== portal) lastPortal.apply(m200ScopeState(0, false));
@@ -180,8 +180,8 @@ function installM200Scope(GH, vm) {
 
 // The native view cache can contain several builds before optional art arrives.
 // Rebind only the displayed build, including its in-progress animation.
-function replaceCachedViews(GH, id, art, apply) {
-  const { vm, ctx } = GH.debug;
+function replaceCachedViews(models, id, art, apply) {
+  const { vm, ctx } = models;
   const active = vm.id === id ? vm.gun : null;
   const cached = Object.entries(vm.guns).filter(([, gun]) => gun.id === id);
   if (vm.build && vm.show) {
@@ -205,7 +205,7 @@ function replaceCachedViews(GH, id, art, apply) {
   }
   if (!active || !vm.show) return;
   vm.show(id, active.build ?? art?.build(id) ?? {});
-  const arsenal = GH.debug.arsenal ?? ctx?.arsenal;
+  const arsenal = models.arsenal ?? ctx?.arsenal;
   if (arsenal?.clip && arsenal.clip === active.clips?.[arsenal.clipName]) {
     arsenal.clip = vm.gun.clips?.[arsenal.clipName] ?? null;
     arsenal.clipDur = arsenal.clip?.duration ?? arsenal.clipDur;
@@ -268,20 +268,20 @@ function studioRefresh(ctx) {
   };
 }
 
-function applyM200Action(GH, gun, model, sight, muzzle, isViewModel) {
-  const { vm } = GH.debug;
+function applyM200Action(models, gun, model, sight, muzzle, isViewModel) {
+  const { vm } = models;
   gun.mounts?.optic?.position.set(0, sight.line[1], -.055);
   gun.mounts?.muzzle?.position.set(0, .04, muzzle + .014);
   gun.mounts?.underbarrel?.position.set(0, -0.017, -0.30);
   gun.anchors.eject?.set(0.037, 0.044, -0.02);
   if (isViewModel) {
-    gun.m200Portal = attachM200OcularPortal(GH, model, sight);
+    gun.m200Portal = attachM200OcularPortal(models, model, sight);
     if (typeof gun.update === 'function') {
       const baseUpdate = gun.update.bind(gun);
       const levelQuat = vm.pose?.quaternion?.clone?.() ?? null;
       if (levelQuat) levelQuat.identity();
       gun.update = (dt, gs) => {
-        const ars = GH.debug?.arsenal;
+        const ars = models?.arsenal;
         const canAlign = !ars || ars.state === 'ready' || ars.state === 'draw';
         const ads = canAlign ? (gs?.ads ?? 0) : 0;
         const sinceFire = ars?.sinceFire ?? 9;
@@ -427,8 +427,8 @@ function installOpticUpdates(vm) {
   };
 }
 
-function installRifle(GH, { scene, scenes = [] }, spec) {
-  const { vm, m200Art } = GH.debug;
+function installRifle(models, { scene, scenes = [] }, spec) {
+  const { vm, m200Art } = models;
   const boltAction = spec.action === 'm200';
   const factory = scene.getObjectByName(spec.rootName);
   if (!factory && !boltAction) throw Error(`${spec.gunRootName} 模型缺少工厂外观。`);
@@ -460,8 +460,8 @@ function installRifle(GH, { scene, scenes = [] }, spec) {
     return model;
   }
   if (boltAction) {
-    if (GH.debug.arsenal) installM200Handling(GH);
-    installM200Scope(GH, vm);
+    if (models.arsenal) installM200Handling(models);
+    installM200Scope(models, vm);
   }
   function apply(gun, build = {}, isViewModel = false) {
     if (gun.root.name === spec.gunRootName) return gun;
@@ -513,8 +513,8 @@ function installRifle(GH, { scene, scenes = [] }, spec) {
       gun.anchors.gripL?.position.set(...spec.gripL);
     }
     gun.adsDist = sight.adsDist;
-    if (boltAction) applyM200Action(GH, gun, model, sight, muzzleZ, isViewModel);
-    else gun.customOpticPortal = isViewModel ? attachOpticPortal(GH.three, opticGroup, sight) : null;
+    if (boltAction) applyM200Action(models, gun, model, sight, muzzleZ, isViewModel);
+    else gun.customOpticPortal = isViewModel ? attachOpticPortal(models.three, opticGroup, sight) : null;
     return gun;
   }
   return apply;
@@ -565,7 +565,7 @@ function createModelLoader() {
   });
 }
 
-// The GLTF bridge requires GH.three, which exists at script load, well
+// Three is registered as soon as the renderer script loads, well
 // before the HUD and character builders are ready to install the models.
 export function preloadDefaultWeapon(load = createModelLoader()) {
   const file = WEAPON_BY_ID[DEFAULT_PRIMARY_WEAPON].model?.file;
@@ -577,26 +577,26 @@ export function preloadDefaultWeapon(load = createModelLoader()) {
 }
 
 const installations = new WeakMap();
-export function installCombatModels(GH, injected = {}) {
-  const primary = GH.debug.ctx?.settings?.primary;
-  const installed = installations.get(GH);
+export function installCombatModels(models, injected = {}) {
+  const primary = models.ctx?.settings?.primary;
+  const installed = installations.get(models);
   if (installed) return installed.get(primary);
-  const builders = installBuilders(GH.debug);
+  const builders = installBuilders(models);
   const load = injected.load ?? createModelLoader();
-  installOpticUpdates(GH.debug.vm);
-  const refresh = studioRefresh(GH.debug.ctx);
-  const ready = GH.readyWorldModels = new Set();
-  const warm = injected.schedule && scheduleWorldModels(GH, injected.schedule);
+  installOpticUpdates(models.vm);
+  const refresh = studioRefresh(models.ctx);
+  const ready = models.readyWorldModels = new Set();
+  const warm = injected.schedule && scheduleWorldModels(models, injected.schedule);
   const jobs = MODEL_WEAPONS.map(async weapon => {
-    const { id, short, model, build } = weapon;
+    const { id, short, model } = weapon;
     const key = model.key ?? id;
     try {
       const asset = await load(model.file);
       const spec = model.shell ? weaponRig(weapon) : null;
-      const apply = spec ? installRifle(GH, asset, spec) : installCarbine(GH, asset.scene, id);
-      const art = spec ? GH.debug[build.adapter] : null;
+      const apply = spec ? installRifle(models, asset, spec) : installCarbine(models, asset.scene, id);
+      const art = spec ? models.weaponArt(id) : null;
       builders.set(id, { shell: model.shell, shellBuild: spec?.shellBuild, art, apply });
-      replaceCachedViews(GH, id, art, apply);
+      replaceCachedViews(models, id, art, apply);
       if (spec) {
         refresh(id);
         ready.add(id);
@@ -610,23 +610,23 @@ export function installCombatModels(GH, injected = {}) {
       return [key, false];
     }
   });
-  GH.combatModels = Promise.all(jobs).then(results => ({ operator: true, ...Object.fromEntries(results) }));
+  models.combatModels = Promise.all(jobs).then(results => ({ operator: true, ...Object.fromEntries(results) }));
   // The lobby only needs the selected primary. Other models can arrive later.
   const pending = new Map(MODEL_WEAPONS.map(({ id }, i) => [id, jobs[i]]));
-  installations.set(GH, pending);
+  installations.set(models, pending);
   return pending.get(primary);
 }
 
 
 // The native world builders memoize geometry on first use. Populate those
 // caches before first contact, without retaining a second set of scene nodes.
-export function scheduleWorldModels(gh, schedule) {
-  const ctx = gh.debug.ctx.botCtx;
+export function scheduleWorldModels(models, schedule) {
+  const ctx = models.ctx.botCtx;
   const queue = new Set();
   let scheduled = false;
   function next() {
     scheduled = false;
-    if (gh.G.state === 'playing') {
+    if (models.game.state === 'playing') {
       queue.clear();
       return;
     }
@@ -641,7 +641,7 @@ export function scheduleWorldModels(gh, schedule) {
     schedule(next);
   }
   function enqueue(id) {
-    if (gh.G.state === 'playing') return;
+    if (models.game.state === 'playing') return;
     queue.add(id);
     if (!scheduled) enqueueNext();
   }

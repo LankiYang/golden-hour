@@ -32,7 +32,7 @@ RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /server ./cmd/server
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 COPY --from=build /server /server
-COPY --chown=65532:65532 index.html i18n-zh.js ./
+COPY --chown=65532:65532 index.html renderer.html i18n-zh.js ./
 COPY --chown=65532:65532 dist/game.js ./dist/
 COPY --chown=65532:65532 client ./client
 COPY --chown=65532:65532 assets/first-light.mp3 assets/armoury.json assets/grips.json assets/operators.bin \

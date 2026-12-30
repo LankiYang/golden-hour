@@ -133,7 +133,7 @@ function game(restoreEnvironment = async () => {}) {
     },
   };
   const suspend = () => { input.fire = false; gh.G.state = "paused"; };
-  const recovery = installWebGLRecovery(gh, suspend);
+  const recovery = installWebGLRecovery({ ...gh.debug, game: gh.G }, suspend);
   return { gl, canvas, gh, input, recovery, resume: () => gh.debug.ctx.hud.menus.cb.onResume() };
 }
 

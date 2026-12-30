@@ -44,7 +44,7 @@ test('the 42 cm step limit, ceiling clearance and airborne collisions remain enf
 test('native stair camera smoothing is continuous at 30, 60, 120 and 144 FPS', () => {
   for (const hz of [30, 60, 120, 144]) {
     let now = 0, cameraY = 0, maxRise = 0;
-    const engine = new Engine({ writer: {}, input() {} }, { now: () => now });
+    const engine = new Engine({ writer: {}, input() {} }, { now: () => now, runtime: { updateCamera: dt => p._camera(dt) } });
     engine.phase = 'live';
     engine.world = new World([floor, ...Array.from({ length: 12 }, (_, i) => tread((i + 1) * .18, -1 - i * .5))]);
     engine.predicted = motion({ x: 0, y: 0, z: 0 });

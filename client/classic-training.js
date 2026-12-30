@@ -23,7 +23,7 @@ export async function prepareClassicTraining({ engine, map, loading, signal }) {
       signal.throwIfAborted();
       loading.update(90, '正在准备人机路线');
       release.push(adapter.prepareTrainingWorld?.(engine, mapData));
-      release.push(prepareTrainingFlight(engine.debug));
+      release.push(prepareTrainingFlight(engine.training));
       release.push(prepareTeamHud({ engine, room: {
         mapId: map.id, mapName: map.name, modeName: classicTraining.name, scoreLimit: engine.ctx.match.scoreLimit || 40,
       } }, { nativeTraining: true }));

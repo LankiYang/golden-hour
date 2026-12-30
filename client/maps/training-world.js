@@ -289,8 +289,8 @@ function trainingPhysics(physics, world, colliders) {
 }
 
 export function prepareTrainingWorld(engine, data) {
-  const { ctx, debug } = engine;
-  const { world, nav, physics, glass, match, fx } = debug;
+  const { ctx, training } = engine;
+  const { world, nav, physics, glass, match, fx, player } = training;
   const k9 = match.k9;
   if (!world?.addCollider || !nav?.add || !physics?.reset || !Array.isArray(glass?.panes) ||
       !k9?.navDistance)
@@ -325,7 +325,7 @@ export function prepareTrainingWorld(engine, data) {
       bot.corpses.length = 0;
       bot.e.groundCol = bot.e.hitWall = null;
     }
-    debug.player.e.groundCol = debug.player.e.hitWall = null;
+    player.e.groundCol = player.e.hitWall = null;
     fx.reset?.();
   };
   const restore = () => { while (undo.length) undo.pop()(); };
@@ -348,7 +348,7 @@ export function prepareTrainingWorld(engine, data) {
     const ladders = colliders.filter(c => c.ladder && !c.noMove && !c.yaw);
     if (ladders.length || colliders.some(box => box.yaw) || panes.some(pane => pane.yaw)) {
       swap(world, orientedQueries(colliders));
-      if (world.move) swap(world, { move: trainingMove(world.move, ladders, debug.player) });
+      if (world.move) swap(world, { move: trainingMove(world.move, ladders, player) });
     }
     if (physics._step) swap(physics, trainingPhysics(physics, world, colliders));
     swap(nav, { nodes: pathing.nodes, islands: [] });

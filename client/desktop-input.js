@@ -23,12 +23,12 @@ export function clearInputState(input) {
   input.touchActive = false;
 }
 
-export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindings || new KeyBindings()) {
-  const input = gh.debug.input;
+export function installDesktopInput(runtime, bindings = runtime.devices?.keyBindings || new KeyBindings()) {
+  const input = runtime.input;
   const canvas = input.el;
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
-  const playing = () => gh.G.state === "playing";
+  const playing = () => runtime.game.state === "playing";
   // The replay patch consults this before the prototype records keyboard state.
   input.acceptKeyboard = (event) => playing() && !editable(event) && !browserEscape(event);
   const bound = input.boundInput = new BoundInput(input, bindings);
@@ -49,7 +49,7 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
     input.aim?.endFrame();
   };
   const refreshHints = () => {
-    const { hud, match } = gh.debug.ctx;
+    const { hud, match } = runtime.ctx;
     if (hud.c) hud.c.cue = "";
     if (match.k9?.view) match.k9.view.key = bindings.label("k9");
     const key = doc.querySelector?.("#loadcard .lc-fu kbd");
@@ -65,7 +65,7 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
       const wasPlaying = playing();
       pending?.abort();
       pending = null;
-      globalThis.GHTouch?.deactivate();
+      runtime.touch?.deactivate();
       input.allowLock = false;
       input.lockAttempt = (input.lockAttempt || 0) + 1;
       clearInputState(input);
@@ -75,11 +75,11 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
         // Native ?nolock mode deliberately ignores lock loss; it must still pause
         // on blur, Escape and renderer loss rather than silently resume firing.
         if (playing()) {
-          gh.G.state = "paused";
-          gh.G.pausedAt = performance.now();
-          gh.debug.ctx.hud.show("pause");
-          gh.debug.ctx.audio?.slideStop?.();
-          gh.debug.ctx.match.k9?.pause();
+          runtime.game.state = "paused";
+          runtime.game.pausedAt = performance.now();
+          runtime.ctx.hud.show("pause");
+          runtime.ctx.audio?.slideStop?.();
+          runtime.ctx.match.k9?.pause();
         }
       }
       input.unlock();
@@ -106,13 +106,13 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
     }
     return nativeUnlock.apply(this, args);
   };
-  const resumeHint = () => gh.debug.ctx.hud.menus?.pages?.pause?.querySelector('[data-act="resume"] em');
+  const resumeHint = () => runtime.ctx.hud.menus?.pages?.pause?.querySelector('[data-act="resume"] em');
   const retryText = "点击重试锁定鼠标 ›";
   input.lock = function(...args) {
-    if (globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad")
+    if (runtime.touch?.enabled || runtime.devices?.effective === "gamepad")
       return nativeLock?.apply(this, args);
     if (drag || pending) return;
-    const resuming = gh.G.state === "paused";
+    const resuming = runtime.game.state === "paused";
     const retry = canvasClick && playing();
     if (doc.pointerLockElement === canvas) {
       if (resuming) input.onLockChange?.(true);
@@ -126,24 +126,24 @@ export function installDesktopInput(gh, bindings = globalThis.GHInput?.keyBindin
       if (hint?.textContent === retryText) hint.textContent = "›";
     }, () => {
       if (attempt !== input.lockAttempt || !input.allowLock) return;
-      if (((resuming && gh.G.state === "paused") || (retry && playing())) && !doc.hidden && doc.hasFocus()) {
+      if (((resuming && runtime.game.state === "paused") || (retry && playing())) && !doc.hidden && doc.hasFocus()) {
         clearInputState(input);
         drag = { controller: new AbortController(), dragActive: true };
         bindDragAim(input, drag, drag.controller.signal, suspend);
         // Resume the native simulation without claiming browser pointer ownership.
         if (resuming) input.onLockChange?.(true);
-        gh.debug.ctx.hud.hint?.(dragHint, 9);
+        runtime.ctx.hud.hint?.(dragHint, 9);
         return;
       }
       // Native deploy calls lock after asynchronous scene loading. Failure
       // to acquire the first lock is not a loss of an existing lock.
       if (playing() && !doc.hidden) {
         clearInputState(input);
-        gh.debug.ctx.hud.hint?.("点击画面锁定鼠标 · Esc 打开战术菜单", 10);
+        runtime.ctx.hud.hint?.("点击画面锁定鼠标 · Esc 打开战术菜单", 10);
         return;
       }
       if (playing()) suspend();
-      if (gh.G.state === "paused") {
+      if (runtime.game.state === "paused") {
         const hint = resumeHint();
         if (hint) hint.textContent = retryText;
       }

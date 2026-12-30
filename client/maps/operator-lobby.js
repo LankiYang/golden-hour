@@ -18,14 +18,14 @@ function rifleFinish(original) {
 
 // Retain the lightweight actor's grip anchors. The authored carbine is
 // complete only for the stock reflex build. Custom parts take precedence.
-function displayWeapon(gh, weapon, build) {
-  const gun = gh.debug.ctx.botCtx.worldGun(weapon, build);
-  if (weapon !== 'ar' || !gh.lobbyCarbine) return gun;
+function displayWeapon(models, weapon, build) {
+  const gun = models.ctx.botCtx.worldGun(weapon, build);
+  if (weapon !== 'ar' || !models.lobbyCarbine) return gun;
   const { camo, stock, optic, muzzle, magazine, underbarrel } = gun.build;
   if (camo !== 'factory' || stock !== 'std' || optic !== 'reflex' ||
       muzzle !== 'none' || magazine !== 'std' || underbarrel !== 'none') return gun;
   gun.root.getObjectByName('world')?.removeFromParent();
-  const rifle = gh.lobbyCarbine.clone();
+  const rifle = models.lobbyCarbine.clone();
   rifle.traverse(part => {
     if (!part.isMesh) return;
     part.material = Array.isArray(part.material)
@@ -37,10 +37,10 @@ function displayWeapon(gh, weapon, build) {
 
 // A saved primary may be displayed before its world model arrives. Keep the
 // preview in sync with the loadout card, without rebuilding on every frame.
-export function lobbyLoadout(gh, rig, readBuild) {
-  const { settings, hud } = gh.debug.ctx;
+export function lobbyLoadout(models, rig, readBuild) {
+  const { settings, hud } = models.ctx;
   let dirty = true, previousKey, previousId, previousReady, build;
-  rig.gunFactory = weapon => displayWeapon(gh, weapon, build);
+  rig.gunFactory = weapon => displayWeapon(models, weapon, build);
   const refresh = hud.menus._refreshMain;
   hud.menus._refreshMain = function(...args) {
     dirty = true;
@@ -49,7 +49,7 @@ export function lobbyLoadout(gh, rig, readBuild) {
   return active => {
     if (!active) { dirty = true; return; }
     const id = settings.primary;
-    const ready = id === 'ar' ? !!gh.lobbyCarbine : gh.readyWorldModels?.has(id);
+    const ready = id === 'ar' ? !!models.lobbyCarbine : models.readyWorldModels?.has(id);
     if (!dirty && previousId === id && previousReady === ready) return;
     build = readBuild(id);
     const key = JSON.stringify([id, ready, build]);
@@ -99,11 +99,11 @@ export function renderLobbyStage(renderer, stage, camera, castShadows, T) {
 }
 
 // Reuse the renderer and asset caches, never the match camera or player rig.
-export function installOperatorLobby(gh) {
-  const { three: T, debug: { gfx, ctx }, G } = gh;
+export function installOperatorLobby(models, policy) {
+  const { three: T, gfx, ctx, game: G } = models;
   const { renderer } = gfx;
   const stage = new T.Scene();
-  const castShadows = !globalThis.GHBoot?.policy.mobile;
+  const castShadows = !policy.mobile;
   const camera = new T.PerspectiveCamera(31, 1, .05, 24);
   const fit = installApron(T, stage, castShadows);
   const rig = ctx.botCtx.createCharacter({ team: 0, ground: () => 0 });
@@ -114,7 +114,7 @@ export function installOperatorLobby(gh) {
     o.frustumCulled = false;
   });
   stage.add(rig.root);
-  const syncLoadout = lobbyLoadout(gh, rig, id => globalThis.GHProgress?.readLoadout()?.builds?.[id]);
+  const syncLoadout = lobbyLoadout(models, rig, id => globalThis.GHProgress?.readLoadout()?.builds?.[id]);
   const idle = createIdlePose(rig, T);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let elapsed = 0, last = 0, layout;
@@ -124,7 +124,7 @@ export function installOperatorLobby(gh) {
   let lobbyScale, gameScale;
 
   function displayScale() {
-    if (globalThis.GHBoot?.policy.mobile) return;
+    if (policy.mobile) return;
     const current = renderer.getPixelRatio();
     if (current !== lobbyScale) gameScale = current;
     renderer.getSize(size);

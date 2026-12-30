@@ -52,6 +52,18 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
 	}
+	viewer := get("/renderer.html", "", "")
+	prefix := "/assets/" + assets.version + "/client/"
+	if viewer.Code != 200 || viewer.Header().Get("Cache-Control") != "no-cache" ||
+		strings.Contains(viewer.Body.String(), "/dist/game.js") || strings.Contains(viewer.Body.String(), "bootstrap.js") ||
+		strings.Contains(page.Body.String(), "three-module-180.js") {
+		t.Fatal("renderer entry points must be separate")
+	}
+	for _, name := range []string{"renderer.js", "renderer.css", "vendor/three-module-180.js", "vendor/three-core-180.js"} {
+		if !strings.Contains(viewer.Body.String(), prefix+name) || get(prefix+name, "", "").Code != 200 {
+			t.Fatal("missing versioned renderer resource", name)
+		}
+	}
 	devAssets := testAssets(t, true)
 	devOut := httptest.NewRecorder()
 	devAssets.ServeHTTP(devOut, httptest.NewRequest("GET", "/", nil))

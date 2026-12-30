@@ -16,6 +16,21 @@
 
 服务端启动时读入目录，检查默认组合、模式 ID、出生点和目标位置。`/api/catalog` 与入房校验共用同一份兼容关系。浏览器用适配器筛选可展示的内容。地图和规则配置随 Go 构建生效，修改后要重新构建并重启服务。
 
+## 两个渲染入口
+
+- 对战和训练从 `index.html` 启动。[bootstrap.js](../client/bootstrap.js) 定位宿主，注册宿主已有的 Three.js，等待原生对象就绪，再调用 `startGame(runtime)`。[native-runtime.js](../client/native-runtime.js) 负责解析宿主调试表。引擎、输入、模式和装备接收当前会话的依赖。加接口时在适配层明确传递字段或操作，保持模拟可独立测试。
+- 地图漫游从 `/renderer.html?map=favela` 启动。它独立创建 WebGL 2 上下文，按发布目录列出 glTF 地图，不启动旧包、大厅、音频、物理、网络或训练 Worker。酒店仍走原生场景。角色、武器动画、HUD 和完整对战继续由正式入口提供。
+
+两条路径都经 [three-runtime.js](../client/three-runtime.js) 注册同版本 Three.js r180。只有独立页请求单独的浏览器构建。GLTFLoader 与渲染器共用构造函数和资源编号。修改 Three 版本时先确认宿主版本，再从锁定依赖运行 `npm run vendor-map-loader`。
+
+[map-scene.js](../client/maps/map-scene.js) 共用下载校验、解码、材质、天空、阴影和资源释放。正式对战由 [gltf-scene.js](../client/maps/gltf-scene.js) 额外负责场景切换、可破坏玻璃和宿主状态恢复。独立端由 [scene-viewer.js](../client/scene-viewer.js) 管理相机、帧调度和上下文恢复。只有无动画、无水面的独立场景可以在相机静止时停绘。对战保留角色和动态阴影的更新节奏。
+
+### 检查地图与画质
+
+在本地 Go 服务的相同端口访问 `/renderer.html?map=favela&quality=high&dpr=1`。拖动鼠标环视，滚轮推拉，WASD 移动，Q/E 降低或升高，Shift 加速，R 复位，H 隐藏或显示界面。触屏设备可单指环视、双指捏合推拉。双击画布可恢复界面。地图选择器只加载选中场景。桌面极高档对普通不透明表面的颜色贴图使用 −0.35 级 mip 偏移，保留三线性过滤和原有采样次数。光照贴图、透明边缘和自定义着色器沿用原设置。移动端沿用现有纹理和像素预算。
+
+`camera=x,y,z,yaw,pitch,fov` 用米、弧度和垂直视场角度数表示，旋转顺序为 YXZ。`ui=0` 隐藏工具栏。首帧后可用 `window.mapViewer.stats()` 查看最近一帧的绘制次数、三角形、资源数和上下文状态。可复验的同机位截图与计时命令见[渲染回归](../tools/qa-local/README.md#独立渲染和画面对照)，实测结果见[场景渲染对照](benchmarks/renderer-20261230.md)。
+
 ## 示例一　给酒店加一个 120 秒、12 分的速战模式
 
 把以下字段合入 `assets/maps/catalog.json` 的顶层，与 `maps` 同级。
@@ -73,7 +88,7 @@
 1. 在 [武器目录](../client/weapon-catalog.js) 增加 `wireId`、模型、解锁策略及配件选项。每个配件槽的第一项是出厂件，也是旧档默认值。保持现有槽位、配件顺序和协议上限 `[4, 6, 10]` 不变。增加第 11 把枪时要追加协议版本，核对客户端声明、服务端允许范围及旧客户端回退测试。
 2. 在 [数值表](../tools/weapon-source/balance.mjs) 设置近远伤害 `stats.dmg`、衰减区间 `stats.range`、每分钟射速 `stats.rpm`、最远射程 `reach`、换弹秒数 `reload`、散布 `spread` 和人机交战距离 `botDistance`。采用 `extendedBuild` 的枪械还要填写 `hipBloom` 和每个非出厂配件的 `attachments`。其中 `mag`、`reserve` 是绝对弹量，其余字段为倍率。无数值影响的配件填 `{}`。生成器会检查配件 ID 和允许的字段，再导出服务端配置。
 3. 常规导入枪械沿用 `model("文件名.glb")`，共用原生步枪动作。在 [装配参数](../client/weapon-rigs.js) 填写 GLB 节点、镜具和枪口坐标及世界模型握点，单位为米。在 [第一人称握持](../client/first-person-grip.js) 校准手腕、配件握姿及换弹接触点，位置单位为毫米。第一人称、枪匠和世界模型共用装配流程，M200 另有栓动和瞄准逻辑。
-4. 渲染器只有打包后的 `dist/game.js`。新增枪型仍需通过可重复运行的适配脚本提供原生武器定义，核对后坐轨迹和换弹动画。通过以下命令生成 Go 表和资源。渲染器有变化时，按预烘焙工具输出打开本机地址，等其完成再进行下一步。提交变更前核对 AI、握枪、缩略图和启动包均由新构建生成。
+4. 第一人称武器动画仍由打包后的 `dist/game.js` 提供。新增枪型仍需通过可重复运行的适配脚本提供原生武器定义，核对后坐轨迹和换弹动画。通过以下命令生成 Go 表和资源。渲染器有变化时，按预烘焙工具输出打开本机地址，等其完成再进行下一步。提交变更前核对 AI、握枪、缩略图和启动包均由新构建生成。
 
 ```sh
 npm run sync-weapons

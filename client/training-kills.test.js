@@ -67,9 +67,9 @@ function fixture({ ready = true, online = false, flushError = null } = {}) {
     },
   };
   let now = 1;
-  const gh = { debug: { ctx: { match, player, hud, time: () => now } } };
+  const runtime = { ctx: { match, player, hud, time: () => now } };
   const progression = { challengeKill(...args) { challengeRecords.push(args); } };
-  const adapter = installTrainingKills({ gh, account, progression, isOnline: () => online });
+  const adapter = installTrainingKills({ runtime, account, progression, isOnline: () => online });
   return {
     player, enemy, bot, match, hud, callbacks, adapter, records, uploads, challengeRecords,
     setTime(value) { now = value; },

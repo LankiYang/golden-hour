@@ -142,7 +142,7 @@ GLB 内采用标准 PBR 材质。原自定义地面的标线和湿润颜色/粗�
 
 ## 运行时与打包
 
-GLTFLoader、BufferGeometryUtils 和 MeshoptDecoder 本地随包提供，各自保留许可文件；`client/vendor/three-core.js` 复用原生 Three.js r180 的构造器与资源计数器，避免重复 Three 实例污染渲染缓存。替换原生构建后，先更新并烘焙启动资源，再执行 `npm run adapt-map-assets`、`npm run vendor-map-loader` 和 `npm run export-bots`；工具遇到不兼容构建会失败，不能跳过核验。场景相对模块根目录解析，兼容服务器内容指纹路径和 Toy 版本子路径。
+GLTFLoader、BufferGeometryUtils 和 MeshoptDecoder 本地随包提供，各自保留许可文件；`client/vendor/three-core.js` 从 `client/three-runtime.js` 获取当前页面唯一的 Three.js r180。对战页复用宿主的构造器与资源计数器，独立地图页加载本地的 r180 模块。替换原生构建后，先更新并烘焙启动资源，再执行 `npm run adapt-map-assets`、`npm run vendor-map-loader` 和 `npm run export-bots`；工具遇到不兼容构建会失败，不能跳过核验。场景相对模块根目录解析，兼容服务器内容指纹路径和 Toy 版本子路径。
 
 `tools/map-bundles.mjs` 为 Toy 打包校验公开资源；Go 静态服务器独立校验同一组嵌入元数据和 GLB 哈希。发布仅包含目录选中的版本、场景和许可；不包含 `props.glb`、地图创作源码或 npm 开发依赖。手机在 GPU 上传前按启动策略将共享纹理缩到最长边 512（需要 createImageBitmap），阴影上限同为 512。港口保留源模型的 Meshopt 几何压缩与 WebP 贴图；模型仍有较大下载和解码成本，当前尚无 KTX2、流式分块或移动端专用 LOD，不能以桌面测试替代低端真机验收。
 

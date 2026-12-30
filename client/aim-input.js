@@ -11,9 +11,9 @@ export function aimPreferences(value) {
   }));
 }
 
-export function installAimInput(gh, devices) {
-  const { input, player, ctx } = gh.debug;
-  const eligible = () => gh.G.state === "playing" && player.alive && ctx.match.state === "live";
+export function installAimInput(runtime, devices) {
+  const { input, player, ctx } = runtime;
+  const eligible = () => runtime.game.state === "playing" && player.alive && ctx.match.state === "live";
   const selected = () => devices.preferences.aim[devices.effective];
   const held = code => input.keys.has(code) || input.touchKeys.has(code);
   let latched = false;

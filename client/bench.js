@@ -18,8 +18,8 @@ function percentile(sorted, p) {
   return sorted[idx];
 }
 
-async function sampleViewpoint(gh, renderer, vp, warmupFrames = 8, measureFrames = 40) {
-  gh.debug.view(...vp.pos);
+async function sampleViewpoint(diagnostics, renderer, vp, warmupFrames = 8, measureFrames = 40) {
+  diagnostics.view(...vp.pos);
   for (let i = 0; i < warmupFrames; i++) await nextFrame();
   const dts = [];
   let sumCalls = 0;
@@ -54,12 +54,11 @@ async function sampleViewpoint(gh, renderer, vp, warmupFrames = 8, measureFrames
   };
 }
 
-export async function runHotelBenchmark({ mode, clearCache, bootReadyMs }) {
-  const gh = globalThis.GH;
-  const gfx = gh?.debug?.gfx;
+export async function runHotelBenchmark({ diagnostics, stats, mode, clearCache, bootReadyMs }) {
+  const gfx = diagnostics?.gfx;
   const renderer = gfx?.renderer;
   const scene = gfx?.scene;
-  if (!gh || !gfx || !renderer || !scene) {
+  if (!gfx || !renderer || !scene) {
     throw Error('GH renderer not ready for benchmark');
   }
 
@@ -85,7 +84,7 @@ export async function runHotelBenchmark({ mode, clearCache, bootReadyMs }) {
     bootReadyMs: Math.round(bootReadyMs),
     transferMB: +(transferBytes / 1048576).toFixed(2),
     decodedMB: +(decodedBytes / 1048576).toFixed(2),
-    bootStats: { ...(globalThis.GHBoot?.stats || {}) },
+    bootStats: { ...stats },
     memory: {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
@@ -103,7 +102,7 @@ export async function runHotelBenchmark({ mode, clearCache, bootReadyMs }) {
     for (let i = 0; i < 6; i++) await nextFrame();
     const views = [];
     for (const vp of VIEWPOINTS) {
-      views.push(await sampleViewpoint(gh, renderer, vp, 8, 40));
+      views.push(await sampleViewpoint(diagnostics, renderer, vp, 8, 40));
     }
     const mean = key => +(views.reduce((s, v) => s + v[key], 0) / views.length).toFixed(2);
     summary.tiers[tier] = {
@@ -119,7 +118,7 @@ export async function runHotelBenchmark({ mode, clearCache, bootReadyMs }) {
   }
 
   // Restore default viewpoint & expose clean JSON in DOM for browser readout.
-  gh.debug.view(null);
+  diagnostics.view(null);
   let out = document.getElementById('gh-bench-result');
   if (!out) {
     out = document.createElement('pre');

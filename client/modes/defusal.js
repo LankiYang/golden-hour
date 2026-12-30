@@ -24,7 +24,7 @@ export function prepareDefusalHud(context) {
   if (names[0]) names[0].textContent = '进攻';
   if (names[1]) names[1].textContent = '防守';
   if (scoreRule) scoreRule.textContent = '先赢 ' + room.scoreLimit + ' 回合';
-  const T = engine.gh.three;
+  const T = engine.three;
   const bomb = new T.Group();
   const casing = new T.Mesh(new T.BoxGeometry(.28, .10, .18), new T.MeshStandardMaterial({ color: 0x3d4642, roughness: .78 }));
   const diode = new T.Mesh(new T.BoxGeometry(.045, .016, .036), new T.MeshBasicMaterial({ color: 0xff9054, toneMapped: false }));
@@ -33,7 +33,7 @@ export function prepareDefusalHud(context) {
   engine.ctx.gfx.scene.add(bomb);
   let seenState, stateAt = performance.now();
   const send = () => {
-    if (button.hidden || engine.phase !== 'live' || engine.gh.G.state !== 'playing') return;
+    if (button.hidden || engine.phase !== 'live' || engine.game.state !== 'playing') return;
     engine.net.send({ type: 'defusal-interact' }).catch(() => {});
   };
   const controls = new AbortController();
@@ -51,7 +51,7 @@ export function prepareDefusalHud(context) {
     const current = engine.room || room;
     const state = current.modeState || {};
     const matchPhase = engine.phase;
-    if (engine.gh.G.state !== 'playing' || current.modeId !== 'defusal') {
+    if (engine.game.state !== 'playing' || current.modeId !== 'defusal') {
       button.hidden = true;
       view.hide();
       bomb.visible = false;

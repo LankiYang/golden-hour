@@ -74,7 +74,11 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.ok(!html.includes("__GH_BUNDLE_VERSION__"));
   for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./client/packed-assets.js", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
     assert.equal((await fetch(new URL(resource, pageURL))).status, 200, resource);
-  const resources = Array.from(html.matchAll(/(?:src|href)="(\.\/[^"#]*)"/g), match => match[1]);
+  const viewer = await (await fetch(new URL("./renderer.html", pageURL))).text();
+  assert.match(viewer, /src="\.\/client\/renderer\.js"/);
+  assert.doesNotMatch(viewer, /dist\/game\.js|bootstrap\.js/);
+  assert.doesNotMatch(html, /three-(?:module|core)-180\.js/);
+  const resources = Array.from((html + viewer).matchAll(/(?:src|href)="(\.\/[^"#]*)"/g), match => match[1]);
   assert.ok(resources.length >= 4);
   for (const resource of [...resources, "./dist/game.js", "./assets/armoury.json", "./client/api-config.js", "./client/engine.js", "./client/net.js", "./client/webrtc.js", "./client/pvp.js", "./client/simulation.js", "./client/startup-cache.js", "./client/telemetry.js", "./client/desktop-input.js", "./client/webgl-context.js", "./client/performance-policy.js", "./client/touch-controls.js", "./client/touch-input.js", "./client/touch-layout.js", "./client/touch-settings.js"]) {
     const asset = await fetch(new URL(resource, pageURL));
@@ -96,7 +100,7 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|lobby-apron\.webp|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash|favela)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:(?:index|renderer)\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|lobby-apron\.webp|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash|favela)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   assert.ok(names.includes('assets/first-light.mp3'));

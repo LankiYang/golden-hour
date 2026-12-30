@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hotelScene } from "./maps/hotel-scene.js";
 import { Engine } from "./engine.js";
+import { bindNativeRuntime } from "./native-runtime.js";
 import { STEP, SPRINT, CROUCH, SLIDE, JUMP } from "./simulation.js";
 import { World } from './simulation.js';
 import { Vector3 } from 'three';
@@ -11,7 +12,23 @@ import { Vector3 } from 'three';
 function fixture() {
   const vector = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } });
   let time = 0;
-  const engine = new Engine({ id: 1, writer: {}, input() {} }, { now: () => time, nativeScene: hotelScene });
+  const p = {
+    e: { x: 0, y: 0, z: 0, h: 1.8, onGround: true }, pos: vector(), vel: vector(),
+    alive: true, yaw: 0, adsK: 0, stance: "stand", pvx: 6.9, pvz: 0,
+    sprinting: false, sprintTime: 0, airTime: 0, stepPhase: 0, bobAmt: 0,
+    ev: { stance: 0, sprint: 0, sprintEnd: 0 }, accR: 0, accF: 0,
+    _footfall() {}, _camera() {},
+  };
+  const ctx = p.ctx = {
+    hotel: { inPool: () => false, pool: { water: 0 } }, audio: {},
+    settings: {}, match: { actors: [], bots: [] }, botCtx: { createCharacter() {} },
+    arsenal: { slots: [{ def: { id: "ar" } }] },
+    hud: { e: { hpname: {} } },
+  };
+  const debug = { player: p, ctx, input: { locked: false, touchActive: false, held: () => false },
+    gfx: { scene: { children: [] } }, match: ctx.match };
+  const runtime = bindNativeRuntime({ debug, G: {}, three: {} }, { nativeScene: hotelScene });
+  const engine = new Engine({ id: 1, writer: {}, input() {} }, { now: () => time, runtime });
   const update = engine.update.bind(engine);
   engine.update = (dt, arsenal) => { time += dt * 1000; return update(dt, arsenal); };
   engine.active = true;
@@ -21,34 +38,20 @@ function fixture() {
   engine.previousPosition = { x: 0, y: 0, z: 0 };
   engine.visualVelocity = { x: 6.9, z: 0 };
   engine.predicted = { x: 0, y: 0, z: 0, vx: 6.9, vy: 0, vz: 0, ground: true, crouch: false };
-  engine.input = { locked: false, touchActive: false, held: () => false };
   engine.readInput = () => ({ seq: ++engine.seq });
   engine.world = { move(m) { m.x += m.vx * STEP; } };
-  const p = engine.player = {
-    e: { x: 0, y: 0, z: 0, h: 1.8, onGround: true }, pos: vector(), vel: vector(),
-    alive: true, yaw: 0, adsK: 0, stance: "stand", pvx: 6.9, pvz: 0,
-    sprinting: false, sprintTime: 0, airTime: 0, stepPhase: 0, bobAmt: 0,
-    ev: { stance: 0, sprint: 0, sprintEnd: 0 }, accR: 0, accF: 0,
-    _footfall() {}, _camera() {},
-  };
-  engine.ctx = p.ctx = {
-    hotel: { inPool: () => false, pool: { water: 0 } }, audio: {},
-    settings: {}, match: { actors: [] },
-    arsenal: { slots: [{ def: { id: "ar" } }] },
-    hud: { e: { hpname: {} } },
-  };
   engine.renderRemotes = () => {};
   const ars = { blocksSprint: () => false };
   const snapshot = (x) => engine.snapshot({ phase: "live", remaining: 1000, scores: [0, 0], time: 100,
     players: [{ ...engine.predicted, id: 1, x, alive: true, hp: 100, team: 0,
       ack: engine.seq, weapon: "ar", reload: 0, ammo: 30, reserve: 150 }] });
-  return { engine, p, ars, snapshot };
+  return { engine, p, ars, snapshot, debug };
 }
 
 test('online M200 equipment sends attachment IDs and uses the returned magazine spec', () => {
-  const { engine } = fixture();
+  const { engine, debug } = fixture();
   const build = { magazine: 'm200ext', optic: 'm200long', muzzle: 'm200quiet' };
-  engine.gh = { debug: { m200Art: { build: () => build } } };
+  Object.assign(debug, { m200Art: { build: () => build } });
   const slot = { def: { id: 'm200', mag: 8, reserve: 40, mobility: .78, adsMove: .5084 }, ammo: 8 };
   engine.ctx.arsenal = { slots: [slot], def: slot.def };
   assert.deepEqual(engine.equipCommand('m200'), { type: 'equip', weapon: 'm200', m200Build: build });
@@ -63,11 +66,14 @@ test('online M200 equipment sends attachment IDs and uses the returned magazine 
 });
 
 test('reconnecting M200 players restore their authoritative attachments until the next deployment', () => {
-  const { engine } = fixture();
+  const { engine, debug } = fixture();
   const build = { optic: 'm200long', magazine: 'm200ext' };
   const shown = [];
-  engine.ctx.vm = { id: 'm200', show: (...args) => shown.push(args) };
-  engine.gh = { debug: { m200Art: { stats: (id, restored) => ({ id, build: restored, mobility: .78, adsMove: .5084, zoom: 4.4025 }) } } };
+  engine.ctx.vm = { id: 'm200', show(id, restored) {
+    assert.equal(slot.def.build, restored, 'the arsenal must own the restored build before the viewmodel is shown');
+    shown.push([id, restored]);
+  } };
+  Object.assign(debug, { m200Art: { stats: (id, restored) => ({ id, build: restored, mobility: .78, adsMove: .5084, zoom: 4.4025 }) } });
   const slot = { def: { id: 'm200', build: { camo: 'field', magazine: 'std' } } };
   engine.ctx.arsenal.slots = [slot];
   engine.applyEvent({ type: 'welcome', weapons: [{ id: 'm200', interval: 60/38, mag: 8, reserve: 40, pellets: 1 }], m200Build: build });
@@ -155,15 +161,15 @@ test('online countdown plays native 3/2/1 and go once, with no false go on a liv
 });
 
 test('touch and gamepad deployments unlock audio during the click before async loading', () => {
-  const engine = new Engine({}), calls = [];
-  engine.ctx = { audio: { init: () => calls.push('unlock') } };
-  const oldTouch = globalThis.GHTouch, oldInput = globalThis.GHInput;
-  engine.input = {};
-  try {
-    globalThis.GHTouch = { enabled: true }; engine.prepareDeployment();
-    globalThis.GHTouch.enabled = false; globalThis.GHInput = { effective: 'gamepad' }; engine.prepareDeployment();
-    assert.deepEqual(calls, ['unlock', 'unlock']);
-  } finally { globalThis.GHTouch = oldTouch; globalThis.GHInput = oldInput; }
+  const calls = [];
+  const runtime = { ctx: { audio: { init: () => calls.push('unlock') } }, input: {},
+    touch: { enabled: true }, devices: { effective: 'touch' } };
+  const engine = new Engine({}, { runtime });
+  engine.prepareDeployment();
+  runtime.touch.enabled = false;
+  runtime.devices.effective = 'gamepad';
+  engine.prepareDeployment();
+  assert.deepEqual(calls, ['unlock', 'unlock']);
 });
 
 test('online traces stop at cover and never predict damage or hit markers', () => {
@@ -252,13 +258,13 @@ function endingFixture() {
   let nextTimer = 0;
   engine.setTimer = (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; };
   engine.clearTimer = id => timers.delete(id);
-  engine.gh = { G: { state: "playing", timeScale: 1 } };
-  engine.ctx.setTimeScale = value => { engine.gh.G.timeScale = value; calls.push(["scale", value]); };
+  engine.game = { state: "playing", timeScale: 1 };
+  engine.ctx.setTimeScale = value => { engine.game.timeScale = value; calls.push(["scale", value]); };
   engine.ctx.hud.matchEnd = (...args) => calls.push(["report", ...args]);
   engine.ctx.audio.ui = sound => calls.push(["sound", sound]);
   engine.input.keys = new Set(["KeyW"]);
   engine.input.unlock = () => {
-    assert.equal(engine.gh.G.state, "over", "unlock cannot reopen Pause");
+    assert.equal(engine.game.state, "over", "unlock cannot reopen Pause");
     calls.push(["unlock"]);
   };
   const elapse = () => { const timer = [...timers.values()][0]; timers.clear(); timer.fn(); };
@@ -274,8 +280,8 @@ test("round-end plays the native 2.6 second outro before unlocking and showing t
   engine.pause(); // Pointer loss / Escape cannot interrupt the outro.
   for (let i = 0; i < 10; i++) engine.update(STEP * .22, ars);
   assert.equal(engine.phase, "over");
-  assert.equal(engine.gh.G.state, "playing");
-  assert.equal(engine.gh.G.timeScale, .22);
+  assert.equal(engine.game.state, "playing");
+  assert.equal(engine.game.timeScale, .22);
   assert.equal(engine.ctx.match.state, "ending");
   assert.equal(engine.input.keys.size, 0);
   assert.equal(engine.input.enabled, false);
@@ -284,8 +290,8 @@ test("round-end plays the native 2.6 second outro before unlocking and showing t
   assert.equal([...timers.values()][0].ms, 2600);
   assert.deepEqual(calls, [["scale", .22]]);
   elapse();
-  assert.equal(engine.gh.G.state, "over");
-  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(engine.game.state, "over");
+  assert.equal(engine.game.timeScale, 1);
   assert.equal(engine.ctx.match.state, "over");
   assert.deepEqual(calls.slice(1), [["scale", 1], ["unlock"], ["sound", "victory"], ["report", 0, engine.ctx.match, award]]);
   engine.finishRound(0, award);
@@ -296,7 +302,7 @@ test("delayed results wait for the reliable settlement without extending slow mo
   const { engine, calls, elapse } = endingFixture();
   engine.event({ type: "round-end" });
   elapse();
-  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(engine.game.timeScale, 1);
   assert.equal(calls.some(c => c[0] === "report"), false);
   engine.finishRound(1, { xp: 10 });
   assert.equal(calls.filter(c => c[0] === "report").length, 1);
@@ -305,10 +311,10 @@ test("delayed results wait for the reliable settlement without extending slow mo
 test("already finished late joins and paused players go directly to the result", () => {
   for (const state of ["menu", "paused"]) {
     const { engine, calls, timers } = endingFixture();
-    engine.gh.G.state = state;
+    engine.game.state = state;
     engine.finishRound(-1);
-    assert.equal(engine.gh.G.state, "over");
-    assert.equal(engine.gh.G.timeScale, 1);
+    assert.equal(engine.game.state, "over");
+    assert.equal(engine.game.timeScale, 1);
     assert.equal(timers.size, 0);
     assert.equal(calls.filter(c => c[0] === "report").length, 1);
   }
@@ -324,7 +330,7 @@ test("a newer round cancels the old outro and late live packets cannot reopen an
   assert.equal(engine.phase, "over");
   assert.equal(engine.predicted, predicted);
   engine.event({ type: "round-start" });
-  assert.equal(engine.gh.G.timeScale, 1);
+  assert.equal(engine.game.timeScale, 1);
   assert.equal(engine.ending, null);
   assert.equal(timers.size, 0);
   staleTimer();
@@ -335,7 +341,7 @@ test("deploy preserves the server countdown and does not unlock gameplay early",
   const engine = new Engine({ id: 1 });
   engine.active = true;
   engine.phase = "countdown";
-  engine.gh = { G: { state: "menu" } };
+  engine.game = { state: "menu" };
   const calls = [];
   engine.ctx = { audio: { init() {}, music: { menu() {} }, setVolumes: v => calls.push(v), ui: s => calls.push(s) },
     settings: { master: 0, sfx: .4, music: .2 }, hud: { show() {} }, match: {} };
@@ -343,7 +349,7 @@ test("deploy preserves the server countdown and does not unlock gameplay early",
 
   engine.deploy();
 
-  assert.equal(engine.gh.G.state, "playing");
+  assert.equal(engine.game.state, "playing");
   assert.equal(engine.ctx.match.state, "countdown");
   assert.equal(engine.ctx.match.live, false);
   assert.deepEqual(calls, [{ master: 0, sfx: .4, music: .2 }, 'deploy'], 'native audio honors the saved mute/mix settings');
@@ -652,7 +658,7 @@ test("shot and melee rewind to the server tick currently shown to the player", (
   }, { now: () => now });
   engine.active = true;
   engine.phase = "live";
-  engine.gh = { G: { state: "playing" } };
+  engine.game = { state: "playing" };
   engine.player = { alive: true };
   engine.stream.push({ tick: 120, time: 2000, players: [] }, now);
 
@@ -669,7 +675,7 @@ test("native melee contact sends only aim/tick and waits for authoritative confi
   const commands = [], effects = [];
   engine.net.send = async command => commands.push(command);
   engine.net.latestTick = 123;
-  engine.gh = { G: { state: "playing" } };
+  engine.game = { state: "playing" };
   const dir = { x: 0, y: 0, z: -1 };
   assert.equal(engine.melee(p, dir), null);
   assert.deepEqual(commands, [{ type: "melee", tick: 123, yaw: -0, pitch: 0 }]);
@@ -679,9 +685,9 @@ test("native melee contact sends only aim/tick and waits for authoritative confi
   assert.deepEqual(effects, []);
   engine.applyEvent({ type: "damage", id: 2, attacker: 1, weapon: "melee", hp: 0, head: false });
   assert.deepEqual(effects, ["hit", "melee_hit", "shake"]);
-  engine.gh.G.state = "paused";
+  engine.game.state = "paused";
   engine.melee(p, dir);
-  engine.gh.G.state = "playing";
+  engine.game.state = "playing";
   p.alive = false;
   engine.melee(p, dir);
   p.alive = true;
@@ -693,15 +699,15 @@ test("native melee contact sends only aim/tick and waits for authoritative confi
 test("both player perspectives colour teammates blue and enemies red regardless of bot identity", () => {
   const vector = () => ({ set() { return this; }, clone: vector });
   for (const team of [0, 1]) {
-    const engine = new Engine({ id: 1 });
+    const { engine } = fixture();
     const palettes = [];
-    engine.player = { team, pos: vector() };
-    engine.ctx = { botCtx: {
+    Object.assign(engine.player, { team, pos: vector() });
+    engine.ctx.botCtx = {
       createCharacter({ team: palette }) {
         palettes.push(palette);
         return { setWeapon() {}, root: { traverse() {} } };
       }, worldGun() {}, world: { groundAt() {} }, scene: { add() {} },
-    } };
+    };
     for (const bot of [false, true]) {
       engine.createRemote({ id: palettes.length+2, team, bot, alive: true, weapon: "ar" });
       engine.createRemote({ id: palettes.length+2, team: 1-team, bot, alive: true, weapon: "ar" });
@@ -761,7 +767,7 @@ test('online hotel shots and melee trigger prop physics and interactive shootabl
   engine.net.send = async () => {};
   p.pos = new Vector3();
   p.eye = new Vector3(0, 1.62, 0);
-  engine.gh = { G: { state: 'playing' } };
+  engine.game = { state: 'playing' };
   const calls = [];
   const chair = { mat: 'wood', breakable: null };
   const vase = { mat: 'ceramic', breakable: 'ceramic' };
@@ -823,7 +829,7 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
   engine.ctx.fx = { reset: () => resets.push('fx') };
   engine.ctx.audio = { ...engine.ctx.audio, lounge: { kill: () => resets.push('loungeKill') } };
   engine.ctx.resetWorld = () => resets.push('resetWorld');
-  engine.gh = { G: { state: 'playing' }, three: {} };
+  engine.game.state = 'playing';
   engine.mapRuntime = hotelScene.createRuntime(engine);
   engine.input.locked = true;
   engine.update(1 / 60, ars);
@@ -845,7 +851,6 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
     querySelector: () => ({ style: {} }),
   };
   try {
-    engine.ready = async () => {};
     engine.active = false;
     engine.input = { keys: new Set(), touchKeys: new Set(), unlock() {}, el: { addEventListener() {} } };
     engine.ctx.match = { ...engine.ctx.match, k9: { clear() {} }, bots: [] };
@@ -912,10 +917,10 @@ test("CORDON waits for the objective result without the PvP final-kill banner", 
 });
 
 test("joining reads each build once and preserves legacy and keyed loadout fields", () => {
-  const { engine } = fixture();
+  const { engine, debug } = fixture();
   const calls = [];
   const build = id => { calls.push(id); return { optic: id }; };
-  engine.gh = { debug: { m200Art: { build }, rpkArt: { build } } };
+  Object.assign(debug, { m200Art: { build }, rpkArt: { build } });
   const extended = ["ar", "smg", "shotgun", "pistol", "acr", "vector", "scar", "mk14"];
   const weaponBuilds = Object.fromEntries(extended.map(id => [id, { optic: id }]));
   for (const id of ["m200", "rpk", ...extended]) {
@@ -931,9 +936,9 @@ test("joining reads each build once and preserves legacy and keyed loadout field
 });
 
 test("partial legacy loadout updates preserve other channels until a new welcome", () => {
-  const { engine } = fixture();
+  const { engine, debug } = fixture();
   const seen = [];
-  engine.gh = { debug: { rpkArt: { stats(id, build) { seen.push(id); return { id, build }; } } } };
+  Object.assign(debug, { rpkArt: { stats(id, build) { seen.push(id); return { id, build }; } } });
   engine.ctx.arsenal.slots = [{ def: { id: "rpk" } }, { def: { id: "acr" } }];
   engine.applyEvent({ type: "welcome", rpkBuild: {}, weaponBuilds: { acr: {} } });
   engine.applyEvent({ type: "loadout", m200Build: {} });
@@ -1062,7 +1067,7 @@ test("grenades follow mode and life across room snapshots, loadout changes and e
   engine.ctx.settings.primary = 'ar';
   engine.ctx.arsenal.reset = function() { this.grenades = 2; };
   engine.ctx.hud.respawned = () => {};
-  engine.gh = {G:{state:'playing'}};
+  engine.game = {state:'playing'};
   p.reset = () => {};
   p.viewDir = new Vector3(0,.5,-Math.sqrt(.75));
   const {arsenal} = engine.ctx;
@@ -1081,9 +1086,9 @@ test("grenades follow mode and life across room snapshots, loadout changes and e
   snapshot(0);
   assert.equal(arsenal.grenades,2);
   sent.length = 0;
-  engine.gh.G.state = 'paused';
+  engine.game.state = 'paused';
   engine.equipment.release('grenade');
-  engine.gh.G.state = 'playing';
+  engine.game.state = 'playing';
   engine.equipment.release('grenade');
   assert.equal(sent.length,1);
   assert.equal(sent[0].type,'use-equipment');
@@ -1120,7 +1125,7 @@ test("explicit room equipment wins over a legacy grant, and legacy workers still
   engine.ctx.arsenal.reset = () => {};
   engine.net.send = async command => sent.push(command);
   engine.room = { round: 3 };
-  engine.gh = { G: { state: 'playing' } };
+  engine.game = { state: 'playing' };
   p.viewDir = new Vector3(0,0,-1);
   for (const equipment of [[], null, [{id:'unknown', perLife:2}], [{id:'frag', perLife:0}]]) {
     engine.equipment.configure({ equipment, grenadesPerLife:2 }, ['interact']);

@@ -27,12 +27,12 @@ function fixture() {
     unlock() { this.locked = false; doc.pointerLockElement = null; },
   };
   const pages = [];
-  const gh = {
-    G: { state: "playing", timeScale: 1 },
-    debug: { input, ctx: { hud: { show: (page) => pages.push(page) }, audio: { init() {} }, match: {} } },
+  const runtime = {
+    game: { state: "playing", timeScale: 1 },
+    input, ctx: { hud: { show: (page) => pages.push(page) }, audio: { init() {} }, match: {} },
   };
-  const desktop = installDesktopInput(gh);
-  return { win, doc, canvas, input, gh, desktop, captures, pages };
+  const desktop = installDesktopInput(runtime);
+  return { win, doc, canvas, input, runtime, desktop, captures, pages };
 }
 
 function key(win, code, modifiers = {}, target) {
@@ -77,7 +77,7 @@ test("gameplay bookmark and selection chords are cancelled without hiding game k
 });
 
 test("menus, editable controls and browser escape chords retain default behavior", () => {
-  const { win, input, gh } = fixture();
+  const { win, input, runtime } = fixture();
   for (const [code, modifiers] of [
     ["F11", {}], ["F12", { repeat: true }],
     ["KeyW", { ctrlKey: true }], ["KeyT", { ctrlKey: true, shiftKey: true }],
@@ -93,7 +93,7 @@ test("menus, editable controls and browser escape chords retain default behavior
     assert.equal(event.defaultPrevented, false);
     assert.equal(input.acceptKeyboard(event), false);
   }
-  gh.G.state = "menu";
+  runtime.game.state = "menu";
   const event = key(win, "KeyD", { ctrlKey: true });
   assert.equal(event.defaultPrevented, false);
   assert.equal(input.acceptKeyboard(event), false);
@@ -101,7 +101,7 @@ test("menus, editable controls and browser escape chords retain default behavior
 
 test("blur, hidden pages, pagehide and Escape discard every physical and touch input edge", () => {
   for (const cause of ["blur", "visibilitychange", "pagehide", "Escape", "pointerlockchange"]) {
-    const { win, doc, input, gh, pages } = fixture();
+    const { win, doc, input, runtime, pages } = fixture();
     dirty(input);
     input.locked = cause === "pointerlockchange";
     if (cause === "visibilitychange") {
@@ -110,48 +110,48 @@ test("blur, hidden pages, pagehide and Escape discard every physical and touch i
     } else if (cause === "pointerlockchange") doc.dispatchEvent(new Event(cause));
     else if (cause === "Escape") assert.equal(key(win, cause).defaultPrevented, false);
     else win.dispatchEvent(new Event(cause));
-    assert.equal(gh.G.state, "paused", cause);
+    assert.equal(runtime.game.state, "paused", cause);
     assertClean(input);
     assert.deepEqual(pages, ["pause"]);
     doc.hidden = false;
     win.dispatchEvent(new Event("focus"));
     doc.dispatchEvent(new Event("visibilitychange"));
-    assert.equal(gh.G.state, "paused", "focus alone must not resume");
-    gh.G.state = "playing"; // Explicit continue action.
+    assert.equal(runtime.game.state, "paused", "focus alone must not resume");
+    runtime.game.state = "playing"; // Explicit continue action.
     assert.equal(key(win, "KeyW").defaultPrevented, true);
     assert.equal(input.acceptKeyboard(key(win, "KeyD")), true);
   }
 });
 
 test("canvas auxiliary clicks, wheel and page drags are suppressed only during gameplay", () => {
-  const { canvas, gh } = fixture();
+  const { canvas, runtime } = fixture();
   for (const type of ["mousedown", "auxclick", "contextmenu", "wheel", "dragstart", "selectstart"]) {
     const event = new Event(type, { cancelable: true });
     canvas.dispatchEvent(event);
     assert.equal(event.defaultPrevented, true, type);
   }
-  gh.G.state = "paused";
+  runtime.game.state = "paused";
   const event = new Event("auxclick", { cancelable: true });
   canvas.dispatchEvent(event);
   assert.equal(event.defaultPrevented, false);
 });
 
 test("online pause releases drag capture and all five mouse buttons before continuing", () => {
-  const { gh, input, canvas, captures } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragMode: true,
+  const { runtime, input, canvas, captures } = fixture();
+  const engine = new Engine(null, { runtime });
+  Object.assign(engine, { active: true, lockAttempt: 0, dragMode: true,
     dragActive: true, dragging: true, dragPointer: 7, lastPointer: { x: 30, y: 40 } });
   canvas.setPointerCapture(7);
   dirty(input);
   for (let button = 0; button <= 4; button++) input.keys.add("Mouse" + button);
   engine.pause();
-  assert.equal(gh.G.state, "paused");
+  assert.equal(runtime.game.state, "paused");
   assert.equal(engine.dragActive, false);
   assert.equal(engine.dragging, false);
   assert.equal(engine.lastPointer, null);
   assert.equal(captures.size, 0);
   assertClean(input);
-  gh.G.state = "playing";
+  runtime.game.state = "playing";
   engine.enableDrag();
   assert.equal(engine.dragActive, true);
   assert.equal(engine.dragging, false);
@@ -159,9 +159,9 @@ test("online pause releases drag capture and all five mouse buttons before conti
 });
 
 test("a pointer-lock rejection after pause cannot resume online drag aiming", async () => {
-  const { gh, input, canvas } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  const { runtime, input, canvas } = fixture();
+  const engine = new Engine(null, { runtime });
+  Object.assign(engine, { active: true, lockAttempt: 0, dragPointer: null });
   let rejectLock;
   canvas.requestPointerLock = () => new Promise((resolve, reject) => { rejectLock = reject; });
   let fallback = 0;
@@ -171,14 +171,14 @@ test("a pointer-lock rejection after pause cannot resume online drag aiming", as
   rejectLock(Error("focus lost"));
   await request;
   assert.equal(fallback, 0);
-  assert.equal(gh.G.state, "paused");
+  assert.equal(runtime.game.state, "paused");
   assertClean(input);
 });
 
 test("a lock request rejected without focus returns the current match to its pause menu", async () => {
-  const { gh, input, canvas, doc, pages } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  const { runtime, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null, { runtime });
+  Object.assign(engine, { active: true, lockAttempt: 0, dragPointer: null });
   doc.hasFocus = () => false;
   canvas.requestPointerLock = () => Promise.reject(Error("Document not focused"));
   let fallback = 0;
@@ -188,7 +188,7 @@ test("a lock request rejected without focus returns the current match to its pau
   try {
     dirty(input);
     await engine.lock();
-    assert.equal(gh.G.state, "paused");
+    assert.equal(runtime.game.state, "paused");
     assert.deepEqual(pages, ["pause"]);
     assert.equal(fallback, 0);
     assertClean(input);
@@ -199,9 +199,9 @@ test("a lock request rejected without focus returns the current match to its pau
 });
 
 test("online Safari event-only lock failure pauses instead of enabling sticky drag mode", async () => {
-  const { gh, input, canvas, doc, pages } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+  const { runtime, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null, { runtime });
+  Object.assign(engine, { active: true, lockAttempt: 0, dragPointer: null });
   canvas.requestPointerLock = () => {};
   let failures = 0;
   engine.addEventListener("lockerror", () => failures++);
@@ -209,25 +209,25 @@ test("online Safari event-only lock failure pauses instead of enabling sticky dr
   doc.dispatchEvent(new Event("pointerlockerror"));
   await request;
   assert.equal(failures, 1);
-  assert.equal(gh.G.state, "paused");
+  assert.equal(runtime.game.state, "paused");
   assert.deepEqual(pages, ["pause"]);
   assert.equal(engine.dragActive, false);
   assert.ok(!engine.dragMode);
-  gh.G.state = "playing"; // The native Continue button, a fresh user gesture.
+  runtime.game.state = "playing"; // The native Continue button, a fresh user gesture.
   canvas.requestPointerLock = () => {
     doc.pointerLockElement = canvas;
     doc.dispatchEvent(new Event("pointerlockchange"));
   };
   await engine.lock();
   assert.equal(doc.pointerLockElement, canvas);
-  assert.equal(gh.G.state, "playing");
+  assert.equal(runtime.game.state, "playing");
   assert.equal(failures, 1);
 });
 
 test("automatic match entry stays in first person when user activation has expired", async () => {
-  const { gh, input, canvas, doc, pages } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input });
+  const { runtime, input, canvas, doc, pages } = fixture();
+  const engine = new Engine(null, { runtime });
+  engine.active = true;
   canvas.requestPointerLock = () => {};
   let needed = 0;
   engine.addEventListener("lockneeded", () => needed++);
@@ -236,7 +236,7 @@ test("automatic match entry stays in first person when user activation has expir
   doc.dispatchEvent(new Event("pointerlockerror"));
   await request;
 
-  assert.equal(gh.G.state, "playing");
+  assert.equal(runtime.game.state, "playing");
   assert.deepEqual(pages, []);
   assert.equal(needed, 1);
   assert.ok(!engine.dragActive && !engine.dragMode);
@@ -248,15 +248,14 @@ test("automatic match entry stays in first person when user activation has expir
   };
   await engine.lock({ automatic: true });
   assert.equal(doc.pointerLockElement, canvas, "clicking the battlefield can capture the pointer");
-  assert.equal(gh.G.state, "playing");
+  assert.equal(runtime.game.state, "playing");
   assert.deepEqual(pages, []);
 });
 
 test("deployment captures a click synchronously before connection and cancellation releases it", async () => {
-  const { gh, input, canvas, doc } = fixture();
-  const engine = new Engine(null);
-  Object.assign(engine, { gh, ctx: gh.debug.ctx, input });
-  gh.G.state = "menu";
+  const { runtime, input, canvas, doc } = fixture();
+  const engine = new Engine(null, { runtime });
+  runtime.game.state = "menu";
   let called = 0;
   canvas.requestPointerLock = () => {
     called++;
@@ -277,14 +276,14 @@ test("deployment captures a click synchronously before connection and cancellati
 });
 
 test("native deployment stays in game when the initial lock fails and a fresh click retries", async () => {
-  const { doc, canvas, input, gh, pages } = fixture();
+  const { doc, canvas, input, runtime, pages } = fixture();
   const hints = [];
-  gh.debug.ctx.hud.hint = text => hints.push(text);
+  runtime.ctx.hud.hint = text => hints.push(text);
   canvas.requestPointerLock = () => {};
   const failed = input.lock();
   doc.dispatchEvent(new Event("pointerlockerror"));
   await failed;
-  assert.equal(gh.G.state, "playing");
+  assert.equal(runtime.game.state, "playing");
   assert.deepEqual(pages, []);
   assert.match(hints[0], /点击画面/);
   assertClean(input);
@@ -311,27 +310,27 @@ test("blur cancels an unanswered lock request without delaying the next click", 
 });
 
 test('visible embedded game without initial focus can retry capture, true blur still pauses', async () => {
-  const { win, doc, canvas, input, gh, pages } = fixture();
+  const { win, doc, canvas, input, runtime, pages } = fixture();
   doc.hasFocus = () => false;
   canvas.requestPointerLock = () => Promise.reject(Error('activation expired'));
   await input.lock();
-  assert.equal(gh.G.state, 'playing');
-  const engine = new Engine(null);
-  Object.assign(engine, {active:true, gh, ctx:gh.debug.ctx, input});
+  assert.equal(runtime.game.state, 'playing');
+  const engine = new Engine(null, { runtime });
+  engine.active = true;
   await engine.lock({automatic:true});
-  assert.equal(gh.G.state, 'playing');
+  assert.equal(runtime.game.state, 'playing');
   assert.deepEqual(pages, []);
   win.dispatchEvent(new Event('blur'));
   assert.deepEqual(pages, ['pause']);
 });
 
 test("native Resume in a restricted frame supports drag until Escape, then retries real lock", async () => {
-  const { gh, canvas, doc, input, win, captures } = fixture();
-  gh.G.state = "paused";
-  input.onLockChange = active => { gh.G.state = active ? "playing" : "paused"; };
+  const { runtime, canvas, doc, input, win, captures } = fixture();
+  runtime.game.state = "paused";
+  input.onLockChange = active => { runtime.game.state = active ? "playing" : "paused"; };
   canvas.requestPointerLock = () => Promise.reject(new DOMException("sandbox", "SecurityError"));
   await input.lock();
-  assert.equal(gh.G.state, "playing");
+  assert.equal(runtime.game.state, "playing");
   assert.equal(doc.pointerLockElement, null);
   assert.equal(input.locked, false);
   const pointer = (type, clientX) => canvas.dispatchEvent(Object.assign(new Event(type),
@@ -340,7 +339,7 @@ test("native Resume in a restricted frame supports drag until Escape, then retri
   pointer("pointermove", 65);
   assert.equal(input.mx, 35);
   key(win, "Escape");
-  assert.equal(gh.G.state, "paused");
+  assert.equal(runtime.game.state, "paused");
   assert.equal(captures.size, 0);
   pointer("pointerdown", 10);
   pointer("pointermove", 30);
@@ -355,15 +354,15 @@ test("native Resume in a restricted frame supports drag until Escape, then retri
 
 test("explicit engine Resume falls back to drag only in a focused frame", async () => {
   for (const focused of [true, false]) {
-    const { gh, canvas, doc, input } = fixture();
-    const engine = new Engine();
-    Object.assign(engine, { active: true, gh, ctx: gh.debug.ctx, input, lockAttempt: 0, dragPointer: null });
+    const { runtime, canvas, doc, input } = fixture();
+    const engine = new Engine(null, { runtime });
+    Object.assign(engine, { active: true, lockAttempt: 0, dragPointer: null });
     doc.hasFocus = () => focused;
     canvas.requestPointerLock = () => {};
     const attempt = engine.lock({ fallbackToDrag: true });
     doc.dispatchEvent(new Event("pointerlockerror"));
     await attempt;
-    assert.equal(gh.G.state, focused ? "playing" : "paused");
+    assert.equal(runtime.game.state, focused ? "playing" : "paused");
     assert.equal(engine.dragActive, focused);
     assert.equal(doc.pointerLockElement, null);
   }

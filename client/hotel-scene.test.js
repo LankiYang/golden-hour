@@ -7,9 +7,9 @@ import { nativeSceneLayers } from "./scene-layers.js";
 import { prepareGltfSceneWith } from "./maps/gltf-scene.js";
 
 test("scene capabilities follow the adapter, never the map ID or the last room", () => {
-  const engine = new Engine({}, { nativeScene });
+  const engine = new Engine({});
   const col = { x0: -1, y0: 0, z0: -1, x1: 1, y1: 2, z1: 1, surf: "metal" };
-  engine.debug = { world: { cols: [col, { ...col, pane: true }] } };
+  engine.training = { world: { cols: [col, { ...col, pane: true }] } };
   engine.ctx = { physics: {}, hotel: { inPool: x => x > 0, pool: { water: 1 } } };
   const box = Object.freeze({ min: [-1, 0, -1], max: [1, 2, 1] });
   function mount(mapId, adapter) {
@@ -42,8 +42,8 @@ function fixture() {
   const hotel = { staticRoot, pool: { water: 0 }, update: [() => {}], inPool: () => true, indoor: () => 1 };
   const physics = { bodies: [{}], props: [{}], _cands: [] };
   const gfx = { scene, camera, vmScene };
-  const debug = { hotel, physics, gfx, match: { bots: [] } };
-  const layers = nativeSceneLayers(debug, nativeScene);
+  const training = { hotel, physics, gfx, match: { bots: [] } };
+  const layers = nativeSceneLayers(training, nativeScene);
   return { layers, gfx, hotel, physics, events, geometry, map, staticRoot };
 }
 

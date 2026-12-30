@@ -74,7 +74,7 @@ export function prepareM200Gun(gun) {
   };
 }
 
-export function installM200Handling({ debug: { arsenal, ctx } }) {
+export function installM200Handling({ arsenal, ctx }) {
   const fire = arsenal._fire;
   const eject = arsenal._eject;
   const update = arsenal.update;

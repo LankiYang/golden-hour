@@ -13,23 +13,31 @@ import { ATTACHMENT_SLOTS, DEFAULT_PRIMARY_WEAPON, EXTENDED_WEAPON_IDS, WEAPON_B
 import { clearInputState, releaseDragAim, dragHint } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
-import { nativeSceneLayers } from './scene-layers.js';
-import { ImpactSurfaces, effectWorld } from './impact-surfaces.js';
-import { OnlineGlass, glassCollider } from './glass.js';
+import { effectWorld } from './impact-surfaces.js';
+import { glassCollider } from './glass.js';
 import { setTeamPerspective, resetTeamRadar } from "./allegiance.js";
 import { applyCombatFeedback, meleePropFeedback, shotFeedback } from "./online-feedback.js";
 import { rememberInput, replayMotion, smoothCorrection } from "./local-prediction.js";
 import { countdown, roundRules, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
 import { ONLINE_TIMING } from './session-timing.js';
 import { SessionEquipment } from "./session-equipment.js";
-import { mountNativeRoom } from "./native-room.js";
 import { SnapshotStream } from "./snapshot-stream.js";
-import { createRemote, removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
+import { removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
+
+const CROUCH_KEYS = ["KeyC", "ControlLeft", "ControlRight"];
+function held(input, code, alias) {
+  return input.keys.has(code) || input.touchKeys.has(code) ||
+    (alias !== undefined && (input.keys.has(alias) || input.touchKeys.has(alias)));
+}
 
 const LIGHT_STOCK = Object.freeze({ mobility: 1.03, adsMove: 1.12 });
 const BUILD_FIELDS = new Set(Object.values(WEAPON_BY_ID).map(w => w.build?.field).filter(Boolean));
-// The bundle is used only for rendering, models, audio and weapon animation.
-// PvP simulation and authority live in the new client modules and Go server.
+/**
+ * The session owns simulation, transport and room state. A renderer supplies
+ * stable game, ctx (HUD, audio, arsenal), player and input handles. Scene,
+ * camera and weapon work is delegated through the injected runtime.
+ * Standalone prediction needs no renderer. Entering a room requires one.
+ */
 export class Engine extends EventTarget {
   setConnection(connection) {
     this.net = connection;
@@ -38,11 +46,21 @@ export class Engine extends EventTarget {
     this.lastSnapshot = null;
   }
 
-  constructor(connection, { nativeScene, now = () => performance.now(),
+  constructor(connection, { runtime, now = () => performance.now(),
     setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = timer => clearTimeout(timer) } = {}) {
     super();
     this.setConnection(connection);
-    this.nativeScene = nativeScene;
+    // A session owns its runtime. Only the composition root binds a renderer.
+    this.runtime = runtime;
+    if (runtime) {
+      this.game = runtime.game;
+      this.ctx = runtime.ctx;
+      this.player = runtime.player;
+      this.input = runtime.input;
+      this.three = runtime.three;
+      this.sceneLayers = runtime.sceneLayers;
+      this.training = runtime.training;
+    }
     this.equipment = new SessionEquipment(this);
     this.now = now;
     this.setTimer = setTimer;
@@ -70,50 +88,17 @@ export class Engine extends EventTarget {
     this._propHit = { t: 0, body: null, nx: 0, ny: 0, nz: 0 };
   }
   resetNativeScene() {
-    this.nativeScene?.reset?.(this.ctx, { menu: true });
+    this.runtime?.resetScene();
   }
   resetMap(quiet = false) {
     this.equipment.reset();
     if (this.mapRuntime?.reset) this.mapRuntime.reset({ quiet });
     else this.ctx?.fx?.reset?.();
   }
-  async ready() {
-    if (this.gh) return;
-    let last = performance.now(),
-      stage = "",
-      wasVisible = !document.hidden,
-      idleVisibleMs = 0;
-    while (!window.GH?.ready) {
-      const now = performance.now();
-      const loading = document.querySelector("#ltxt")?.textContent || "";
-      const failure = document.querySelector("#err");
-      if (failure)
-        throw Error(failure.textContent || "3D 场景初始化失败。");
-      if (loading !== stage) {
-        stage = loading;
-        idleVisibleMs = 0;
-      } else if (!document.hidden && wasVisible) {
-        idleVisibleMs += Math.min(now - last, 1000);
-      }
-      last = now;
-      wasVisible = !document.hidden;
-      if (idleVisibleMs > 120000)
-        throw Error(`3D 场景在“${stage || "初始化"}”阶段长时间未完成，请检查浏览器的 WebGL 与显卡驱动支持。`);
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    this.gh = window.GH;
-    this.debug = this.gh.debug;
-    this.ctx = this.debug.ctx;
-    this.player = this.debug.player;
-    this.input = this.debug.input;
-    if (!this.ctx?.botCtx?.createCharacter || !this.player?._camera)
-      throw Error("当前游戏构建与联机适配器不兼容。");
-    this.sceneLayers = nativeSceneLayers(this.debug, this.nativeScene);
-  }
   async enter(primary = DEFAULT_PRIMARY_WEAPON, signal, entryPage = "online") {
-    await this.ready();
     signal?.throwIfAborted();
     if (this.active) return;
+    if (!this.runtime) throw new TypeError("进入房间需要游戏运行时。");
     // Clear any single-player/training destruction before mounting an online room.
     this.resetNativeScene();
     this.active = true;
@@ -122,7 +107,7 @@ export class Engine extends EventTarget {
     this.resetEnding();
     this.resetStairs();
     // Debug/training cameras must never carry into an authoritative session.
-    this.gh.G.freeCam = null;
+    this.game.freeCam = null;
     this.mapId = null;
     this.mapVersion = null;
     this.lastUpdateAt = null;
@@ -144,9 +129,9 @@ export class Engine extends EventTarget {
     this.lastSnapshot = null;
     this.reloadRequest = null;
     try {
-      this.glass = new OnlineGlass(this.ctx.glass, this.gh.three);
+      this.glass = this.runtime.createGlass();
       this.equipment.configure(null);
-      this.nativeRoom = mountNativeRoom(this, primary, entryPage);
+      this.nativeRoom = this.runtime.mountRoom(this, primary, entryPage);
     } catch (error) {
       this.exit();
       throw error;
@@ -169,10 +154,7 @@ export class Engine extends EventTarget {
       if (mapChanged) {
         this.resetMap(room.phase !== 'live' && room.phase !== 'countdown');
         this.impactSurfaces?.dispose();
-        const scene = this.ctx?.gfx?.scene, THREE = this.gh?.three, physics = this.debug?.physics || this.ctx?.physics;
-        this.impactSurfaces = scene && THREE ? new ImpactSurfaces(scene.children.filter(root =>
-          root.visible && this.sceneLayers?.owners.get(root) !== 'shared'), THREE, mapData.bounds,
-          [...(physics?.bodies || []).map(body => body.obj), physics?.chunkMesh, physics?.caseMesh]) : null;
+        this.impactSurfaces = this.runtime?.createImpactSurfaces?.(mapData.bounds) ?? null;
       }
       this.mapId = mapData.mapId;
       this.mapVersion = mapData.version;
@@ -201,7 +183,7 @@ export class Engine extends EventTarget {
     this.ctx.audio.music.menu(false);
     this.ctx.audio.ui?.('deploy');
     this.ctx.hud.show(null);
-    this.gh.G.state = "playing";
+    this.game.state = "playing";
     this.ctx.match.state = this.phase === "over" ? "ending" : this.phase;
     this.ctx.match.live = false;
     clearInputState(this.input);
@@ -210,7 +192,7 @@ export class Engine extends EventTarget {
   prepareDeployment() {
     // Unlock Web Audio during the initiating gesture on touch/gamepad too.
     this.ctx?.audio.init();
-    if (!this.input || globalThis.GHTouch?.enabled || globalThis.GHInput?.effective === "gamepad") return;
+    if (!this.input || this.runtime?.touch?.enabled || this.runtime?.devices?.effective === "gamepad") return;
     // Capture the click's user activation before matchmaking / scene downloads.
     // Creating a waiting room never calls this method.
     this.deploymentRequested = true;
@@ -228,18 +210,18 @@ export class Engine extends EventTarget {
     }
   }
   async lock({ fallbackToDrag = false, automatic = false, preparing = false } = {}) {
-    if (!(preparing && this.deploymentRequested) && (!this.active || this.gh.G.state !== "playing")) return;
+    if (!(preparing && this.deploymentRequested) && (!this.active || this.game.state !== "playing")) return;
     this.ctx.audio.init();
-    if (globalThis.GHInput?.effective === "gamepad") {
+    if (this.runtime?.devices?.effective === "gamepad") {
       this.releaseDrag();
       this.dragActive = false;
-      globalThis.GHInput.activate();
+      this.runtime.devices.activate();
       return;
     }
-    if (globalThis.GHTouch?.enabled) {
+    if (this.runtime?.touch?.enabled) {
       this.releaseDrag();
       this.dragActive = false;
-      globalThis.GHTouch.activate();
+      this.runtime.touch.activate();
       return;
     }
     if (this.input.locked) return;
@@ -258,9 +240,9 @@ export class Engine extends EventTarget {
     this.lockRequest = { controller, promise };
     try {
       await promise;
-      if (attempt !== this.lockAttempt && this.gh.G.state !== "playing") this.input.unlock();
+      if (attempt !== this.lockAttempt && this.game.state !== "playing") this.input.unlock();
     } catch {
-      if (attempt === this.lockAttempt && this.active && this.gh.G.state === "playing") {
+      if (attempt === this.lockAttempt && this.active && this.game.state === "playing") {
         const focused = !doc.hidden && doc.hasFocus();
         if (fallbackToDrag && focused) {
           clearInputState(this.input);
@@ -295,8 +277,7 @@ export class Engine extends EventTarget {
     return primary;
   }
   attachmentIDs(weapon) {
-    const binding = WEAPON_BY_ID[weapon]?.build;
-    const saved = this.gh?.debug?.[binding?.adapter]?.build?.(weapon);
+    const saved = this.runtime?.weaponBuild(weapon);
     if (!saved) return;
     const ids = {};
     for (const slot of ATTACHMENT_SLOTS) {
@@ -346,14 +327,9 @@ export class Engine extends EventTarget {
     for (const slot of this.ctx.arsenal.slots) {
       const id = slot.def.id;
       const binding = WEAPON_BY_ID[id]?.build;
-      const adapter = binding && this.gh?.debug?.[binding.adapter];
       const field = binding && this.buildFields?.[binding.field];
       const saved = binding?.field === "weaponBuilds" ? field?.[id] : field;
-      if (saved && adapter?.stats) {
-        const build = { ...slot.def.build, ...saved };
-        slot.def = adapter.stats(id, build);
-        if (this.ctx.vm?.id === id) this.ctx.vm.show(id, build);
-      }
+      if (saved) this.runtime.restoreWeapon(slot, saved);
       const spec = this.specs?.find((w) => w.id === slot.def.id);
       if (spec)
         slot.def = {
@@ -415,41 +391,44 @@ export class Engine extends EventTarget {
   finishReload(request) {
     if (this.reloadRequest !== request) return;
     this.reloadRequest = null;
-    const { arsenal, vm } = this.ctx;
+    const { arsenal } = this.ctx;
     if (request.slot === arsenal.slot && arsenal.state === "reload") {
       arsenal.state = "ready";
       arsenal.clip = null;
-      vm.release();
-      vm.gun?.resetPose?.();
+      this.runtime.releaseWeaponPose();
     }
   }
   readInput() {
-    const k = this.input.keys,
-      has = (...codes) => codes.some((c) => k.has(c) || this.input.touchKeys.has(c));
+    // This runs at simulation frequency, sometimes several times per frame.
+    // Read key pairs once, without rest arrays or per-tick predicate closures.
+    const input = this.input;
     const enabled =
       !!this.net.writer &&
-      (this.input.locked || this.input.touchActive || this.dragActive) &&
+      (input.locked || input.touchActive || this.dragActive) &&
       this.phase === "live" &&
       this.player.alive;
-    const aiming = this.input.aim?.requested() ?? has("Mouse1", "Mouse2");
-    const seq = ++this.seq,
-      crouchHeld = enabled && has("KeyC", "ControlLeft", "ControlRight");
+    const aiming = input.aim?.requested() ?? held(input, "Mouse1", "Mouse2");
+    const seq = ++this.seq;
+    const crouchHeld = enabled && (held(input, "KeyC") || held(input, "ControlLeft", "ControlRight"));
     let crouchPressed = crouchHeld && !this.crouchInputHeld;
-    for (const code of ["KeyC", "ControlLeft", "ControlRight"]) {
-      if (this.input.down?.delete(code)) crouchPressed = true;
-      if (this.input.touchDown?.delete(code)) crouchPressed = true;
+    for (const code of CROUCH_KEYS) {
+      if (input.down?.delete(code)) crouchPressed = true;
+      if (input.touchDown?.delete(code)) crouchPressed = true;
     }
     this.crouchInputHeld = crouchHeld;
-    const moveIntent = has("KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight") ||
-      Math.hypot(this.input.touchForward || 0, this.input.touchRight || 0) > 0.01;
-    const canRequestSlide = crouchPressed && enabled && has("ShiftLeft", "ShiftRight") &&
-      moveIntent && !aiming && this.predicted?.ground && !this.predicted?.crouch &&
-      !this.predicted?.sliding && (this.predicted?.slideCooldown || 0) <= 0;
+    const forward = enabled && held(input, "KeyW", "ArrowUp");
+    const back = enabled && held(input, "KeyS", "ArrowDown");
+    const left = enabled && held(input, "KeyA", "ArrowLeft");
+    const right = enabled && held(input, "KeyD", "ArrowRight");
+    const sprint = enabled && held(input, "ShiftLeft", "ShiftRight");
+    const canRequestSlide = crouchPressed && sprint && !aiming && this.predicted?.ground &&
+      !this.predicted.crouch && !this.predicted.sliding && (this.predicted.slideCooldown || 0) <= 0 &&
+      (forward || back || left || right || Math.hypot(input.touchForward || 0, input.touchRight || 0) > .01);
     const now = this.now();
-    const jumpHeld = enabled && has("Space");
+    const jumpHeld = enabled && held(input, "Space");
     let jumpPressed = jumpHeld && !this.jumpInputHeld;
-    if (this.input.down?.delete("Space")) jumpPressed = true;
-    if (this.input.touchDown?.delete("Space")) jumpPressed = true;
+    if (input.down?.delete("Space")) jumpPressed = true;
+    if (input.touchDown?.delete("Space")) jumpPressed = true;
     this.jumpInputHeld = jumpHeld;
     if (jumpPressed && enabled && this.predicted?.ground) this.jumpRequestUntil = now + 600;
     if (canRequestSlide) {
@@ -466,7 +445,7 @@ export class Engine extends EventTarget {
     }
     let buttons = enabled
       ? Number(jumpHeld || now < this.jumpRequestUntil) * JUMP +
-        Number(has("ShiftLeft", "ShiftRight")) * SPRINT +
+        Number(sprint) * SPRINT +
         Number(crouchHeld || crouchPressed) * CROUCH +
         Number(aiming) * ADS
       : 0;
@@ -476,10 +455,10 @@ export class Engine extends EventTarget {
     return {
       seq,
       forward: enabled
-        ? clamp(Number(has("KeyW", "ArrowUp")) - Number(has("KeyS", "ArrowDown")) + this.input.touchForward, -1, 1)
+        ? clamp(Number(forward) - Number(back) + input.touchForward, -1, 1)
         : 0,
       right: enabled
-        ? clamp(Number(has("KeyD", "ArrowRight")) - Number(has("KeyA", "ArrowLeft")) + this.input.touchRight, -1, 1)
+        ? clamp(Number(right) - Number(left) + input.touchRight, -1, 1)
         : 0,
       yaw: this.player.yaw,
       pitch: this.player.pitch,
@@ -505,7 +484,7 @@ export class Engine extends EventTarget {
     this.lastUpdateAt = now;
     if (!p.alive) {
       this.input.enabled = false;
-      p._deadCam(dt);
+      this.runtime.updateDeathCamera(dt);
       this.renderRemotes(dt);
       this.renderModeFrame(dt);
       return;
@@ -575,7 +554,7 @@ export class Engine extends EventTarget {
     const rise = this.previousStairRise + (this.stairRise - this.previousStairRise) * alpha;
     p.stepOff = (p.stepOff || 0) - (rise - this.renderedStairRise);
     this.renderedStairRise = rise;
-    p._camera(dt, ars);
+    this.runtime.updateCamera(dt, ars);
     this.input.enabled =
       !!this.net.writer &&
       !this.ending &&
@@ -668,8 +647,8 @@ export class Engine extends EventTarget {
     if (!this.active || this.ending) return;
     this.stopInput();
     this.net?.setPaused?.(true);
-    this.gh.G.state = "paused";
-    this.gh.G.timeScale = 1;
+    this.game.state = "paused";
+    this.game.timeScale = 1;
     this.lockAttempt++;
     this.lockRequest?.controller.abort();
     this.lockRequest = null;
@@ -677,7 +656,7 @@ export class Engine extends EventTarget {
     this.input.lockAttempt = (this.input.lockAttempt || 0) + 1;
     this.dragActive = false;
     this.releaseDrag();
-    globalThis.GHTouch?.deactivate();
+    this.runtime?.touch?.deactivate();
     this.input.enabled = false;
     clearInputState(this.input);
     this.input.unlock();
@@ -703,7 +682,7 @@ export class Engine extends EventTarget {
   }
   setTimeScale(value) {
     if (this.ctx?.setTimeScale) this.ctx.setTimeScale(value);
-    else if (this.gh) this.gh.G.timeScale = value;
+    else if (this.game) this.game.timeScale = value;
   }
   resetEnding() {
     if (!this.ending) return;
@@ -714,7 +693,7 @@ export class Engine extends EventTarget {
   beginEnding() {
     if (this.ending) return;
     const rules = this.roundHud ?? roundRules(this.room);
-    const animate = rules.finalKill !== false && this.roundStarted && this.gh.G.state === "playing";
+    const animate = rules.finalKill !== false && this.roundStarted && this.game.state === "playing";
     const ending = this.ending = { ready: false, shown: false, result: null };
     this.phase = "over";
     this.stopInput();
@@ -727,10 +706,10 @@ export class Engine extends EventTarget {
       this.setTimeScale(1);
       this.ctx.match.state = "over";
       // Mark over before unlocking, so pointerlockchange cannot open Pause.
-      this.gh.G.state = "over";
+      this.game.state = "over";
       this.dragActive = false;
       this.releaseDrag();
-      globalThis.GHTouch?.deactivate();
+      this.runtime?.touch?.deactivate();
       this.input.unlock();
       showRoundResult(this.ctx, this.ending);
     };
@@ -748,7 +727,7 @@ export class Engine extends EventTarget {
   }
   melee(actor, dir) {
     if (actor !== this.player || !this.active || !this.net.writer ||
-        this.phase !== "live" || !actor.alive || this.gh.G.state !== "playing")
+        this.phase !== "live" || !actor.alive || this.game.state !== "playing")
       return null;
     // Called at the native swing's contact frame. Only aim/tick go over the
     // reliable lane; the server chooses the victim and awards damage/score.
@@ -772,8 +751,7 @@ export class Engine extends EventTarget {
     return this.remotes.get(id)?.actor ?? this.remotes.get(Number(id))?.actor;
   }
   createRemote(p) {
-    const remote = createRemote(p, this.player, this.ctx.botCtx, this.sceneLayers,
-      (x, z, y) => this.world.groundAt(x, z, y), this.gh?.readyWorldModels);
+    const remote = this.runtime.createRemote(p, (x, z, y) => this.world.groundAt(x, z, y));
     this.remotes.set(p.id, remote);
   }
   serverViewTick(now = this.now()) {
@@ -786,7 +764,7 @@ export class Engine extends EventTarget {
   }
   event(e) {
     if (!this.active) return;
-    this.glass?.receive(e, this.roundStarted && this.gh.G.state === 'playing');
+    this.glass?.receive(e, this.roundStarted && this.game.state === 'playing');
     if (this.stream.defer(e, this.now())) return;
     this.applyEvent(e);
   }
@@ -903,7 +881,7 @@ export class Engine extends EventTarget {
     this.slideRequestUntil = 0;
     const { ctx: c, player: p } = this;
     this.predicted = null;
-    this.gh.G.state = "menu";
+    this.game.state = "menu";
     c.match.state = "idle";
     document.querySelector("#hud").style.display = "";
     c.hud.show("menu");

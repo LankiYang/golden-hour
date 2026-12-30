@@ -120,7 +120,7 @@ export function prepareHardpointHud(context) {
   const nextPinDist = nextPin?.querySelector('.ghhp-pin-dist');
 
   // 3D in-world hill ring, holographic curtain, sky beacon & next-hill ghost ring
-  const T = engine.gh?.three;
+  const T = engine.three;
   const scene = engine.ctx?.gfx?.scene;
   const disposables = [];
   let hillGroup = null, nextGroup = null;
@@ -201,7 +201,7 @@ export function prepareHardpointHud(context) {
   const update = () => {
     const current = engine.room || room;
     const state = current?.modeState || null;
-    const playing = engine.gh?.G?.state === 'playing' && current?.modeId === 'hardpoint' && engine.phase !== 'lobby';
+    const playing = engine.game?.state === 'playing' && current?.modeId === 'hardpoint' && engine.phase !== 'lobby';
     if (panel) panel.hidden = !playing;
     if (!playing || !state || !state.hillPos) {
       if (hillGroup) hillGroup.visible = false;

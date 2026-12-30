@@ -1,18 +1,11 @@
+import { validSceneDescriptor } from './maps/map-registry.js';
+export { validSceneDescriptor };
 import { mapProfile } from './maps/map-profiles.js';
 import { apiOrigin } from "./api-config.js";
 import { validGlass, glassCollider } from './glass.js';
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
-export function validSceneDescriptor(map) {
-  if (map.clientScene !== 'gltf' && !map.sceneAsset) return true;
-  const env = map.environment;
-  return map.sceneAsset === `assets/maps/${map.mapId || map.id}/${map.version}/scene.glb` &&
-    /^[0-9a-f]{64}$/.test(map.sceneSHA256 || '') && Number.isInteger(map.sceneBytes) && map.sceneBytes >= 20 && map.sceneBytes <= 64 * 1024 * 1024 &&
-    !!env && /^[0-9a-f]{6}$/i.test(env.background || '') && /^[0-9a-f]{6}$/i.test(env.fogColor || '') &&
-    Number.isFinite(env.fogDensity) && env.fogDensity >= 0 && env.fogDensity <= 1;
-}
 
 function validateCatalog(value) {
   if (!value || !ID.test(value.defaultMap || "") || !ID.test(value.defaultMode || "") ||

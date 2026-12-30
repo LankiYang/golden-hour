@@ -37,7 +37,7 @@ test('M200 ejects one case during the bolt cycle and switching cancels pending e
     startReload() { this.state = 'reload'; },
     reset() { this.sinceFire = 9; },
   };
-  installM200Handling({ debug: { arsenal, ctx: { player: { alive: true }, audio: { reload: (...args) => effects.push(args) } } } });
+  installM200Handling({ arsenal, ctx: { player: { alive: true }, audio: { reload: (...args) => effects.push(args) } } });
   arsenal._fire(slot, slot.def, 1);
   arsenal.startReload();
   assert.equal(arsenal.state, 'ready');
@@ -93,7 +93,7 @@ test('M200 stages magnification smoothly and avoids ads_in foley spam while hold
     startReload() {},
     reset() {},
   };
-  installM200Handling({ debug: { arsenal, ctx: { player, audio: { reload() {} } } } });
+  installM200Handling({ arsenal, ctx: { player, audio: { reload() {} } } });
   arsenal._fire(slot, slot.def, 1);
   for (let step = 0; step < 80; step++) arsenal.update(1 / 60);
   assert.equal(foley.length, 1, 'holding RMB across the bolt cycle should trigger ads_in exactly once upon re-scoping');

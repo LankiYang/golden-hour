@@ -29,7 +29,7 @@ function setup({ legacy = false, legacyBlank = false } = {}) {
     awardMatch(score, won) { native.xp += score + (won ? 600 : 250); native.matches++; native.wins += +won; bridge.persist(bridge.profileKey, native); },
   };
   const menus = { page: "main", _refreshMain() { this.visible = structuredClone(native); }, _gsRender() {}, _gsEquip() {} };
-  const progression = installNativeProgress({ gh: { debug: { ctx: { hud: { menus } } } }, account, bridge });
+  const progression = installNativeProgress({ runtime: { ctx: { hud: { menus } } }, account, bridge });
   return { account, bridge, progression, disk, clouds, menus,
     switchUser(value) { id = value; }, deny() { deny = true; }, failRead() { failRead = true; },
   };

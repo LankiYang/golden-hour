@@ -53,9 +53,9 @@ export class SessionEquipment {
   }
 
   release(action) {
-    const { active, net, phase, gh, player, room } = this.engine;
+    const { active, net, phase, game, player, room } = this.engine;
     const slot = this.slots.get(action);
-    if (!slot?.remaining || !active || !net.writer || phase !== 'live' || gh.G.state !== 'playing' || !player.alive) return;
+    if (!slot?.remaining || !active || !net.writer || phase !== 'live' || game.state !== 'playing' || !player.alive) return;
     const { x, y, z } = player.viewDir;
     const command = this.legacy ? { type: 'throw-grenade' } : { type: 'use-equipment', equipment: slot.id };
     net.send({ ...command, round: room.round,

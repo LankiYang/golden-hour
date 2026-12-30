@@ -21,7 +21,7 @@ test('operator replaces placeholder and follows the saved build on return withou
     this.gun.root.parent = this.root;
   }};
   let magazine = 'vec25', reads = 0;
-  const sync = lobbyLoadout({ readyWorldModels, debug: { ctx: { settings, hud: { menus }, botCtx } } }, rig,
+  const sync = lobbyLoadout({ readyWorldModels, ctx: { settings, hud: { menus }, botCtx } }, rig,
     () => { reads++; return { magazine }; });
   sync(true);
   readyWorldModels.add('acr');
@@ -57,22 +57,22 @@ test('the lobby clones the detailed factory carbine while retaining grips and cu
     root.add(world, grip);
     return { root, build };
   }};
-  const gh = { debug: { ctx: { settings: { primary: 'ar' }, hud: { menus }, botCtx } } };
+  const models = { ctx: { settings: { primary: 'ar' }, hud: { menus }, botCtx } };
   const rig = { root: new T.Group(), setWeapon(id) {
     this.gun = this.gunFactory(id);
     this.root.add(this.gun.root);
   }};
-  const sync = lobbyLoadout(gh, rig, () => stock);
+  const sync = lobbyLoadout(models, rig, () => stock);
   sync(true);
   assert.ok(rig.gun.root.getObjectByName('world'));
-  gh.lobbyCarbine = new T.Group();
-  gh.lobbyCarbine.name = 'detail';
+  models.lobbyCarbine = new T.Group();
+  models.lobbyCarbine.name = 'detail';
   const original = new T.MeshStandardMaterial({color: 0x9b988e, roughness: .27});
-  gh.lobbyCarbine.add(new T.Mesh(new T.BoxGeometry(), original));
+  models.lobbyCarbine.add(new T.Mesh(new T.BoxGeometry(), original));
   sync(true);
   assert.ok(rig.gun.root.getObjectByName('grip'));
   assert.ok(rig.gun.root.getObjectByName('detail'));
-  assert.equal(gh.lobbyCarbine.parent, null);
+  assert.equal(models.lobbyCarbine.parent, null);
   const rifle = rig.gun.root.getObjectByName('detail').children[0];
   assert.notEqual(rifle.material, original);
   assert.equal(original.roughness, .27);

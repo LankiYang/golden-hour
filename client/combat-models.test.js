@@ -2,10 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import * as THREE from 'three';
+import { bindThree } from './three-runtime.js';
 import { Box3, Group, Vector3 } from 'three';
 import { installCombatModels, preloadDefaultWeapon, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 import { MODEL_WEAPONS } from './weapon-catalog.js';
+import { bindNativeModels } from './native-runtime.js';
 import { weaponRig } from './weapon-rigs.js';
+
+bindThree(THREE);
 
 function customAsset(rootName, attachName) {
   const scene = new Group(), factory = new Group(); factory.name = rootName; scene.add(factory);
@@ -42,7 +46,7 @@ test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon mod
     return byFile[name] ? byFile[name]() : { scene: { getObjectByName: () => part } };
   });
   assert.deepEqual(requested, ['hotel-carbine.glb']);
-  const selected = installCombatModels(GH, { load });
+  const selected = installCombatModels(bindNativeModels(GH), { load });
   // The selected primary is available without waiting for the other six.
   assert.deepEqual(await selected, ['carbine', true]);
   assert.ok(GH.lobbyCarbine);
@@ -56,9 +60,7 @@ test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon mod
 
 test('all 4 Arsenal v2 GLB models decode with Meshopt and expose factory, attachments and camo surfaces', async () => {
   const prevSelf = globalThis.self;
-  const prevGH = globalThis.GH;
   globalThis.self = globalThis;
-  globalThis.GH = { three: THREE };
   try {
     const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
       import('./vendor/gltf-loader.js'),
@@ -90,7 +92,6 @@ test('all 4 Arsenal v2 GLB models decode with Meshopt and expose factory, attach
     }
   } finally {
     globalThis.self = prevSelf;
-    globalThis.GH = prevGH;
   }
 });
 
@@ -116,7 +117,7 @@ test('RPK uses its own model parts while retaining the native arms, magazines an
   const GH = { debug: { vm, rpkArt: { build: () => ({ optic: 'rpkscope', muzzle: 'rpkquiet', underbarrel: 'rpkfold', magazine: 'rpk75', stock: 'rpkfoldstock' }) } } };
   const carbine = new Group();
   for (const name of ['Frame', 'Magazine', 'Stock', 'Muzzle']) { const part = new Group(); part.name = name; carbine.add(part); }
-  installCombatModels(GH, { load: async name => name === 'rpk.glb' ? { scene, scenes: [scene, attachments] } : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
+  installCombatModels(bindNativeModels(GH), { load: async name => name === 'rpk.glb' ? { scene, scenes: [scene, attachments] } : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
   await GH.combatModels;
   const gun = vm.ctx.buildGun('rpk');
   assert.equal(gun.id, 'rpk');
@@ -132,9 +133,7 @@ test('RPK uses its own model parts while retaining the native arms, magazines an
 
 test('real rpk.glb provides all 11 independent attachments and mounts visibly for Gunsmith & ADS', async () => {
   const prevSelf = globalThis.self;
-  const prevGH = globalThis.GH;
   globalThis.self = globalThis;
-  globalThis.GH = { three: THREE };
   try {
     const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
       import('./vendor/gltf-loader.js'),
@@ -199,8 +198,7 @@ test('real rpk.glb provides all 11 independent attachments and mounts visibly fo
       three: THREE,
       debug: { vm, rpkArt: { build: () => ({ optic: 'rpkscope', muzzle: 'rpkquiet', underbarrel: 'rpkfold', magazine: 'rpk75', stock: 'rpkfoldstock', camo: 'factory' }) } },
     };
-    globalThis.GH = GH;
-    installCombatModels(GH, { load: async name => name === 'rpk.glb' ? gltf : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
+    installCombatModels(bindNativeModels(GH), { load: async name => name === 'rpk.glb' ? gltf : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
     await GH.combatModels;
 
     const gun = vm.ctx.buildGun('rpk');
@@ -216,7 +214,6 @@ test('real rpk.glb provides all 11 independent attachments and mounts visibly fo
     assert.equal(gun.adsDist, .21);
   } finally {
     globalThis.self = prevSelf;
-    globalThis.GH = prevGH;
   }
 });
 
@@ -254,8 +251,8 @@ test('M200 model uses native firing behavior with its own mesh and sight line', 
     builtWith.push(id);
     return originalBuild.call(this, id, options);
   };
-  installCombatModels(GH, {
-    load: async name => name === 'rpk.glb' ? rpkAsset() : ({ scene: name === 'm200.glb' ? m200Scene : carbineScene }),
+  installCombatModels(bindNativeModels(GH), {
+    load: async name => name === 'rpk.glb' ? catalogAsset(MODEL_WEAPONS.find(w => w.id === 'rpk')) : ({ scene: name === 'm200.glb' ? m200Scene : carbineScene }),
   });
   await GH.combatModels;
 
@@ -289,7 +286,7 @@ test('a saved M200 primary is rebuilt with both arms after optional art loads', 
   const carbine = new Group();
   for (const name of ['Frame', 'Magazine', 'Stock', 'Muzzle']) { const part = new Group(); part.name = name; carbine.add(part); }
   const GH = { debug: { vm } };
-  installCombatModels(GH, { load: async name => name === 'rpk.glb' ? rpkAsset() : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
+  installCombatModels(bindNativeModels(GH), { load: async name => name === 'rpk.glb' ? catalogAsset(MODEL_WEAPONS.find(w => w.id === 'rpk')) : ({ scene: name === 'm200.glb' ? new Group() : carbine }) });
   await GH.combatModels;
   assert.deepEqual(requested, ['ar']);
   assert.notEqual(vm.gun, saved);
@@ -368,7 +365,7 @@ test('M200 optics maintain camera near-plane eye relief and crossfade ocular por
       update(_dt, player) { this.rig.visible = player.alive; },
     };
     const GH = { G: { state: 'playing' }, three: THREE, debug: { vm } };
-    installCombatModels(GH, { load: async name => name === 'rpk.glb' ? rpkAsset() : ({ scene: name === 'm200.glb' ? m200Scene : carbine }) });
+    installCombatModels(bindNativeModels(GH), { load: async name => name === 'rpk.glb' ? catalogAsset(MODEL_WEAPONS.find(w => w.id === 'rpk')) : ({ scene: name === 'm200.glb' ? m200Scene : carbine }) });
     await GH.combatModels;
 
     const gun = vm.ctx.buildGun('m200', { detail: 'view', build: { optic: 'm200scope' } });
@@ -404,7 +401,7 @@ test('one model failure does not shift or cancel other installation results', as
   const GH = { debug: { vm: { ctx: { buildGun: () => ({ id: 'smg' }) }, guns: {} } } };
   const part = { clone: () => ({ clone: part.clone }) };
   const warn = t.mock.method(console, 'warn', () => {});
-  installCombatModels(GH, { load(name) {
+  installCombatModels(bindNativeModels(GH), { load(name) {
     if (name === 'acr.glb') throw Error('missing optional art');
     if (name === 'vector.glb') return Promise.reject(Error('offline'));
     if (name === 'rpk.glb') return customAsset('RPK_74', 'RPK attachments');
@@ -434,10 +431,11 @@ test('one dispatcher per builder survives repeated installs, reverse completion 
   const ctx = { settings: { primary: 'mk14' }, botCtx, hud: { menus: { studio } } };
   const GH = { debug: { vm, ctx } };
   const warning = t.mock.method(console, 'warn', () => {});
-  const selected = installCombatModels(GH, { load });
+  const models = bindNativeModels(GH);
+  const selected = installCombatModels(models, { load });
   const all = GH.combatModels;
   const entries = [vm.ctx.buildGun, botCtx.worldGun, studio.buildGun];
-  assert.equal(installCombatModels(GH, { load }), selected);
+  assert.equal(installCombatModels(models, { load }), selected);
   assert.equal(GH.combatModels, all);
   assert.equal(pending.size, MODEL_WEAPONS.length);
   vm.ctx.buildGun('mk14');
@@ -446,7 +444,7 @@ test('one dispatcher per builder survives repeated installs, reverse completion 
     const { model, id } = weapon;
     pending.get(model.file)(id === 'acr' ? { scene: new Group() } : catalogAsset(weapon));
     ctx.settings.primary = id;
-    const result = await installCombatModels(GH, { load });
+    const result = await installCombatModels(models, { load });
     assert.deepEqual(result, [model.key ?? id, id !== 'acr']);
   }
   await all;
@@ -488,7 +486,7 @@ test('a failed late rebuild restores all cached variants and keeps the active gu
   };
   const GH = { debug: { vm } };
   const warning = t.mock.method(console, 'warn', () => {});
-  installCombatModels(GH, { load: file => catalogAsset(MODEL_WEAPONS.find(w => w.model.file === file)) });
+  installCombatModels(bindNativeModels(GH), { load: file => catalogAsset(MODEL_WEAPONS.find(w => w.model.file === file)) });
   assert.equal((await GH.combatModels).acr, false);
   assert.equal(warning.mock.callCount(), 1);
   assert.equal(vm.gun, a);
@@ -508,7 +506,7 @@ test('late M200 replaces prebaked cards without visiting the studio and keeps th
   const GH = { debug: { ctx: { hud: { menus }, settings: { primary: 'm200' } },
     vm: { guns: {}, ctx: { buildGun() {} } } } };
   const part = { clone() { return this; } };
-  installCombatModels(GH, { load: async name => ({
+  installCombatModels(bindNativeModels(GH), { load: async name => ({
     scene: name === 'm200.glb' ? new Group() : { getObjectByName: () => part },
   }) });
   await GH.combatModels;
@@ -525,7 +523,7 @@ test('world model warmup runs once per frame, skips placeholders and stops for l
   const { scheduleWorldModels } = await import('./combat-models.js');
   const frames = [], built = [];
   const gh = { G: { state: 'menu' }, debug: { ctx: { botCtx: { worldGun: id => built.push(id) } } } };
-  const enqueue = scheduleWorldModels(gh, cb => frames.push(cb));
+  const enqueue = scheduleWorldModels(bindNativeModels(gh), cb => frames.push(cb));
   while (frames.length) {
     const count = built.length;
     assert.equal(frames.length, 1);

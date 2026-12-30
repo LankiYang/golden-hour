@@ -28,7 +28,8 @@ const actions = [
 ];
 
 export class TouchControls {
-  constructor() {
+  constructor(devices) {
+    this.devices = devices;
     this.coarse = matchMedia("(pointer: coarse)");
     this.handheld = startupPolicy({ coarse: this.coarse.matches, mobile: navigator.userAgentData?.mobile,
       userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints }).mobile;
@@ -95,7 +96,7 @@ export class TouchControls {
     });
     this.rotateQuitButton.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (this.bind()) this.gh.debug.ctx.hud.menus.cb.onQuit();
+      if (this.runtime) this.runtime.ctx.hud.menus.cb.onQuit();
     });
     this.rotate.addEventListener("click", (event) => {
       if (event.target.closest('[data-rotate-action="quit"]')) return;
@@ -154,7 +155,7 @@ export class TouchControls {
     return button;
   }
   setDevice() {
-    const enabled = globalThis.GHInput ? globalThis.GHInput.effective === "touch" : this.coarse.matches || this.handheld || this.usedTouch;
+    const enabled = this.devices ? this.devices.effective === "touch" : this.coarse.matches || this.handheld || this.usedTouch;
     if (!enabled && this.enabled) this.deactivate();
     this.enabled = enabled;
     this.gyro.setTouchSelected(enabled);
@@ -223,26 +224,35 @@ export class TouchControls {
       element.style.setProperty("--touch-opacity", item.opacity);
     }
   }
-  bind() {
-    const gh = globalThis.GH;
-    if (!gh?.ready) return false;
-    if (!this.state) {
-      this.gh = gh;
-      this.state = new TouchInput(gh.debug.input);
-    }
-    return true;
+  bind(runtime) {
+    if (this.runtime === runtime) return;
+    if (this.state) this.deactivate();
+    this.runtime = runtime;
+    this.devices = runtime.devices;
+    this.state = new TouchInput(runtime.input);
+    const pending = this.pendingActivation;
+    this.pendingActivation = false;
+    if (pending && runtime.game.state === "playing" && this.activate()) return;
+    this.update();
   }
   activate() {
-    if (!this.enabled || this.portrait || document.hidden || !this.bind()) return false;
+    if (!this.enabled || this.portrait || document.hidden) return false;
+    // Autostart can request input in the same turn the renderer reports
+    // readiness, before the composition root gets a chance to bind controls.
+    if (!this.runtime) {
+      this.pendingActivation = true;
+      return false;
+    }
     void lockLandscapeOrientation();
     this.reset();
     this.state.input.touchActive = true;
     this.state.input.onLockChange?.(true);
     this.update();
-    this.gh.debug.ctx.hud.hint("左侧摇杆移动 · 右侧拖动瞄准 · 按住开火可同时调整视角", 5);
+    this.runtime.ctx.hud.hint("左侧摇杆移动 · 右侧拖动瞄准 · 按住开火可同时调整视角", 5);
     return true;
   }
   deactivate() {
+    this.pendingActivation = false;
     this.gyro.stop();
     this.reset();
     if (this.state) this.state.input.touchActive = false;
@@ -250,7 +260,7 @@ export class TouchControls {
   suspend() {
     if (!this.enabled) return;
     this.deactivate();
-    if (this.bind() && this.gh.G.state === "playing") this.state.input.onLockChange?.(false);
+    if (this.runtime && this.runtime.game.state === "playing") this.state.input.onLockChange?.(false);
     this.update();
   }
   reset() {
@@ -268,43 +278,43 @@ export class TouchControls {
       if (button.hasAttribute("aria-pressed")) button.setAttribute("aria-pressed", "false");
   }
   update() {
-    if (!this.bind()) {
+    if (!this.runtime) {
       this.rotate.hidden = !this.portrait;
       if (this.rotateQuitButton) this.rotateQuitButton.hidden = true;
       this.utility.hidden = !this.enabled || this.portrait;
       for (const action of ["score", "pause", "inspect"]) this.buttons.get(action).hidden = true;
       return;
     }
-    const { G, debug } = this.gh;
-    const playing = G.state === "playing";
-    const paused = G.state === "paused";
+    const { game, player, ctx } = this.runtime;
+    const playing = game.state === "playing";
+    const paused = game.state === "paused";
     const rotationHidden = !this.portrait;
     if (this.rotate.hidden !== rotationHidden) this.rotate.hidden = rotationHidden;
     if (this.rotateQuitButton) {
       const quitHidden = !(playing || paused);
       if (this.rotateQuitButton.hidden !== quitHidden) this.rotateQuitButton.hidden = quitHidden;
     }
-    const alive = debug.player.alive;
+    const alive = player.alive;
     const policy = actionsFor(this.state.input);
-    const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && debug.ctx.match.state !== "countdown" && debug.ctx.match.state !== "over";
+    const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && ctx.match.state !== "countdown" && ctx.match.state !== "over";
     const view = this.view;
     if ((!interactive && this.interactive) ||
         (this.enabled && view && view.policy !== policy)) this.reset();
     this.interactive = interactive;
-    if (globalThis.GHInput?.effective !== "gamepad")
+    if (this.devices?.effective !== "gamepad")
       this.state.input.touchActive = this.enabled && !this.portrait && !document.hidden && playing;
     const board = this.state.input.keys.has("Tab") || this.state.input.touchKeys.has("Tab");
     const aiming = interactive && !!this.state.input.aim?.requested();
     this.gyro.sync();
-    if (view && view.state === G.state && view.phase === debug.ctx.match.state &&
+    if (view && view.state === game.state && view.phase === ctx.match.state &&
         view.alive === alive && view.policy === policy && view.board === board && view.aiming === aiming &&
         view.portrait === this.portrait && view.enabled === this.enabled &&
         view.hidden === document.hidden && view.revision === this.state.revision &&
-        view.stance === debug.player.stance && view.mode === debug.player.mode) return;
+        view.stance === player.stance && view.mode === player.mode) return;
     this.view = {
-      state: G.state, phase: debug.ctx.match.state, alive, policy, board, aiming,
+      state: game.state, phase: ctx.match.state, alive, policy, board, aiming,
       portrait: this.portrait, enabled: this.enabled, hidden: document.hidden,
-      revision: this.state.revision, stance: debug.player.stance, mode: debug.player.mode,
+      revision: this.state.revision, stance: player.stance, mode: player.mode,
     };
     this.root.hidden = !this.enabled || this.portrait || !playing || board;
     this.utility.hidden = !this.enabled || this.portrait;
@@ -330,7 +340,7 @@ export class TouchControls {
       if (button.hasAttribute("aria-pressed")) {
         const code = heldActions[action] || toggleActions[action];
         const pressed = action === "aim" ? aiming : action === "crouch"
-          ? (policy.holdCrouch ? this.state.input.touchKeys.has("KeyC") : debug.player.stance === "crouch" || debug.player.mode === "slide")
+          ? (policy.holdCrouch ? this.state.input.touchKeys.has("KeyC") : player.stance === "crouch" || player.mode === "slide")
           : this.state.input.touchKeys.has(code);
         const value = String(pressed);
         if (button.getAttribute("aria-pressed") !== value) button.setAttribute("aria-pressed", value);
@@ -368,7 +378,7 @@ export class TouchControls {
       element = button;
       code = heldActions[action];
     } else return;
-    const tapAim = action === "aim" && globalThis.GHInput?.preferences.aim.touch.mode === "toggle";
+    const tapAim = action === "aim" && this.devices?.preferences.aim.touch.mode === "toggle";
     const pointer = { id: event.pointerId, element, kind, code: tapAim ? null : code, tapAim, x: event.clientX, y: event.clientY };
     if (kind === "stick") pointer.rect = element.getBoundingClientRect();
     this.pointers.set(event.pointerId, pointer);
@@ -399,7 +409,7 @@ export class TouchControls {
         pointer.y = sample.clientY;
       }
       if (this.lookOwner === event.pointerId && (totalDx || totalDy)) {
-        const { player } = this.gh.debug;
+        const { player } = this.runtime;
         const delta = touchLookDelta(totalDx, totalDy,
           this.layout.sensitivity, player.adsK, this.lookVector);
         this.addLook(delta.x, delta.y);
@@ -407,17 +417,17 @@ export class TouchControls {
     }
   }
   canGyroAim(mode) {
-    if (!this.enabled || this.portrait || document.hidden || !this.gh) return false;
-    const { G, debug } = this.gh;
+    if (!this.enabled || this.portrait || document.hidden || !this.runtime) return false;
+    const { game, player, ctx } = this.runtime;
     const input = this.state.input;
-    return G.state === "playing" && !G.freeCam && debug.ctx.match.state === "live" &&
-      debug.player.alive && input.enabled && input.touchActive &&
+    return game.state === "playing" && !game.freeCam && ctx.match.state === "live" &&
+      player.alive && input.enabled && input.touchActive &&
       !input.keys.has("Tab") && !input.touchKeys.has("Tab") &&
       (mode === "always" || (input.held("Mouse1") || input.held("Mouse2")));
   }
   addLook(x, y) {
     // Both versions apply the desktop sensitivity after reading touch input.
-    const { player, ctx } = this.gh.debug;
+    const { player, ctx } = this.runtime;
     const mouseScale = ctx.settings.sens * (1 + (ctx.settings.adsSens - 1) * player.adsK);
     const compensation = Number.isFinite(mouseScale) && mouseScale > 0 ? mouseScale : 1;
     this.state.look(x / compensation, y / compensation);
@@ -450,14 +460,14 @@ export class TouchControls {
     const policy = actionsFor(this.state?.input);
     if (this.buttons.get(action)?.hidden || policy[actionId(action)] === false) return;
     if (action === "fullscreen") return this.fullscreen();
-    if (!this.bind()) return;
+    if (!this.runtime) return;
     if (action === "pause") {
-      if (this.gh.G.state === "paused") this.gh.debug.ctx.hud.menus.cb.onResume();
+      if (this.runtime.game.state === "paused") this.runtime.ctx.hud.menus.cb.onResume();
       else this.suspend();
       return;
     }
     if (action === "score") {
-      if (this.gh.G.state !== "playing") return;
+      if (this.runtime.game.state !== "playing") return;
       // Stop captured movement/fire before opening the scrollable scoreboard.
       const opening = !this.state.input.touchKeys.has("Tab");
       this.reset();
@@ -467,12 +477,12 @@ export class TouchControls {
       else if (action === "crouch") {
         if (policy.holdCrouch) this.state.pulse("KeyC");
         else {
-          const crouched = this.gh.debug.player.stance === "crouch" || this.gh.debug.player.mode === "slide";
+          const crouched = this.runtime.player.stance === "crouch" || this.runtime.player.mode === "slide";
           if (crouched) this.state.release("KeyC");
           else this.state.press("KeyC");
           this.state.pulse("KeyC");
         }
-      } else if (action === "swap") this.state.pulse(this.gh.debug.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
+      } else if (action === "swap") this.state.pulse(this.runtime.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
       else if (heldActions[action]) this.state.pulse(heldActions[action]);
     }
     this.update();
@@ -490,9 +500,9 @@ export class TouchControls {
         }
       }
     } catch {
-      if (this.bind()) this.gh.debug.ctx.hud.hint("浏览器未允许全屏，请通过浏览器菜单收起工具栏。", 4);
+      if (this.runtime) this.runtime.ctx.hud.hint("浏览器未允许全屏，请通过浏览器菜单收起工具栏。", 4);
     }
   }
 }
 
-if (typeof document !== "undefined") globalThis.GHTouch = new TouchControls();
+if (typeof document !== "undefined") globalThis.GHTouch = new TouchControls(globalThis.GHInput);

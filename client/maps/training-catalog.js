@@ -1,9 +1,9 @@
 import { nativeScene, mapSceneAdapter } from '../content-adapters.js';
-import { validSceneDescriptor, validateMapData } from '../catalog.js';
+import { validateMapData } from '../catalog.js';
+import { loadMapRegistry, readMapManifest, readJSON } from './map-registry.js';
 
 const base = new URL('../../assets/maps/', import.meta.url);
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 // Newly registered team maps inherit standard room simulation. Classic
 // training is opt-in and is never advertised as a server mode.
@@ -12,12 +12,6 @@ export const teamTraining = {
   difficulties: ['recruit', 'regular', 'hardened', 'veteran'],
   difficultyLabel: '人机难度', defaultDifficulty: 'regular',
 };
-
-async function readJSON(url, signal, fetcher) {
-  const response = await fetcher(url, { credentials: 'omit', signal });
-  if (!response.ok) throw Error('无法读取单人训练地图资源。');
-  return response.json();
-}
 
 // The browser and release checks must reject the same malformed playlists.
 // A map belongs to at most one profile, independent of JSON key order.
@@ -52,23 +46,12 @@ export function trainingByMap(profiles, maps) {
 
 export async function loadTrainingCatalog(fetcher = fetch) {
   const signal = AbortSignal.timeout(8000);
-  const registry = await readJSON(new URL('catalog.json', base), signal, fetcher);
-  if (registry.schema !== 1 || !Array.isArray(registry.maps) || !registry.maps.length ||
-      new Set(registry.maps.map(map => map?.id)).size !== registry.maps.length ||
-      !registry.maps.every(map => typeof map?.id === 'string' && ID.test(map.id) &&
-        typeof map.version === 'string' && VERSION.test(map.version)))
-    throw Error('单人训练地图目录无效。');
+  const registry = await loadMapRegistry(signal, fetcher);
   const refs = new Map(registry.maps.map(map => [map.id, map]));
   const profiles = trainingByMap(registry.training, refs);
   const maps = await Promise.all(registry.maps.filter(ref => profiles.has(ref.id)).map(async ({ id, version }) => {
     const training = profiles.get(id);
-    // Source checkouts may serve the unexpanded authoring catalog.
-    const manifest = registry.manifests?.[id] ??
-      await readJSON(new URL(id + '/' + version + '/manifest.json', base), signal, fetcher);
-    if (manifest.schema !== 1 || manifest.id !== id || manifest.version !== version || !manifest.name ||
-        manifest.worldAsset !== 'world.json' || manifest.gameplayAsset !== 'gameplay.json' ||
-        !validSceneDescriptor(manifest))
-      throw Error('单人训练地图配置无效。');
+    const manifest = await readMapManifest(registry, { id, version }, signal, fetcher);
     return { ...manifest, training };
   }));
   const available = maps.filter(map => {

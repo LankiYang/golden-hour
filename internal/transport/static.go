@@ -33,7 +33,7 @@ type staticFiles struct {
 // never on a simulation tick or an asset request. Tests and sources stay private.
 func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles, error) {
 	files := map[string][]byte{}
-	for _, name := range []string{"index.html", "i18n-zh.js", "dist/game.js"} {
+	for _, name := range []string{"index.html", "renderer.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			return nil, err
@@ -177,6 +177,7 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		html = strings.ReplaceAll(html, prefix, "/assets/"+s.version+"/"+strings.TrimPrefix(prefix, "./"))
 	}
 	files["index.html"] = []byte(html)
+	files["renderer.html"] = bytes.ReplaceAll(files["renderer.html"], []byte("./client/"), []byte("/assets/"+s.version+"/client/"))
 	for _, name := range names {
 		data := files[name]
 		var compressed bytes.Buffer
@@ -239,7 +240,7 @@ func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", asset.kind)
 	w.Header().Set("Vary", "Accept-Encoding")
-	if immutable && name != "index.html" {
+	if immutable && !strings.HasSuffix(name, ".html") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")

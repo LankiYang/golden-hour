@@ -2,15 +2,12 @@ import { AdaptiveQuality } from "./performance-policy.js";
 import { contextDiagnostics } from "./webgl-context.js";
 
 // Local diagnostics only: no uploads, no extra RAF loop and bounded storage.
-const report = document.createElement("output");
-report.id = "gh-performance";
-report.hidden = true;
-document.body.append(report);
-async function install() {
-  while (!window.GH?.ready) await new Promise((r) => setTimeout(r, 100));
-  const { GH } = window;
-  const d = GH.debug,
-    gfx = d.gfx,
+export async function installTelemetry(d, { stats, policy }) {
+  const report = document.createElement("output");
+  report.id = "gh-performance";
+  report.hidden = true;
+  document.body.append(report);
+  const gfx = d.gfx,
     renderer = gfx.renderer;
   const gl = renderer.getContext();
   const webglVersion = gl.getParameter(gl.VERSION);
@@ -22,7 +19,7 @@ async function install() {
     stages: d.boot,
     armouryMs: d.ctx.hud.studio?.bakeMs,
     swatchesMs: d.ctx.hud.warmMs,
-    cache: globalThis.GHBoot?.stats,
+    cache: stats,
     transferredBytes: performance
       .getEntriesByType("resource")
       .reduce((sum, item) => sum + item.transferSize, 0),
@@ -32,7 +29,7 @@ async function install() {
   let device = contextDiagnostics(renderer.domElement);
   let gpu = device.renderer || "浏览器未公开显卡型号";
   let software = device.software;
-  const policy = new AdaptiveQuality(performance.now());
+  const adaptive = new AdaptiveQuality(performance.now());
   const samples = new Float32Array(600);
   let used = 0,
     index = 0,
@@ -57,22 +54,22 @@ async function install() {
   gfx.setQuality = (value) => {
     const thin =
       software ||
-      globalThis.GHBoot?.policy.mobile ||
+      policy.mobile ||
       weakGpuRe.test(gpu) ||
       navigator.hardwareConcurrency <= 4 ||
       navigator.deviceMemory <= 4;
     const target = value === "auto" ? (thin ? "low" : "medium") : value;
     apply({ quality: target });
-    policy.reset(performance.now());
+    adaptive.reset(performance.now());
   };
   gfx.setRenderScale = (value) => {
     originalScale(value);
     reset();
-    policy.reset(performance.now());
+    adaptive.reset(performance.now());
   };
   // An old desktop/high preset must not rebuild large targets just after the
   // bounded mobile boot. Explicit graphics changes during this visit still work.
-  if (globalThis.GHBoot?.policy.mobile) d.ctx.settings.quality = "auto";
+  if (policy.mobile) d.ctx.settings.quality = "auto";
   gfx.setQuality(d.ctx.settings.quality);
 
   const render = gfx.render;
@@ -83,7 +80,7 @@ async function install() {
       return;
     }
     const now = performance.now(),
-      mode = GH.G.state;
+      mode = d.game.state;
     if (mode !== lastMode || document.hidden) {
       reset();
       lastMode = mode;
@@ -146,7 +143,7 @@ async function install() {
       heapBytes: performance.memory?.usedJSHeapSize,
       physicsBodies: physics.bodies.length,
       actors: d.ctx.match.actors.length,
-      mode: GH.G.state,
+      mode: d.game.state,
       network: d.network,
     };
     report.textContent = JSON.stringify(state);
@@ -181,7 +178,7 @@ async function install() {
       status.textContent = `${acceleration}${contextState} · ${state.fps} FPS · 特效 ${state.automatic ? "自动 / " : ""}${{ low: "低", medium: "中", high: "高", ultra: "极高" }[state.quality]} · 渲染分辨率 ${Math.round(state.scale * 100)}% · ${state.buffer.join(" × ")}\n${gpu}\nWebGL 策略：${device.strategy || "未公开"} · ${device.powerPreference || "浏览器默认"}\n本次加载 ${(startupState.readyMs / 1000).toFixed(1)} 秒${startupState.cache?.materials === "hit" ? " · 本地材质缓存" : ""}${startupState.cache?.armoury === "prebaked" ? " · 预生成武器图像" : ""}`;
       status.style.overflowWrap = "anywhere";
     }
-    const next = policy.observe({
+    const next = adaptive.observe({
       now: performance.now(),
       automatic: state.automatic,
       playing: state.mode === "playing",
@@ -191,10 +188,9 @@ async function install() {
       p95,
       quality: state.quality,
       scale: state.scale,
-      mobile: Boolean(globalThis.GHBoot?.policy.mobile),
+      mobile: Boolean(policy.mobile),
     });
     if (next) apply(next);
     reset();
   }, 2000);
 }
-install().catch((error) => console.error("Performance controller:", error));

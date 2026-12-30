@@ -30,8 +30,8 @@ test('native resource ownership retains pooled battle lights and the weapon lase
   const scene = { children: [] };
   const root = () => { const o = { parent: scene, visible: true }; scene.children.push(o); return o; };
   const map = root(), body = root(), light = root(), laser = root(), effect = root();
-  const layers = nativeSceneLayers({ gfx: { scene }, fpbody: { op: { root: body } },
-    vm: { laserDot: laser }, fx: { lights: [{ l: light }], p: { mesh: effect } }, match: { bots: [] } });
+  const training = { gfx: { scene }, fx: { lights: [{ l: light }], p: { mesh: effect } }, match: { bots: [] } };
+  const layers = nativeSceneLayers(training, null, { fpbody: { op: { root: body } }, vm: { laserDot: laser } });
   const active = layers.hideMap();
   assert.equal(map.visible, false);
   for (const shared of [body, light, laser, effect]) assert.equal(shared.visible, true);

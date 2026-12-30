@@ -42,13 +42,14 @@ export class SceneLayers {
   }
 }
 
-export function nativeSceneLayers(debug, nativeScene) {
-  const layers = new SceneLayers(debug.gfx.scene, () => nativeScene?.suspend?.(debug)), body = debug.fpbody, fx = debug.fx;
-  layers.share(debug.gfx.camera, body?.op?.root, body?.view, body?.rest, body?.pud,
-    debug.vm?.laserDot, debug.glass?.shards,
+export function nativeSceneLayers(training, nativeScene, { vm, fpbody } = {}) {
+  const { gfx, glass, fx, match } = training;
+  const layers = new SceneLayers(gfx.scene, () => nativeScene?.suspend?.(training));
+  layers.share(gfx.camera, fpbody?.op?.root, fpbody?.view, fpbody?.rest, fpbody?.pud,
+    vm?.laserDot, glass?.shards,
     fx?.p?.mesh, fx?.distort?.mesh, fx?.decals?.mesh, ...(fx?.lights || []).map(entry => entry.l));
-  for (const bot of debug.match.bots)
+  for (const bot of match.bots)
     for (const rig of bot.rigs) layers.share(rig.root);
-  for (const rig of debug.match.k9?.rigs?.() || []) layers.share(rig.root);
+  for (const rig of match.k9?.rigs?.() || []) layers.share(rig.root);
   return layers.captureMap();
 }

@@ -25,8 +25,8 @@ function addGrainUV(geometry, THREE) {
   geometry.setAttribute('uv1', new THREE.BufferAttribute(uv, 2));
 }
 
-export function installHotelWood(GH) {
-  const { three: THREE, debug: { gfx, world } } = GH;
+export function installHotelWood(runtime) {
+  const { three: THREE, training: { gfx, world } } = runtime;
   const frame = world.meshes.find(mesh => mesh.material.name === frameMaterial);
   if (!frame) return;
   const original = frame.material;

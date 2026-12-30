@@ -55,7 +55,7 @@ export class InputDevices extends EventTarget {
     if (previous !== this.effective) this.changed();
     else {
       const aim = this.preferences.aim[this.effective];
-      if (aim.mode !== previousAim.mode || aim.auto !== previousAim.auto) this.gh?.debug.input.aim?.reset();
+      if (aim.mode !== previousAim.mode || aim.auto !== previousAim.auto) this.runtime?.input.aim?.reset();
       this.dispatchEvent(new Event("change"));
     }
     return saved;
@@ -69,36 +69,37 @@ export class InputDevices extends EventTarget {
   changed() {
     this.pause();
     this.gamepad?.reset();
-    this.win?.GHTouch?.deactivate();
-    if (this.gh) clearInputState(this.gh.debug.input);
+    const touch = this.runtime?.touch ?? this.win?.GHTouch;
+    touch?.deactivate();
+    if (this.runtime) clearInputState(this.runtime.input);
     this.paint();
-    this.win?.GHTouch?.setDevice();
+    touch?.setDevice();
     this.dispatchEvent(new Event("change"));
   }
   pause() {
-    if (!this.gh) return;
+    if (!this.runtime) return;
     if (this.suspend) this.suspend();
     else {
-      const { debug, G } = this.gh;
-      clearInputState(debug.input);
-      if (G.state === "playing") {
-        debug.input.onLockChange?.(false);
-        if (G.state === "playing") { G.state = "paused"; debug.ctx.hud.show("pause"); }
+      const { input, game, ctx } = this.runtime;
+      clearInputState(input);
+      if (game.state === "playing") {
+        input.onLockChange?.(false);
+        if (game.state === "playing") { game.state = "paused"; ctx.hud.show("pause"); }
       }
     }
   }
-  bind(gh, suspend) {
-    if (this.gh) return;
-    this.gh = gh;
+  bind(runtime, suspend) {
+    if (this.runtime) return;
+    this.runtime = runtime;
     this.suspend = suspend;
-    const input = gh.debug.input, manager = this, lock = input.lock;
-    installAimInput(gh, this);
+    const input = runtime.input, manager = this, lock = input.lock;
+    installAimInput(runtime, this);
     input.lock = function (...args) {
       if (manager.effective === "gamepad") return manager.activate();
       return lock.apply(this, args);
     };
-    this.gamepad = new GamepadControls({ manager: this, gh, getPads: this.getPads,
-      menu: action => navigateGamepadMenu(gh, action, this.doc), doc: this.doc });
+    this.gamepad = new GamepadControls({ manager: this, runtime, getPads: this.getPads,
+      menu: action => navigateGamepadMenu(runtime, action, this.doc), doc: this.doc });
     const loop = time => {
       this.gamepad.poll(time);
       this.frame = this.win.requestAnimationFrame(loop);
@@ -108,10 +109,10 @@ export class InputDevices extends EventTarget {
     this.doc?.addEventListener("visibilitychange", () => { if (this.doc.hidden) this.gamepad.suspend(); }, { signal: this.events.signal });
   }
   activate() {
-    if (this.effective !== "gamepad" || !this.gh || this.doc?.hidden) return false;
+    if (this.effective !== "gamepad" || !this.runtime || this.doc?.hidden) return false;
     if (!this.gamepad?.connected) { this.pause(); return false; }
     this.gamepad.reset();
-    const input = this.gh.debug.input;
+    const input = this.runtime.input;
     input.touchActive = true;
     input.enabled = true;
     input.allowLock = false;

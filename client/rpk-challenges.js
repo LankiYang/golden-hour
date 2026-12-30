@@ -519,9 +519,9 @@ function installAttachmentToast(hud) {
   };
 }
 
-export function installWeaponChallenges({ gh, progression, bridge = globalThis.GHProgress, account = null }) {
+export function installWeaponChallenges({ runtime, progression, bridge = globalThis.GHProgress, account = null }) {
   if (!bridge) throw Error("缺少成长存档接入，无法安装武器配件挑战。");
-  const hud = gh.debug.ctx.hud;
+  const hud = runtime.ctx.hud;
   const menus = hud.menus;
   installAttachmentToast(hud);
 
@@ -613,13 +613,13 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
   }
   sanitizeCurrentLoadout();
 
-  const arsenal = gh.debug?.ctx?.arsenal;
+  const arsenal = runtime.ctx?.arsenal;
   if (arsenal && typeof arsenal.reset === "function") {
     const baseReset = arsenal.reset;
     arsenal.reset = function (wantedPrimary, ...args) {
       if (!challengeAPI.canEquipWeapon(wantedPrimary)) {
         wantedPrimary = DEFAULT_PRIMARY_WEAPON;
-        if (gh.debug?.ctx?.settings) gh.debug.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
+        if (runtime.ctx?.settings) runtime.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
       }
       return baseReset.call(this, wantedPrimary, ...args);
     };
@@ -746,8 +746,8 @@ export function installWeaponChallenges({ gh, progression, bridge = globalThis.G
     const currentProfile = bridge.readProfile();
     const nextUnlocked = unlockedAttachmentSet(currentProfile);
     const nextWeapons = unlockedWeaponSet(currentProfile);
-    const inMatch = gh.G?.state === "playing";
-    const inMatchOrEnd = inMatch || gh.G?.state === "over";
+    const inMatch = runtime.game?.state === "playing";
+    const inMatchOrEnd = inMatch || runtime.game?.state === "over";
     const freshWeapons = [];
     for (const w of nextWeapons) {
       if (!knownUnlockedWeapons.has(w)) freshWeapons.push(w);

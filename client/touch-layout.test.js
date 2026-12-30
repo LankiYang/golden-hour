@@ -77,7 +77,7 @@ function harness() {
     gyro: { reset() {} },
     layout: defaultLayout(), stick: element(), look: element(), buttons: new Map(),
     update() {}, viewport: () => ({ left: 0, width: 844, height: 390 }),
-    gh: { debug: { player: { adsK: 0 }, ctx: { settings: { sens: 1, adsSens: 1 } } } },
+    runtime: { player: { adsK: 0 }, ctx: { settings: { sens: 1, adsSens: 1 } } },
   });
   const input = { keys: new Set(["KeyW"]), touchKeys: new Set(), touchDown: new Set(), touchUp: new Set(), touchMx: 0, touchMy: 0 };
   controls.state = new TouchInput(input);
@@ -161,11 +161,11 @@ test("solo rooms expose only the grenade control and release it when returning t
   const previous = globalThis.document;
   globalThis.document = { hidden: false, body: { dataset: {}, classList: { toggle() {} } } };
   try {
-    Object.assign(c, { rotate: {}, root: {}, utility: {}, bind: () => true, applyLayout() {}, update: TouchControls.prototype.update });
+    Object.assign(c, { rotate: {}, root: {}, utility: {}, applyLayout() {}, update: TouchControls.prototype.update });
     c.gyro.sync = () => {};
-    c.gh.G = { state: "playing" };
-    c.gh.debug.ctx.match = { state: "live" };
-    c.gh.debug.player.alive = true;
+    c.runtime.game = { state: "playing" };
+    c.runtime.ctx.match = { state: "live" };
+    c.runtime.player.alive = true;
     for (const action of ["score", "pause", "inspect", "grenade", "upgrade", "dive"])
       c.buttons.set(action, element(action));
     c.buttons.get("pause").textContent = "暂停";
@@ -242,24 +242,22 @@ test("mandatory portrait rotate overlay enforces landscape across loading, menus
     });
 
     // 1. Before engine binds (loading screen) in portrait -> gate visible, quit hidden.
-    controls.bind = () => false;
     controls.update();
     assert.equal(controls.rotate.hidden, false);
     assert.equal(controls.rotateQuitButton.hidden, true);
     assert.equal(controls.utility.hidden, true);
 
     // 2. Bound on main menu / touch-layout in portrait -> gate visible, quit hidden.
-    controls.gh = {
-      G: { state: "menu" },
-      debug: { player: { alive: true, stance: "stand", mode: "idle" }, ctx: { match: { state: "idle" }, hud: { menus: { page: "main" } } } },
+    controls.runtime = {
+      game: { state: "menu" },
+      player: { alive: true, stance: "stand", mode: "idle" }, ctx: { match: { state: "idle" }, hud: { menus: { page: "main" } } },
     };
-    controls.bind = () => true;
     controls.update();
     assert.equal(controls.rotate.hidden, false);
     assert.equal(controls.rotateQuitButton.hidden, true);
 
     // 3. In combat (playing) in portrait -> gate visible AND quit-to-menu button shown.
-    controls.gh.G.state = "playing";
+    controls.runtime.game.state = "playing";
     controls.update();
     assert.equal(controls.rotate.hidden, false);
     assert.equal(controls.rotateQuitButton.hidden, false);
@@ -271,4 +269,24 @@ test("mandatory portrait rotate overlay enforces landscape across loading, menus
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test("touch activation during renderer startup is replayed once and cancelled on suspension", () => {
+  const oldDocument = globalThis.document;
+  globalThis.document = { hidden: false };
+  try {
+    for (const cancel of [false, true]) {
+      const { controls, input } = harness();
+      const locks = [];
+      input.onLockChange = active => locks.push(active);
+      controls.state = controls.runtime = undefined;
+      controls.gyro.stop = () => {};
+      const runtime = { input, game: { state: "playing" }, ctx: { hud: { hint() {} } } };
+      assert.equal(controls.activate(), false);
+      if (cancel) controls.suspend();
+      controls.bind(runtime);
+      controls.bind(runtime);
+      assert.deepEqual(locks, cancel ? [] : [true]);
+    }
+  } finally { globalThis.document = oldDocument; }
 });

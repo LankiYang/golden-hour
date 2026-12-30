@@ -138,7 +138,7 @@ export function prepareCordonHud(engine, onInteract) {
   return {
     marker,
     render(state) {
-      current = engine.gh.G.state === 'playing' && engine.phase === 'live' ? state : null;
+      current = engine.game.state === 'playing' && engine.phase === 'live' ? state : null;
       if (current && engine.player.alive) standingState = current;
       canAct = !!current?.self?.interaction && !current.self.acting;
       if (!current) {

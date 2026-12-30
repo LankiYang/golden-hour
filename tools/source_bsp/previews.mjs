@@ -27,13 +27,13 @@ async function preview(id) {
     if (!file) return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
     const dir = dirs.find((_, index) => file === index + '.glb');
     if (dir) return route.fulfill({ path: path.join(dir, 'scene.glb'), contentType: 'model/gltf-binary' });
-    if (!/^(node_modules\/three\/build\/three\.(core|module)|client\/vendor\/[a-z-]+)\.js$/.test(file)) return route.abort();
+    if (!/^(node_modules\/three\/build\/three\.(core|module)|client\/three-runtime|client\/vendor\/[a-z-]+)\.js$/.test(file)) return route.abort();
     return route.fulfill({ path: path.join(root, file), contentType: 'text/javascript' });
   });
   await page.goto('http://localhost/');
   const result = await page.evaluate(async ({ environments, camera, compare }) => {
     const T = await import('/node_modules/three/build/three.module.js');
-    globalThis.GH = { three: T };
+    (await import('/client/three-runtime.js')).bindThree(T);
     const { GLTFLoader } = await import('/client/vendor/gltf-loader.js');
     const { MeshoptDecoder } = await import('/client/vendor/meshopt-decoder.js');
     const renderer = new T.WebGLRenderer({ antialias: !compare });

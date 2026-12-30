@@ -11,9 +11,9 @@ export function gamepadStick(x = 0, y = 0, deadzone = .18) {
 }
 
 export class GamepadControls {
-  constructor({ manager, gh, getPads = () => navigator.getGamepads?.() || [], menu, doc }) {
-    Object.assign(this, { manager, gh, getPads, menu, doc });
-    this.input = new TouchInput(gh.debug.input);
+  constructor({ manager, runtime, getPads = () => navigator.getGamepads?.() || [], menu, doc }) {
+    Object.assign(this, { manager, runtime, getPads, menu, doc });
+    this.input = new TouchInput(runtime.input);
     this.previous = [];
     this.blocked = new Set();
     this.armed = false;
@@ -63,7 +63,7 @@ export class GamepadControls {
     const meaningful = buttons.some((value, i) => value && !this.previous[i]) ||
       Math.hypot(left.x, left.y) > .35 || Math.hypot(right.x, right.y) > .35;
     if (meaningful && !this.doc?.hidden) this.manager.choose("gamepad");
-    const state = this.gh.G.state;
+    const state = this.runtime.game.state;
     const playing = state === "playing";
     const changed = state !== this.lastState;
     if (changed) {
@@ -82,7 +82,7 @@ export class GamepadControls {
     if (!playing) {
       const press = i => edge(i) && !this.blocked.has(i);
       if (press(1)) this.menu?.("back");
-      else if (press(9) && state === "paused") this.gh.debug.ctx.hud.menus.cb.onResume();
+      else if (press(9) && state === "paused") this.runtime.ctx.hud.menus.cb.onResume();
       else if (press(0)) this.menu?.("confirm");
       else if (press(4)) this.menu?.("previous-tab");
       else if (press(5)) this.menu?.("next-tab");
@@ -96,7 +96,7 @@ export class GamepadControls {
     } else {
       const input = this.input.input;
       input.touchActive = true;
-      const live = this.gh.debug.player.alive && !["countdown", "over"].includes(this.gh.debug.ctx.match.state);
+      const live = this.runtime.player.alive && !["countdown", "over"].includes(this.runtime.ctx.match.state);
       if (edge(9) && !this.blocked.has(9)) { this.suspend(); this.previous = buttons; return; }
       // Require neutral controls after a pause, reconnect or mode change. A held
       // menu confirm/trigger can never become a jump or shot on resume.
@@ -115,7 +115,7 @@ export class GamepadControls {
         if (this.sprinting) this.input.press("ShiftLeft");
         else this.input.release("ShiftLeft");
         const actions = actionsFor(input);
-        if (press(3) || press(15)) this.input.pulse(this.gh.debug.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
+        if (press(3) || press(15)) this.input.pulse(this.runtime.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
         if (press(12)) this.input.pulse("KeyT");
         if (press(4)) {
           if (actions.interact) this.input.pulse("KeyH");
@@ -124,7 +124,7 @@ export class GamepadControls {
         if (actions.dive && press(13)) this.input.pulse("KeyX");
         this.input.move(-left.y || 0, left.x);
         const dt = this.lastTime == null ? 1 / 60 : Math.max(0, Math.min(.1, (time - this.lastTime) / 1000));
-        const settings = this.gh.debug.ctx.settings;
+        const settings = this.runtime.ctx.settings;
         const rate = 2.8 * preferences.sensitivity * dt / (.0022 * (settings.sens || 1));
         this.input.look(right.x * Math.abs(right.x) * rate,
           right.y * Math.abs(right.y) * rate * (preferences.invertY ? -1 : 1) * (settings.invertY ? -1 : 1));
@@ -135,8 +135,8 @@ export class GamepadControls {
   }
 }
 
-export function navigateGamepadMenu(gh, action, doc = document) {
-  const menus = gh.debug.ctx.hud.menus;
+export function navigateGamepadMenu(runtime, action, doc = document) {
+  const menus = runtime.ctx.hud.menus;
   if (menus.root.classList.contains("hidden")) return;
   if (action === "back") { menus.back(); return; }
   const page = menus.pages[menus.page];

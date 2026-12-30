@@ -373,7 +373,7 @@ export function sculptFieldKit(T) {
   return { vertices, indices };
 }
 
-export function installFieldKit({ three: T, debug: { match, fpbody } }) {
+export function installFieldKit({ three: T, match, fpbody }) {
   const targets = new Set();
   for (const bot of match.bots) {
     const body = bot.char?.body;

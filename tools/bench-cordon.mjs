@@ -26,9 +26,8 @@ try {
   });
   await p.goto('http://127.0.0.1:' + port + '/bench');
   await p.evaluate(async (mobile) => {
-    window.GHBoot = { policy: { mobile } };
     const T = await import('/three.module.js');
-    window.GH = { three: T };
+    (await import('/client/three-runtime.js')).bindThree(T);
     const { loadRigs, createActors } = await import('/client/modes/zombies.js');
     const assets = await loadRigs(
       { mapData: { sceneAsset: 'assets/maps/cordon-halsey/1/scene.glb', mapId: 'cordon-halsey' } },
@@ -44,7 +43,7 @@ try {
     light.position.set(-4, 6, 5);
     scene.add(light, new T.HemisphereLight(0xddeaff, 0x756961, 1.6));
     const gfx = { scene, camera, quality: mobile ? 'low' : 'high', renderer: r };
-    const e = { ctx: { gfx }, lastSnapshot: { phase: 'live', tick: 0, zombies: [] } };
+    const e = { runtime: { policy: { mobile } }, ctx: { gfx }, lastSnapshot: { phase: 'live', tick: 0, zombies: [] } };
     const actors = createActors(e, assets);
     window.run = async (count) => {
       actors.reset();

@@ -24,8 +24,8 @@ function reset(ctx, { menu = false, quiet = menu } = {}) {
 // Only the baked static subtree owns these uploads. Keep CPU arrays and
 // images intact for Three to upload on the first visible frame after return.
 // Dynamic props, environment targets and shared actors must remain usable.
-function releaseStaticUploads(debug) {
-  const root = debug.hotel?.staticRoot;
+function releaseStaticUploads(training) {
+  const root = training.hotel?.staticRoot;
   if (!root?.traverse) return;
   const resources = new Set(), shared = new Set();
   function visit(node, add) {
@@ -44,21 +44,21 @@ function releaseStaticUploads(debug) {
     }
   }
   root.traverse(node => visit(node, true));
-  for (const child of debug.gfx.scene.children) {
+  for (const child of training.gfx.scene.children) {
     if (child !== root) child.traverse?.(node => visit(node, false));
   }
-  debug.gfx.vmScene?.traverse?.(node => visit(node, false));
+  training.gfx.vmScene?.traverse?.(node => visit(node, false));
   for (const resource of resources) {
     if (!shared.has(resource)) resource.dispose();
   }
 }
 
-function suspend(debug) {
-  const { hotel, physics } = debug;
+function suspend(training) {
+  const { hotel, physics } = training;
   if (!hotel || !physics) return;
   const { update, inPool, indoor, pool } = hotel;
   const { bodies, props, _cands } = physics;
-  releaseStaticUploads(debug);
+  releaseStaticUploads(training);
   // The native loop retains references to both objects. Suspend their
   // map-owned data, leaving shared effects and the player rig running.
   Object.assign(hotel, { update: [], inPool: () => false, indoor: () => 0,
@@ -66,7 +66,7 @@ function suspend(debug) {
   Object.assign(physics, { bodies: [], props: [], _cands: [] });
   return {
     // Restoring a lost context can temporarily re-upload the hidden scene.
-    afterCapture() { releaseStaticUploads(debug); },
+    afterCapture() { releaseStaticUploads(training); },
     resume() {
       try { physics.reset?.(); }
       finally {
@@ -98,12 +98,12 @@ export const hotelScene = {
     };
     return true;
   },
-  async install(gh) {
+  async install(runtime) {
     if (bridge) {
       bridge.env.world.cols.length = 0;
     } else {
       const { installHotelWood } = await import("./hotel-wood.js");
-      installHotelWood(gh);
+      installHotelWood(runtime);
     }
   },
   async benchmark(options) {
@@ -115,10 +115,10 @@ export const hotelScene = {
     return prepareHotel(context);
   },
   reset, suspend,
-  createRuntime({ ctx, debug }) {
+  createRuntime({ ctx, training }) {
     return {
       physics: ctx.physics,
-      bindColliders: boxes => bindColliders(boxes, debug?.world?.cols ?? []),
+      bindColliders: boxes => bindColliders(boxes, training?.world?.cols ?? []),
       inWater: ({ x, y, z }) => !!ctx.hotel?.inPool(x, z) && y < ctx.hotel.pool.water - .25,
       reset: options => reset(ctx, options),
     };
@@ -178,10 +178,10 @@ async function prepareHotel({engine, signal, onProgress}) {
     Object.assign(nav, result.nav);
     slot.loaded = result;
     engine.sceneLayers.captureMap();
-    const { match, ctx } = engine.debug;
+    const { ctx, training: { match } } = engine;
     match.k9._buildNav();
     rebuildRadar(ctx.hud.map, world, hotel);
-    installHotelWood(engine.gh);
+    installHotelWood(engine.runtime);
     gfx.onQuality(gfx.q);
   }
   slot.parked?.resume();
@@ -190,8 +190,8 @@ async function prepareHotel({engine, signal, onProgress}) {
     if (slot.parked) return;
     // Remove live round props while the solver still owns them. After
     // suspend(), reset would only see the empty replacement arrays.
-    engine.debug.physics.reset();
-    slot.parked = suspend(engine.debug);
+    engine.training.physics.reset();
+    slot.parked = suspend(engine.training);
   };
   try {
     signal.throwIfAborted();

@@ -57,7 +57,7 @@ export function mountNativeRoom(engine, primary, entryPage) {
     replace(match, "damage", () => {});
     const hudUpdate = replace(hud, "update", (dt, state) => {
       if (!engine.lastSnapshot || !engine.roundStarted) return;
-      if (engine.gh.G.state !== "playing") {
+      if (engine.game.state !== "playing") {
         engine.renderRemotes(dt);
         engine.renderModeFrame(dt);
       }
@@ -115,7 +115,7 @@ export function mountNativeRoom(engine, primary, entryPage) {
       if (!locked) {
         engine.releaseDrag();
         clearInputState(input);
-        if (engine.gh.G.state === "playing") engine.pause();
+        if (engine.game.state === "playing") engine.pause();
       }
       engine.dispatchEvent(new CustomEvent("lock", { detail: locked }));
     });
@@ -126,8 +126,8 @@ export function mountNativeRoom(engine, primary, entryPage) {
     bindDragAim(input, engine, controls.signal, () => input.onLockChange(false));
     hud.show("menu");
     hud.menus.go(entryPage);
-    engine.gh.G.state = "menu";
-    engine.gh.G.timeScale = 1;
+    engine.game.state = "menu";
+    engine.game.timeScale = 1;
     match.state = "idle";
     match.live = false;
     return { reload: () => reload.call(arsenal), dispose };

@@ -13,12 +13,17 @@ const profiles = trainingByMap(registry.training, new Map(registry.maps.map(m =>
 const maps = requested ? requested.split(',').map(id => id.trim()) :
   registry.maps.filter(m => profiles.get(m.id)?.modes.some(mode => mode.id === 'tdm')).map(m => m.id);
 assert.ok(maps.length, 'missing solo team deathmatch maps');
-const report = { maps: [], errors: [] };
+const report = { maps: [], errors: [], rendererScripts: [] };
 const browser = await chromium.launch({
   headless: true, executablePath: process.env.GH_CHROME_PATH || undefined,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'],
 });
 const page = await browser.newPage({ viewport: { width: 880, height: 520 }, deviceScaleFactor: .75 });
+page.on('request', request => {
+  const { pathname } = new URL(request.url());
+  if (/\/(?:dist\/game|client\/vendor\/three-(?:module|core)-180)\.js$/.test(pathname))
+    report.rendererScripts.push(pathname);
+});
 page.on('pageerror', error => report.errors.push(error.stack || String(error)));
 
 // Observe decoded worker messages without changing inputs, tick timing or AI.
@@ -129,6 +134,8 @@ try {
   await waitForMenu(page, '#training-map', 150000);
   await page.locator('#pg-main [data-act=training]').click();
   for (const map of maps) await play(map);
+  assert.ok(report.rendererScripts.some(path => path.endsWith('/dist/game.js')));
+  assert.ok(report.rendererScripts.every(path => path.endsWith('/dist/game.js')), 'duplicate Three in a playable session');
   assert.deepEqual(report.errors, []);
   report.ok = true;
 } catch (error) {

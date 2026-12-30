@@ -185,7 +185,7 @@ test("gunsmith UI renders Chinese lock status, progress bar, and pushes in-match
       _gsConfirm(msg) { confirms.push(msg); },
     };
     const hud = { menus, toasts: [], _toast() {}, cb: { sound() {} } };
-    const gh = { G: { state: "playing" }, debug: { ctx: { hud } } };
+    const runtime = { game: { state: "playing" }, ctx: { hud } };
     const progression = {};
     let saved = { primary: "ar", builds: { ar: {}, smg: {}, shotgun: {}, pistol: {}, m200: {}, rpk: {}, acr: {}, vector: {}, scar: {}, mk14: {} } };
     const bridge = {
@@ -193,7 +193,7 @@ test("gunsmith UI renders Chinese lock status, progress bar, and pushes in-match
       readLoadout: () => saved,
       writeLoadout(next) { saved = next; },
     };
-    installWeaponChallenges({ gh, progression, bridge });
+    installWeaponChallenges({ runtime, progression, bridge });
 
     // Fresh player: locked in UI with progress bar and blocked on click.
     assert.equal(classes.has("gh-locked"), true);
@@ -331,7 +331,7 @@ test("Gunsmith blocks equipping locked new weapons, sanitizes loadouts/arsenal, 
     settings: { primary: "scar" },
     arsenal: { reset(w) { resetCalls.push(w); } },
   };
-  const gh = { G: { state: "over" }, debug: { ctx } };
+  const runtime = { game: { state: "over" }, ctx };
   const progression = { onChallengesChanged: null, refresh() {} };
   const bridge = {
     readProfile: () => profile,
@@ -339,7 +339,7 @@ test("Gunsmith blocks equipping locked new weapons, sanitizes loadouts/arsenal, 
     writeLoadout: next => { savedLoadout = next; },
   };
 
-  installWeaponChallenges({ gh, progression, bridge });
+  installWeaponChallenges({ runtime, progression, bridge });
 
   // 1. Startup sanitized locked primary "scar" -> "ar"
   assert.equal(savedLoadout.primary, "ar");
@@ -494,11 +494,11 @@ test("unified Gunsmith presenter coordinates setSocialGate without stacked wrapp
       _gsConfirm(msg) { confirms.push(msg); },
     },
   };
-  const gh = { G: { state: "menu" }, debug: { ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } } };
+  const runtime = { game: { state: "menu" }, ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } };
   const progression = { onChallengesChanged: null, refresh() {} };
   const bridge = { readProfile: () => profile, readLoadout: () => savedLoadout, writeLoadout: n => { savedLoadout = n; } };
 
-  const api = installWeaponChallenges({ gh, progression, bridge });
+  const api = installWeaponChallenges({ runtime, progression, bridge });
   api.setSocialGate({ isUnlocked: w => w === "ar" || socialUnlocked, onOpen: () => { openCalls++; } });
 
   // State 1: social locked -> tab shows "三连", clicking equip invokes onOpen
@@ -557,11 +557,11 @@ test("Toy startup defers loadout sanitization until cloud authorization complete
   let writes = 0;
   const account = { isToy: true, state: { status: "authorizing" } };
   const hud = { toasts: [], menus: { page: "main", pages: {}, gs: { w: "ar", mode: "att" }, _gsRender() {}, _gsPick() {}, _gsEquip() {} } };
-  const gh = { G: { state: "menu" }, debug: { ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } } };
+  const runtime = { game: { state: "menu" }, ctx: { hud, settings: { primary: "ar" }, arsenal: { reset() {} } } };
   const progression = { onChallengesChanged: null, onProfileApplied: null, refresh() {} };
   const bridge = { readProfile: () => profile, readLoadout: () => savedLoadout, writeLoadout: n => { writes++; savedLoadout = n; } };
 
-  installWeaponChallenges({ gh, progression, bridge, account });
+  installWeaponChallenges({ runtime, progression, bridge, account });
   assert.equal(writes, 0, "must NOT strip cached attachments while Toy cloud auth is still in flight");
   assert.equal(savedLoadout.builds.ar.optic, "prism");
 
