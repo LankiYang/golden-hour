@@ -1,20 +1,73 @@
 """Geometry and support regressions, independent of the private BSP inputs."""
 import unittest
+from collections import defaultdict
 from types import SimpleNamespace
 
 import numpy as np
 
-from bake import triangles
+from PIL import Image
+
+from bake import pack_swatches, triangles
 from cables import cables
+from favela_palms import plant, texture as palm_atlas
 from ladders import ladders
 from lighting import shade_faces, terrain_points
 from navigation import _Floor
 from physics import _convex_boxes
-from props import _replacement
+from props import Model, _replacement
 from support import fit_props
 
 
 class BakeTest(unittest.TestCase):
+    def test_palm_batch_has_cutout_fronds_and_solid_bark_without_colliders(self):
+        atlas, mode = palm_atlas()
+        self.assertEqual(mode, "MASK")
+        alpha = np.asarray(atlas)[:, :, 3]
+        tree = plant(Model(), [-2400, -1600, 0])
+        self.assertFalse(tree.boxes)
+        [(key, xyz, uv)] = tree.meshes
+        self.assertEqual(key, "gh/palm")
+        self.assertTrue(np.isfinite(xyz).all())
+        self.assertEqual(len(xyz), len(uv))
+        self.assertTrue(((uv > 0) & (uv < 1)).all())
+        # The bark occupies the right edge of the sheet. No frond triangle
+        # should bridge the two regions and pick up a solid rectangular patch.
+        bark = uv[:, 0].reshape(-1, 3) >= 376 / atlas.width
+        self.assertTrue(bark.any() and not bark.all())
+        np.testing.assert_array_equal(bark.any(axis=1), bark.all(axis=1))
+        self.assertTrue((alpha[:, 376:] == 255).all())
+        self.assertEqual(set(np.unique(alpha[:, :376])), {0, 255})
+
+    def test_swatch_atlas_preserves_materials_at_uv_boundaries(self):
+        keys = ['dark', 'light', 'leaf', 'stem']
+        groups, images = defaultdict(list), {}
+        for i, key in enumerate(keys):
+            images[key] = Image.new('RGB', (16, 16), (i*60, 91, 42)), 'OPAQUE'
+            part = np.zeros((3, 10))
+            part[:, 3:5] = [[0, 0], [1, 1], [.5, .25]]
+            groups[key].append(part)
+        pack_swatches(groups, images, keys)
+        self.assertEqual(list(groups), ['gh/matte'])
+        sheet, mode = images['gh/matte']
+        self.assertEqual(mode, 'OPAQUE')
+        for i, part in enumerate(groups['gh/matte']):
+            for u, v in part[:, 3:5]:
+                x, y = round(u*sheet.width), round(v*sheet.height)
+                for d in (-4, 0, 4):
+                    self.assertEqual(sheet.getpixel((x+d, y+d)), (i*60, 91, 42))
+
+    def test_authored_planar_faces_need_no_light_sampling_subdivision(self):
+        bsp = SimpleNamespace(polygon=lambda i: np.array([
+            [0., 0., 0.], [512., 0., 0.], [512., 512., 0.], [0., 512., 0.]]))
+        normal = np.array([0., 0., 1.])
+        coarse = triangles(bsp, 0, {}, normal, subdivisions=0)
+        dense = triangles(bsp, 0, {}, normal)
+        self.assertEqual(len(coarse), 6)
+        self.assertGreater(len(dense), len(coarse))
+        for mesh in (coarse, dense):
+            a, b, c = mesh.reshape(-1, 3, 3).transpose(1, 0, 2)
+            self.assertEqual(np.sum(np.cross(b-a, c-a) @ normal) / 2, 512**2)
+
     def test_sheared_road_meets_lower_slope_across_its_width(self):
         # An 8 m uphill road that shifts sideways by 2.5 m. Its kerbs
         # turn diagonally while the seam at z=0 remains level.

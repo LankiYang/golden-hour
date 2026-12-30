@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from bsp import BSP
 from cables import cables
@@ -39,7 +40,7 @@ def brush_faces(bsp):
             yield i, origin, info, name
 
 
-def triangles(bsp, i, grids, normal):
+def triangles(bsp, i, grids, normal, *, subdivisions=2):
     if i in grids:
         grid = grids[i]
         a, b, c, d = grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]
@@ -49,7 +50,9 @@ def triangles(bsp, i, grids, normal):
         tri = np.stack((np.broadcast_to(poly[0], poly[1:-1].shape), poly[1:-1], poly[2:]), axis=1)
         # Sample light between the corners of large surfaces too. Avoid adding
         # triangles to the large number of narrow decorative beams and pipes.
-        for _ in range(2):
+        # Favela has a dense per-face light atlas, so leave its planar
+        # faces at authored resolution and spend the geometry on props.
+        for _ in range(subdivisions):
             a, b, c = tri.transpose(1, 0, 2)
             if not np.any(np.linalg.norm(np.cross(b-a, c-a), axis=1) > 18000):
                 break
@@ -68,7 +71,7 @@ def surfaces(bsp, atlas):
         f = bsp.faces[i]
         # Compiled faces already reference the outward plane of each pair.
         normal = planes[f[0], :3]
-        xyz = triangles(bsp, i, grids, normal)
+        xyz = triangles(bsp, i, grids, normal, subdivisions=0 if bsp.id == "favela" else 2)
         # The remote 1:16 sky-camera sets are separate from the playable map.
         x, y, z = xyz.mean(axis=0) + origin
         if (bsp.id == "rust" and (x > 1230 or y > 1450 or y < -1515 or z < -75)
@@ -86,6 +89,27 @@ def surfaces(bsp, atlas):
         yield name, bsp.to_world(xyz + origin), coords, colors, atlas.uv(i, lm, xyz, origin)
 
 
+def pack_swatches(groups, images, keys):
+    """Share one sampler and shadow draw across four matte, non-repeating surfaces."""
+    sheet = Image.new('RGB', (512, 512))
+    target = "gh/matte"
+    for i, key in enumerate(keys):
+        image, mode = images.pop(key)
+        if mode != 'OPAQUE':
+            raise ValueError(f"Cannot pack transparent {key}")
+        offset = np.array([i % 2, i // 2]) * 256
+        # Duplicate the border for bilinear filtering and distant mip levels.
+        tile = np.asarray(image.resize((240, 240), Image.Resampling.LANCZOS))
+        sheet.paste(Image.fromarray(np.pad(tile, ((8, 8), (8, 8), (0, 0)), mode='edge')), tuple(offset))
+        for part in groups.pop(key):
+            uv = part[:, 3:5]
+            if uv.min() < -.001 or uv.max() > 1.001:
+                raise ValueError(f"Cannot pack repeating {key}")
+            uv[:] = (offset + 8 + uv * 240) / 512
+            groups[target].append(part)
+    images[target] = sheet, 'OPAQUE'
+
+
 def write_scene(bsp, out, props, instances, boxes):
     mats = Materials(bsp)
     groups = defaultdict(list)
@@ -94,7 +118,11 @@ def write_scene(bsp, out, props, instances, boxes):
     atlas = LightAtlas(bsp, [i for i, *_ in brush_faces(bsp)])
 
     def add(name, vertices, uv, colors, lm):
-        if name.startswith("paint/") or name == "gh/letter_b":
+        if name == "gh/palm":
+            from favela_palms import texture
+            key = name
+            image, mode = texture()
+        elif name.startswith("paint/") or name == "gh/letter_b":
             key = "paint/" + name.split("/")[1]
             if key not in images:
                 images[key] = decal_texture(key.split("/")[1]), "BLEND"
@@ -105,6 +133,10 @@ def write_scene(bsp, out, props, instances, boxes):
             # Keep a single sample, at a finer scale on the long Crash streets.
             if bsp.id == "crash" and key == "gh/dirt" and "ground004" in name:
                 uv = uv * 2
+            elif bsp.id == "favela" and key == "gh/grass":
+                # Adjacent soccer pitch brushes use different UV offsets.
+                # Project in metres so a shared edge always samples the same turf.
+                uv = vertices[:, [0, 2]] / 4.7
         images[key] = image, mode
         groups[key].append(np.column_stack((vertices, uv, colors, lm)))
 
@@ -127,8 +159,11 @@ def write_scene(bsp, out, props, instances, boxes):
     for kind, xyz, uv in overlays(bsp):
         add(kind if "/" in kind else "paint/" + kind, xyz, uv, np.ones_like(xyz), np.full((len(xyz), 2), .0015))
     for name, xyz, uv in props:
-        tint = .53 if bsp.id == "killhouse" else .87
+        tint = .53 if bsp.id == "killhouse" else .66 if name == "gh/palm" else .87
         add(name, xyz, uv, np.full_like(xyz, tint, dtype=float), np.full((len(xyz), 2), .0015))
+
+    if bsp.id == "favela":
+        pack_swatches(groups, images, ("gh/black", "gh/white", "gh/leaf", "gh/leaf_dark"))
 
     geometry = {}
     for key, parts in groups.items():

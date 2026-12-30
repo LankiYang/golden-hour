@@ -3,7 +3,7 @@ import re
 import struct
 from zlib import crc32
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from surfaces import PALETTE, texture
 
@@ -95,7 +95,14 @@ _FAVELA_ALIASES = {
     "plaster/plaster_ext_19": "gh/plaster_red",
     "cs_italy/plasterwall02a": "cs_italy/plasterwall01",
     "metal/metalwall017a": "gh/siding_blue",
+    "wood/milflr002": "gh/wood_dark",
     "metal/offroofa": "gh/roof",
+    # Whitewashed brick fills the inset walls. Exposed edges keep the
+    # original clay brick variations stored in this BSP.
+    "brick/brick_ext_04": "brick/brickfavela01",
+    "brick/brickwall_snow01": "favela/favela_brick",
+    "brick/infwllg": "brick/brickfavela01b",
+    "brick/brick_ext_03": "brick/brickfavela01a",
     "models/props_foliage/urban_trees_barks01_small": "models/props_foliage/urban_trees_barks01",
     "models/props_junk/barrelfire": "gh/metal_rust",
 }
@@ -151,6 +158,26 @@ def _surface(name):
             choices = variants.split("|")
             return choices[crc32(name.encode()) % len(choices)]
     return "plaster"
+
+
+def _station_poster(image):
+    # Only the rotated light-box island of the bus stop atlas is artwork.
+    # Leave the roof, trim and glass supports on their authored UVs.
+    poster = Image.new("RGB", (206, 313), "#e7e3cf")
+    draw = ImageDraw.Draw(poster)
+    draw.rectangle((0, 0, 90, 312), fill="#efa22c")
+    for x in range(0, 91, 18):
+        draw.line((x, 0, x, 312), fill="#fff7dd", width=2)
+    for y in range(0, 313, 18):
+        draw.line((0, y, 90, y), fill="#fff7dd", width=2)
+    draw.ellipse((133, 44, 155, 66), fill="#524b40")
+    draw.rectangle((135, 84, 153, 102), fill="#df8d24")
+    font = ImageFont.load_default(size=13)
+    for i, line in enumerate(("RIO", "DE JANEIRO", "LINHA 42")):
+        draw.text((145, 158+17*i), line, fill="#3e372c", anchor="mm", font=font)
+    for x in range(100, 188, 12):
+        draw.ellipse((x, 285, x+6, 291), fill="#777363")
+    image.paste(poster.transpose(Image.Transpose.ROTATE_270), (17, 16))
 
 
 class Materials:
@@ -211,6 +238,8 @@ class Materials:
         if key not in self.cache and (allowed_decal or not base.startswith(("ads/", "decals/", "gh/"))):
             image = _vtf(self._read(base + ".vtf", 8 << 20))
             if image is not None:
+                if self.favela and base == "models/props_street/bus_stop" and image.size == (512, 512):
+                    _station_poster(image)
                 if self.favela and base == "graffiti/graffiti_throwup_11a":
                     # Source DecalModulate stores neutral wall pixels at 50%
                     # grey. Approximate its contrast with glTF alpha blending.
@@ -221,7 +250,7 @@ class Materials:
             kind = _surface(base)
             key = "gh/" + kind
             if key not in self.cache:
-                image, mode = texture(kind)
+                image, mode = texture(kind, favela=self.favela)
                 self.cache[key] = key, image, mode
         self.aliases[name] = key
         return self.cache[key]

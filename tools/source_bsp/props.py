@@ -5,6 +5,7 @@ Resolve installed-in-map meshes first, then use local, procedural stand-ins.
 Keep mesh and collision authored together, in Source model space (inches).
 """
 from collections import Counter, defaultdict
+from itertools import chain
 import math
 import struct
 
@@ -13,6 +14,7 @@ import numpy as np
 from mdl import decode_model
 import crash
 import favela_props
+import favela_palms
 
 
 def _placements(bsp):
@@ -113,6 +115,14 @@ class Model:
         for order, start in ((fan[:, ::-1].ravel(), 0), (fan.ravel(), n)):
             self.meshes.append(("gh/" + mat, p[start + order], .5 + ring[order] / 2))
 
+    def disc(self, mat, center, radius, side, n=10):
+        # Flush axle parts only need one cap on the outside of the tyre.
+        a = np.arange(n) * (side*math.tau/n)
+        ring = np.column_stack([np.cos(a), np.sin(a)])
+        p = np.column_stack([np.zeros(n), radius*ring]) + center
+        indices = np.array([[0, i, i+1] for i in range(1, n-1)]).ravel()
+        self.meshes.append(("gh/" + mat, p[indices], .5 + ring[indices]/2))
+
     def batch(self):
         grouped = defaultdict(list)
         for material, points, uv in self.meshes:
@@ -143,7 +153,10 @@ def build_props(bsp, instances=None):
     files = {path.lower().replace("\\", "/"): path for path in bsp.pak.namelist()}
     stats = Counter()
     meshes, boxes, cache, seen = [], [], {}, set()
-    for path, pose, solid, skin, tint in _placements(bsp):
+    placements = _placements(bsp)
+    if bsp.id == "favela":
+        placements = chain(placements, favela_props.trim())
+    for path, pose, solid, skin, tint in placements:
         name = path.rsplit("/", 1)[-1].removesuffix(".mdl")
         if "ladder" in name:
             # Walkable ladders and their geometry come from the ladder brushes.
@@ -170,14 +183,20 @@ def build_props(bsp, instances=None):
         # Ignore the remote miniature skybox, objective markers and duplicates.
         if (bsp.id == "crash" and (origin[0] > 1536 or origin[2] < -448)
                 or bsp.id == "rust" and origin[2] < -75
-                or name in {"bomb", "primer", "bomb_sign_a"}
+                or name in {"bomb", "primer"}
+                or name == "bomb_sign_a" and bsp.id != "favela"
                 or identity in seen):
             stats["omitted"] += 1
             continue
         seen.add(identity)
         key = path, skin, tint
+        palm = bsp.id == "favela" and name == "tree_palm_dust01" and path not in files
+        if palm:
+            key += (tuple(origin),)
         if key not in cache:
-            if path in files:
+            if palm:
+                cache[key] = favela_palms.plant(Model(), origin)
+            elif path in files:
                 cache[key] = _embedded(bsp.pak, files, path, skin, name)
                 if bsp.id == "favela":
                     favela_props.cover(cache[key], name)
@@ -219,6 +238,8 @@ def _vehicle(m, name, arena):
     paint = ("metal_olive", "metal_blue", "metal_rust", "metal_white")[sum(map(ord, name)) % 4]
     if arena == "killhouse":
         paint = "metal_olive"
+    if arena == "favela" and name.startswith(("cara_82", "cara_84")):
+        paint = "metal_white"
     width, length, tire = (90, 238, 20) if truck else (76, 198, 16) if pickup else (66, 168, 13)
 
     def box(mat, x, y, z, size, **kwargs):
@@ -264,7 +285,10 @@ def _vehicle(m, name, arena):
                 wheel_z = tire - (24 if name.startswith("car001") else 22)
             m.tube("rubber", (side*(width/2-1), axle, wheel_z), tire, 9, axis=0, n=16)
             for radius, inset, color in ((.65, 4, "metal_rust"), (.49, 4.6, "metal_dark"), (.23, 5.1, "steel")):
-                m.tube(color, (side*(width/2+inset), axle, wheel_z), tire*radius, 1, axis=0, n=10)
+                if arena == "favela":
+                    m.disc(color, (side*(width+3.5+inset)/2, axle, wheel_z), tire*radius, side)
+                else:
+                    m.tube(color, (side*(width/2+inset), axle, wheel_z), tire*radius, 1, axis=0, n=10)
         if pickup or truck:
             box(paint, x, -length/4, belt+5, (6, length/2, 12))
 
@@ -353,8 +377,10 @@ def _bin(m, big, arena):
         # Castors, hinges, pressed ribs and lifting pockets.
         y = side*(d/2-5)
         for x in (-w/2+6, w/2-6) if big else (-w/2+4,):
-            m.tube("rubber", (x, y, z-h/2+3), 3.5, 4, axis=1)
-            m.tube("steel", (x, y, z-h/2+3), 1.5, 4.5, axis=1, n=6)
+            # Small casters are only visible from the outside of the bin.
+            m.tube("rubber", (x, y, z-h/2+3), 3.5, 4, axis=1, n=6 if arena == "favela" else 10)
+            if arena != "favela":
+                m.tube("steel", (x, y, z-h/2+3), 1.5, 4.5, axis=1, n=6)
         m.tube("steel", (-w/2, y, lid+1), 1.6, 7, axis=1, n=6)
         if big:
             m.box("metal_dark", (0, side*d/2, z+6), (w-5, 5, 7))
@@ -460,13 +486,7 @@ def _replacement(name, skin, tint=(255, 255, 255), arena=None):
     if arena == "favela" and favela_props.replacement(m, name):
         m.batch()
         return m
-    if name == "tree_palm_dust01" and arena == "favela":
-        _foliage(m, "palm_tree_head_skybox")
-        for _, v, _ in m.meshes:
-            v[:, 2] += 354
-        m.tube("bark", (0, 0, 157), 13, 408, top=9)
-        m.tube("bark", (0, 0, 351), 14, 24, top=18)
-    elif name == "dust_aid_crate_56":
+    if name == "dust_aid_crate_56":
         _crate(m, (56, 56, 56))
     elif name == "static_crate_40":
         _crate(m, (40, 40, 40))

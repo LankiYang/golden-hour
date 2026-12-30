@@ -62,11 +62,165 @@ def forklift(m):
         m.box("steel", (sign*13, 64, 2), (6, 48, 3))
     m.box("metal_dark", (0, 41, 95), (40, 8, 4))
     m.box("metal_dark", (0, 40, 23), (44, 14, 42))
-    m.box("metal_dark", (0, -6, 91), (50, 61, 5))
+    # Slatted overhead guard, hydraulic lift, control column and headlamps.
+    for x in (-21, -7, 7, 21):
+        m.box("metal_dark", (x, -6, 91), (5, 61, 4))
+    for y in (-35, 23):
+        m.box("metal_dark", (0, y, 91), (49, 4, 5))
+    for x in (-11, 11):
+        m.tube("steel", (x, 40, 60), 1.8, 71, n=6)
+    for x in (-20, 20):
+        m.box("metal_yellow", (x, 34, 88), (9, 8, 7))
+        m.box("white", (x, 38, 88), (7, 2, 5))
+    m.box("metal_dark", (-7, 21, 47), (4, 4, 23), offset=(0, -5))
+    m.tube("rubber", (-7, 16, 59), 8, 2, n=8)
+    m.box("metal_yellow", (0, 38, 53), (38, 6, 4))
+    m.box("metal_yellow", (0, 38, 78), (38, 6, 4))
+
+
+def trim():
+    # Background palm on the narrow north verge by the wall of the east sheds.
+    yield "trim/tree_palm_dust01.mdl", (950, -1579, -168, 0, 0, 0), 0, 0, (255, 255, 255)
+    # Trim seated on the brushwork of the street-side shed and cistern.
+    yield "trim/plank_shed.mdl", (-1364, -2814, -305, 0, 0, 0), 0, 0, (255, 255, 255)
+    yield "trim/tank_pipe.mdl", (-1156, -2623, 42, 0, 0, 0), 0, 0, (255, 255, 255)
+    # These window reveals are BSP openings in the green building at the bus
+    # stop. Restore the inset frames in model space without glazing through
+    # a line of fire. Centers and spans come from the edges of those faces.
+    yield "trim/yard_door.mdl", (-1780, -1807, -298, 0, 0, 0), 0, 0, (255, 255, 255)
+    for x, y, yaw, span in [(-1419, -2618, 180, 48), (-1342, -2690, 270, 80),
+                            (-1239, -2690, 270, 80), (-1131, -2690, 270, 48)]:
+        yield f"trim/court_frame_{span}.mdl", (x, y, -66.5, 0, yaw, 0), 0, 0, (255, 255, 255)
+
+
+def frame(m, width, height, material="metal_dark", barred=False):
+    for sign in (-1, 1):
+        m.box(material, (0, sign*(width/2-1), 0), (4, 3, height))
+        m.box(material, (0, 0, sign*(height/2-1)), (4, width, 3))
+    if barred:
+        for y in range(-width//2+10, width//2-1, 10):
+            m.box(material, (0, y, 0), (1, 1.1, height-2))
+        for z in (-height*.22, height*.22):
+            m.box(material, (0, 0, z), (1.5, width, 1.3))
+
+
+def pallet_stack(m):
+    # Open stringers under alternating, scuffed boards. Keep a continuous
+    # bearing face on the lowest pallet so the feet still sit on the forks.
+    for i in range(6):
+        x, y = (0, 0) if i == 0 else ((i*3 % 7)-3, (i*5 % 6)-3)
+        z = i*9
+        for dx in (-24, 0, 24):
+            m.box("wood_dark", (x+dx, y, z+4), (6, 53, 6))
+        for dy in (-21, 0, 21):
+            m.box("wood", (x, y+dy, z+1), (61, 9, 2))
+        for j, dy in enumerate(range(-23, 24, 9)):
+            m.box("wood" if j%3 else "wood_dark", (x, y+dy, z+8), (63, 8, 2))
+    m.cover((0, 0, 27), (60, 52, 54))
+
+
+def streetlight(m):
+    m.box("concrete", (0, 0, 12), (27, 27, 28), top=(20, 20))
+    m.box("concrete", (0, 0, 1), (31, 31, 4))
+    m.tube("steel", (0, 0, 252), 5.4, 468, n=10, top=4)
+    for z in (27, 466, 485):
+        m.tube("metal_dark", (0, 0, z), 6.2, 2, n=8)
+    # Shear the arm along its length to keep the cross section constant.
+    start = len(m.meshes)
+    m.tube("steel", (-28, 0, 473), 2.6, 60, axis=0, n=8)
+    for _, vertices, _ in m.meshes[start:]:
+        vertices[:, 2] -= (vertices[:, 0]+28)*.28
+    m.tube("steel", (-71, 0, 481), 2.6, 32, axis=0, n=8)
+    m.tube("steel", (-86, 0, 478), 3.1, 8, n=8)
+    m.box("metal_dark", (-86, 0, 474), (29, 16, 6), top=(21, 11))
+    m.tube("metal_white", (-87, 0, 468), 6, 7, n=10, top=10)
+    m.cover((0, 0, 146), (8, 8, 292))
+
+
+def shed(m):
+    # Original plan is 194 x 124 in. Set the planks proud of the
+    # existing wood, with bands at the sill, eaves and around the doorway.
+    for i in range(12):
+        paint = "wood_dark" if i%4 else "wood"
+        m.box(paint, (-1, 5+i*10.35, 60), (2, 9.6, 119))
+    for i in range(19):
+        m.box("wood_dark", (5+i*10.2, -1, 60), (9.6, 2, 119))
+    for z in (5, 116):
+        m.box("wood_dark", (-2, 62, z), (3, 126, 8))
+        m.box("wood_dark", (97, -2, z), (196, 3, 8))
+    for y in (1, 39, 94, 122):
+        m.box("metal_dark", (-3, y, 60), (3, 4, 119))
+    for z in (14, 89):
+        m.box("wood", (-4, 66, z), (2, 51, 5))
+    m.box("wood", (-4, 43, 51), (2, 5, 73), offset=(0, 46))
+    m.box("steel", (-5, 88, 54), (3, 2, 10))
+    m.box("siding", (97, 60, 122), (210, 132, 2))
+    for y in range(-5, 127, 6):
+        m.box("metal_rust", (97, y, 123), (210, 1.8, 2), top=(210, 1))
+
+
+def ac_unit(m):
+    # Exterior casing, grated fan opening, condensate drain and mounting feet.
+    m.box("metal_white", (0, 0, 0), (25, 48, 30))
+    m.box("metal_dark", (12, -5, 0), (2, 33, 25))
+    for y in (-18, 18):
+        m.box("metal_dark", (0, y, -16), (28, 2, 2))
+        m.box("steel", (-10, y, -20), (2, 2, 13))
+    for z in range(-10, 11, 3):
+        m.quad("steel", [(13, -21, z+1), (15, -21, z-1), (15, 11, z-1), (13, 11, z+1)])
+    m.box("steel", (13, 17, 0), (2, 10, 25))
+    m.box("metal_dark", (14, 17, 7), (1, 6, 2))
 
 
 def replacement(model, name):
-    if name.startswith('telephone_'):
+    if name == 'yard_door':
+        # Recess the door leaf against the inside wall so the opening
+        # remains usable and the stairs stay visible from the courtyard.
+        for x in (-26, 26):
+            model.box('metal_white', (x, 2, 54), (3, 10, 108))
+        model.box('metal_white', (0, 2, 107), (55, 10, 3))
+        model.box('metal_olive', (24, 30, 53), (3, 51, 106))
+        model.box('steel', (22, 50, 44), (3, 8, 2))
+    elif name == 'plank_shed':
+        shed(model)
+    elif name == 'tank_pipe':
+        model.tube("steel", (-53, 0, 39), 1.8, 94, n=6)
+        model.tube("metal_dark", (-50, 0, 85), 2.3, 12, axis=0, n=6)
+        for z in (0, 43, 75):
+            model.tube("metal_rust", (-53, 0, z), 2.5, 3, n=6)
+            model.box("metal_dark", (-50, 0, z), (9, 4, 3))
+        for y in (-34, 34):
+            model.box("wood_dark", (-45, y, -25), (4, 4, 50), offset=(85, 0))
+    elif name == 'bomb_sign_a':
+        # A damaged, leaning street panel backed against the dumpster.
+        model.box("metal_dark", (10, 0, 20), (2, 44, 40), offset=(-16, 0))
+        model.box("metal_red", (7.3, 0, 20), (1.4, 37, 33), offset=(-13.2, 0))
+        for y in (-21, 21):
+            model.box("steel", (11, y, 20), (3, 2, 40), offset=(-16, 0))
+            model.box("steel", (-20, y, 20), (3, 2, 40), offset=(15, 0))
+    elif name.startswith('court_frame_'):
+        width = int(name.rsplit('_', 1)[1])
+        frame(model, width, 81, "metal_dark", width == 80)
+        model.box("metal_dark", (0, 0, -40), (8, width+3, 3))
+    elif name == 'italy_interior_doorframe':
+        # The original prop is pivoted at the center of the threshold.
+        for y in (-31, 31):
+            model.box("wood_dark", (0, y, 56), (12, 4, 112))
+        model.box("wood_dark", (0, 0, 111), (12, 66, 5))
+    elif name in ('electrical_box01', 'electrical_box02'):
+        # Recessed fuse panels facing out from the plaster.
+        model.box('metal_dark', (2, 0, 0), (8, 20, 26))
+        model.box('steel', (6, 0, 0), (2, 18, 24))
+        for y in (-6, 6):
+            model.box('metal_dark', (2, y, -24), (2, 2, 24))
+        model.box('metal_dark', (7, 6, 0), (2, 2, 6))
+    elif name == 'italy_window_bars':
+        frame(model, 40, 77, barred=True)
+    elif name == 'pallet_stack01':
+        pallet_stack(model)
+    elif name == 'acunit02':
+        ac_unit(model)
+    elif name.startswith('telephone_'):
         power(model, name)
     elif name.startswith('corrugated_panel_'):
         # Overlapping 64-inch sheets are both a canopy and a walkable roof.
@@ -105,10 +259,13 @@ def replacement(model, name):
         model.tube('glass', (14, 0, -3), 8, 1, axis=0, n=10)
         model.cover((0, 0, 0), (26, 27, 44))
     elif name == 'air_conditioner001':
-        model.box('metal_white', (0, 0, 0), (36, 28, 23))
-        model.box('metal_dark', (0, 14, 0), (32, 2, 19))
-        for z in (-6, 0, 6):
-            model.box('steel', (0, 16, z), (33, 3, 1))
+        model.box('metal_white', (0, 0, 0), (36, 28, 25))
+        model.box('metal_dark', (0, 14, 0), (30, 2, 21))
+        for z in range(-9, 10, 3):
+            model.quad('steel', [(-15, 16, z-1), (-15, 15, z+1),
+                                 (15, 15, z+1), (15, 16, z-1)])
+        for x in (-13, 13):
+            model.box('metal_dark', (x, 0, -13), (2, 28, 2))
     elif name.startswith(('fridge002', 'refrigerator')):
         model.box('metal_white', (0, 0, 37), (28, 37, 74))
         model.box('steel', (14, 0, 53), (2, 36, 2))
@@ -145,13 +302,7 @@ def replacement(model, name):
             model.box('glass', (9, y, 28), (1, 15, 18))
         model.cover((0, 0, 21), (17, 59, 42))
     elif name == 'streetlight001':
-        model.box('concrete', (0, 0, 12), (26, 26, 28), top=(20, 20))
-        model.tube('steel', (0, 0, 154), 4, 276, n=8, top=3)
-        model.box('steel', (0, 0, 282), (4, 4, 24), offset=(-48, 0))
-        model.box('steel', (-84, 0, 290), (4, 4, 10), offset=(36, 0))
-        model.box('metal_dark', (-85, 0, 285), (29, 14, 5))
-        model.box('white', (-85, 0, 281), (20, 12, 4))
-        model.cover((0, 0, 146), (8, 8, 292))
+        streetlight(model)
     elif name == 'firehydrant':
         model.tube('metal_red', (0, 0, 16), 7, 32)
         model.tube('metal_red', (0, 0, 22), 5, 22, axis=1)
@@ -176,7 +327,11 @@ def replacement(model, name):
 def offset(name, origin):
     # Align floor-standing props at their authored pivots before the
     # assembly pass, so a nearby wall cannot mask a gap under the feet.
-    if name == 'furnituretable001a_static':
+    if name == 'pallet_stack01' and round(origin[2]) == -295:
+        # The lower boards on the forklift are pierced by the forks.
+        # Seat the pallet on the paving, preserving its fitted collision.
+        origin[2] = -298
+    elif name == 'furnituretable001a_static':
         origin[2] -= 18
     elif name == 'shelves':
         origin[2] -= 93

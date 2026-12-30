@@ -11,7 +11,7 @@ if (compare && !process.argv[3]) throw Error('Supply the previous project root a
 const cameras = {
   killhouse: [[0, 13.9, -38.9], [0, -2, -5], 75],
   rust: [[-18.2, 2.13, 21.85], [-7, 1.5, 17.35], 61],
-  favela: [[-44, 6, 39], [-34, 3.9, 19], 65],
+  favela: [[-43.146, 5.886, 38.575], [-32.985, 4.12, 21.439], 64.845],
   crash: [[-18, 8, 3], [-5, 5.8, -3], 60],
 };
 const browser = await chromium.launch({ executablePath: process.env.GH_CHROME_PATH, args: ['--enable-unsafe-swiftshader'] });

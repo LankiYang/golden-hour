@@ -67,6 +67,10 @@ def _clip(poly):
     return poly
 
 
+# Four street markings share one transparent draw and a mip-safe margin.
+_STREET = {"cross": (0, 0), "crosswalk": (1, 0), "paper": (0, 1), "litter": (1, 1)}
+
+
 def overlays(bsp):
     result = []
     for entry in _OVERLAY.iter_unpack(bsp.lump(45)):
@@ -75,6 +79,10 @@ def overlays(bsp):
         if bsp.id == "favela":
             if name in _FAVELA_OVERLAYS:
                 kind = name
+            elif name.startswith(("decals/trash", "overlays/trash")):
+                kind = "paper" if name == "decals/trash01" else "litter"
+            elif name == "de_train/train_dirt_decal_01":
+                kind = "grime"
             elif name == "decals/bombsite_letter_a":
                 kind = "plain_a"
             elif name == "concrete/roadcrosswalk_overlay_2":
@@ -104,6 +112,12 @@ def overlays(bsp):
         lift = .09 if kind in ("grime", "skirting") else .22
         pieces = []
         for face in entry[3:3 + count]:
+            if kind in ("paper", "litter"):
+                # Keep the paper atlas on paving. Grass uses much larger
+                # patches, and a displaced face is not at its parent height.
+                surface = bsp.faces[face]
+                if surface[6] >= 0 or "grass" in bsp.materials[bsp.texinfo[surface[5]][17]]:
+                    continue
             xyz = bsp.polygon(face)
             relative = xyz - origin
             # Some graffiti origins sit well off an angled facade. A single
@@ -125,7 +139,13 @@ def overlays(bsp):
         if pieces:
             points = np.concatenate(pieces)
             xyz = bsp.to_world(points[:, :3] + lift * normal)
-            result.append((kind, xyz, uv0 + points[:, 3:] * (uv1 - uv0)))
+            uv = uv0 + points[:, 3:] * (uv1 - uv0)
+            if bsp.id == "favela" and kind in _STREET:
+                if kind in ("paper", "litter") and crc32(origin.tobytes()) & 1:
+                    uv[:, 0] = 1 - uv[:, 0]
+                uv = (np.asarray(_STREET[kind]) + np.clip(uv, 0, 1)) / 2
+                kind = "street"
+            result.append((kind, xyz, uv))
     return result
 
 
@@ -164,9 +184,49 @@ def _ladder(image):
         draw.line(path, fill=white, width=8, joint="curve")
 
 
+def _papers(seed):
+    """Fragments of flyers, newsprint and packaging at BSP rubbish patches."""
+    rng = np.random.default_rng(seed)
+    image = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(image)
+    inks = ("#51473a", "#944d38", "#817252", "#56707b")
+    for _ in range(32 if seed == 1 else 48):
+        x, y = rng.uniform(30, 226, 2)
+        w = rng.uniform(3, 21) if rng.uniform() < .55 else rng.uniform(1, 7)
+        h = w*rng.uniform(.36, 1.35)
+        angle = rng.uniform(-np.pi, np.pi)
+        u = np.array([np.sin(angle), np.cos(angle)])*w
+        v = np.array([-np.cos(angle), np.sin(angle)])*h
+        def at(a, b):
+            return tuple((x, y) + a*u + b*v)
+        corners = [at(-.45, -.5), at(.52, -.49), at(.47, .34), at(.3, .53), at(-.5, .39)]
+        draw.polygon([(a+1, b+2) for a, b in corners], fill=(50, 37, 26, 129))
+        draw.polygon(corners, fill=rng.choice(("#ebe8d9", "#bba57c", "#d6d2bf", "#f2f0ed")))
+        if w > 10:
+            ink = rng.choice(inks)
+            draw.line([at(-.38, -.33), at(.41, -.33)], fill=ink, width=2)
+            for t in (-.1, .08, .26):
+                draw.line([at(-.36, t), at(.21, t)], fill="#9d998b")
+            draw.polygon([at(.14, .5), at(.42, .22), at(.32, .5)], fill="white")
+    return image
+
+
+def _street():
+    image = Image.new("RGBA", (512, 512))
+    for kind, (x, y) in _STREET.items():
+        if kind in ("paper", "litter"):
+            tile = _papers(1 if kind == "paper" else 2)
+        else:
+            tile = decal_texture("spray_x" if kind == "cross" else kind)
+        image.paste(tile, (256*x, 256*y))
+    return image
+
+
 def decal_texture(kind):
     """RGBA texture for a projected overlay or a sign attached to a prop."""
     rng = np.random.default_rng(crc32(kind.encode()))
+    if kind == "street":
+        return _street()
     if kind == "ladder":
         sign = Image.new("RGBA", (256, 256))
         _ladder(sign)
@@ -183,19 +243,38 @@ def decal_texture(kind):
     x, y = (x + .5) / width, (y + .5) / height
     grain = rng.standard_normal(x.shape, dtype="f")
     wear = noise(16) * .55 + noise(56) * .7 + grain * .6
-    if kind == "crosswalk":
+    if kind == "spray_x":
+        # Two quick, tapering passes and an uneven circle leaking paint.
+        color = (176, 18, 13)
+        a, b = x-.5, y-.5
+        angle = np.arctan2(b, a)
+        radius = np.hypot(a, b) + .006*noise(6) + .006*np.sin(5*angle)
+        ring = .031 + .01*np.sin(3*angle) - np.abs(radius-.384)
+        x1 = np.minimum(.047-np.abs(a+b+.014*np.cos(9*b)), .256-np.abs(b-.03))
+        x2 = np.minimum(.045-np.abs(a-b-.012*np.sin(13*b)), .253-np.abs(a+.01))
+        body = np.maximum.reduce((ring, x1, x2)) + .003*wear
+        for cx, cy, w, h in ((.34, .29, .013, .029), (-.31, -.33, .021, .013),
+                             (.24, -.32, .014, .061), (.15, .38, .012, .053)):
+            body = np.maximum(body, w-np.hypot(a-cx, (b-cy)*w/h))
+        alpha = np.clip(.59 + 92*body, 0, 1)*np.clip(227 + 35*wear, 0, 255)
+        alpha *= np.where(wear < -1.64, .23, 1)
+        alpha = np.maximum(alpha, 154*(body > -.044)*(grain > 1.4))
+    elif kind == "crosswalk":
         # Two road overlays face each other at the bus stop, each with four
         # bars and a clear border so they meet without overlapping.
-        color = (235, 231, 213)
-        bars = (np.abs((x * 5 + .5) % 1 - .5) < .26) & (np.abs(x - .5) < .39)
-        alpha = np.clip(205 + wear * 45 + noise(21) * 27, 0, 246)
-        alpha *= bars & (np.abs(y - .5) < .32) & (wear > -1.56)
+        color = (251, 248, 231)
+        bars = (np.abs((x * 5 + .5) % 1 - .5) < .31) & (np.abs(x - .5) < .39)
+        alpha = np.clip(241 + wear * 34 + noise(21) * 22, 0, 255)
+        alpha *= bars & (np.abs(y - .5) < .404) & (wear > -1.56)
     elif kind == "exposed_brick":
         # Keep the masonry visible through ragged, pale-edged plaster chips.
         bricks, _ = texture("brick")
-        radius = np.hypot((x - .5) * 2.9, (y - .51) * 3.25)
-        edge = radius + .12 * noise(6) + .052 * noise(17) + .027 * wear
-        image = Image.blend(bricks, Image.new("RGB", bricks.size, (191, 179, 154)), .53)
+        radius = np.hypot((x - .5) * 3.65, (y - .53) * 3.05)
+        edge = radius + .16 * noise(6) + .09 * noise(17) + .044 * wear
+        # The exposed masonry retains mortar and a crumbling lime rim.
+        rgb = np.array(bricks, dtype="f")*.72 + np.array([56, 63, 63])
+        rgb += (wear*9 + 31*(edge > .87) - 24*(edge > .97))[..., None]
+        image = Image.fromarray(np.clip(rgb, 0, 255).astype("uint8"))
         image.putalpha(Image.fromarray(np.clip((1 - edge) * 2400, 0, 255).astype("uint8")))
         return image
     elif kind in ("grime", "skirting"):

@@ -37,7 +37,11 @@ class LightAtlas:
             raw = np.frombuffer(light, 'u1', count=w*h*4, offset=self.faces[i][12]).reshape(-1, 4)
             rgb = raw[:, :3] * np.exp2(raw[:, 3:].view('i1').astype('f'))
             intensity = rgb.mean(axis=1)
-            if interior:
+            if bsp.id == 'favela':
+                # Preserve diffuse light in shaded interiors while keeping the
+                # authored 300–550 luxel range on the sunlit terraces distinct.
+                exposure = .32 + .68 * np.minimum(1, (intensity / 475)**.58)
+            elif interior:
                 exposure = .09 + .91 * np.minimum(1, (intensity / 114)**.86)
             else:
                 exposure = .37 + .63 * np.minimum(1, (intensity / 204)**.55)
@@ -93,7 +97,7 @@ class LightAtlas:
 
 # Keep the shadow direction consistent with the one exported directional light.
 SUN = {"killhouse": [-40, 140, 53], "rust": [35, 111, 144], "crash": [-109, 132, -72],
-       "favela": [60, 132, 118]}
+       "favela": [94, 132, -115]}
 
 
 def sun_direction(name):
@@ -137,6 +141,9 @@ def shade_faces(atlas, scene, faces, sun, name):
         # The long roof apertures throw soft shafts across the training floor.
         ambient = .79
         sunlight = .48 * direct
+    elif name == "favela":
+        ambient = .84
+        sunlight = .29 * direct
     else:
         ambient = .68
         sunlight = .50 * direct
@@ -182,7 +189,7 @@ def contact_shadows(geometry, transparent, atlas, bsp):
         origin = np.ascontiguousarray(p + n*.035, dtype='f')
         darkness = occlusion(scene, origin, n, 40, 2.2)
         unlit = v[:, 8] == np.float32(.0015)
-        weight = np.where(unlit, .85, .18)
+        weight = np.where(unlit, .85, .36 if bsp.id == "favela" else .18)
         v[:, 5:8] *= (1 - weight * darkness)[:, None]
         if unlit.any():
             rays = np.broadcast_to(sun, (unlit.sum(), 3)).copy()

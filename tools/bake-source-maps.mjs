@@ -1,4 +1,5 @@
 // Offline import of the user-supplied team deathmatch maps.
+import { favelaSky } from './source_bsp/favela-sky.mjs';
 import { checkBudget } from './source_bsp/budget.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,50 +19,25 @@ const version = '1';
 const maps = {
   killhouse: { name: '训练仓库', radius: 44, fogColor: 'c6a579', fogDensity: .009 },
   rust: { name: '锈蚀地带', radius: 47, fogColor: 'd9bf95', fogDensity: .009 },
-  favela: { name: '贫民窟', radius: 91, fogColor: 'adc4c6', fogDensity: .0088,
+  favela: { name: '贫民窟', radius: 82, fogColor: '9bafb1', fogDensity: .0164,
     credits: 'Favela community map by Virtuel. Special thanks to Skill (from maps/de_mw2_favela.txt).' },
   crash: { name: '坠机之地', radius: 84, fogColor: 'dfc79d', fogDensity: .0075 },
 };
 
 installCanvasEnvironment();
 
-// Distant, hazy mountain ridges behind the playable rooftops. Bake the
-// silhouette into the existing sky canvas, keeping a continuous longitude seam.
-function coastalHorizon(canvas) {
-  const { width, height } = canvas;
-  const ctx = canvas.getContext('2d');
-  const haze = ctx.createLinearGradient(0, 0, 0, height / 2);
-  haze.addColorStop(0, 'rgba(109, 156, 169, .28)');
-  haze.addColorStop(.78, 'rgba(178, 205, 204, .39)');
-  haze.addColorStop(1, 'rgba(204, 217, 210, .77)');
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, 0, width, height);
-  for (const [phase, baseline, tint] of [[0, .443, '#b1c5c6'], [1.7, .476, '#9bafb2']]) {
-    const slope = ctx.createLinearGradient(0, height*.39, 0, height*.54);
-    slope.addColorStop(0, tint);
-    slope.addColorStop(1, '#c2cbc6');
-    ctx.fillStyle = slope;
-    ctx.beginPath();
-    ctx.moveTo(0, height);
-    for (let x = 0; x <= width; x++) {
-      const a = 2*Math.PI*x/width + phase;
-      const ridge = .022*Math.sin(5*a) + .012*Math.sin(12*a) + .008*Math.cos(27*a)
-        + .003*Math.sin(69*a) + .0018*Math.cos(173*a);
-      ctx.lineTo(x, height*(baseline + ridge));
-    }
-    ctx.lineTo(width, height);
-    ctx.fill();
-  }
-}
-
 function lightScene(scene, { radius }, halos, sun) {
+  const hillside = scene.name === 'favela';
   const indoors = scene.name === 'killhouse';
   scene.userData.ghEnvironment = indoors ? 'indoor' : 'outdoor';
-  scene.userData.ghHemisphere = {
+  scene.userData.ghHemisphere = hillside ? {
+    sky: [.81, .91, 1], ground: [.88, .76, .63], intensity: 2.42,
+  } : {
     sky: indoors ? [1, .86, .66] : [.64, .79, 1],
     ground: indoors ? [.68, .55, .42] : [.78, .63, .50], intensity: indoors ? 2.38 : 1.46,
   };
-  const key = new THREE.DirectionalLight(indoors ? 0xffe7be : 0xffebcb, indoors ? .65 : 3.88);
+  const key = hillside ? new THREE.DirectionalLight(0xfff0d9, 5.73)
+    : new THREE.DirectionalLight(indoors ? 0xffe7be : 0xffebcb, indoors ? .65 : 3.88);
   key.name = scene.name + '-sun';
   key.position.set(...sun);
   key.lookAt(0, 0, 0);
@@ -69,11 +45,10 @@ function lightScene(scene, { radius }, halos, sun) {
   key.target.position.set(0, 0, -1);
   key.userData.ghRender = { castShadow: true };
   key.userData.ghLight = {
-    shadow: { bias: -.00045, normalBias: .075, radius: 1.5 },
+    shadow: hillside ? { bias: -.00022, normalBias: .05, radius: 1.4 } : { bias: -.00045, normalBias: .075, radius: 1.5 },
     shadowCamera: { left: -radius, right: radius, top: radius, bottom: -radius, near: 20, far: 305 },
   };
-  const panorama = nuketownDaySky(sun);
-  if (scene.name === 'favela') coastalHorizon(panorama);
+  const panorama = hillside ? favelaSky() : nuketownDaySky(sun);
   if (scene.name === 'rust' || indoors) {
     const ctx = panorama.getContext('2d');
     ctx.fillStyle = indoors ? 'rgba(239, 221, 186, .61)' : 'rgba(176, 159, 124, .39)';
@@ -125,7 +100,7 @@ function finish(key) {
   return { roughness: .85 };
 }
 
-async function loadBatch(dir, { id, key, mode }, aoMap) {
+async function loadBatch(dir, { id, key, mode }, aoMap, mapId) {
   const data = file => fs.readFile(path.join(dir, id + '.' + file));
   const [vertices, indices, pixels] = await Promise.all([data('vertices'), data('indices'), data('png')]);
   const image = await loadImage(pixels);
@@ -167,7 +142,12 @@ async function loadBatch(dir, { id, key, mode }, aoMap) {
   const floor = key === 'gh/floor_warm' && geometry.attributes.normal.array.every((v, i) => i%3 !== 1 || v > .999);
   const ground = floor || key === 'gh/sand' || key === 'gh/dirt';
   mesh.userData.ghRender = { castShadow: !material.transparent && !floor, receiveShadow: true };
-  if (ground) mesh.userData.ghRender.renderOrder = 1;
+  if (ground || (mapId === 'favela' && ['gh/grass', 'gh/asphalt'].includes(key))) {
+    mesh.userData.ghRender.renderOrder = 1;
+  }
+  // Draw alpha-tested leaves and fences after the opaque buildings. Fragments
+  // hidden by a roof or facade can fail the depth test before shading.
+  if (mapId === 'favela' && mode === 'MASK') mesh.userData.ghRender.renderOrder = 2;
   return mesh;
 }
 
@@ -185,7 +165,7 @@ async function exportMap(input, dir) {
   atlas.channel = 1;
   atlas.flipY = false;
   atlas.minFilter = THREE.LinearFilter;
-  for (const batch of batches) scene.add(await loadBatch(dir, batch, atlas));
+  for (const batch of batches) scene.add(await loadBatch(dir, batch, atlas, id));
   lightScene(scene, maps[id], halos, sun);
   const raw = Buffer.from(await new GLTFExporter().parseAsync(scene, { binary: true }));
   const opaqueImages = new Set(batches.filter(b => b.mode === 'OPAQUE').map(b => b.key));
