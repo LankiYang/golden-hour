@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import * as THREE from 'three';
 import { Box3, Group, Vector3 } from 'three';
-import { installCombatModels, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
+import { installCombatModels, preloadDefaultWeapon, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 
 function customAsset(rootName, attachName) {
   const scene = new Group(), factory = new Group(); factory.name = rootName; scene.add(factory);
@@ -25,12 +25,21 @@ test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon mod
     'scar.glb': () => customAsset('SCAR_H', 'SCAR-H attachments'),
     'mk14.glb': () => customAsset('MK14_EBR', 'Mk14 EBR attachments'),
   };
-  installCombatModels(GH, {
-    load: async name => {
-      requested.push(name);
-      return byFile[name] ? byFile[name]() : { scene: { getObjectByName: () => part } };
-    },
+  GH.debug.ctx = { settings: { primary: 'ar' } };
+  let resume;
+  const otherModels = new Promise(resolve => { resume = resolve; });
+  const load = preloadDefaultWeapon(async name => {
+    requested.push(name);
+    if (name !== 'hotel-carbine.glb') await otherModels;
+    return byFile[name] ? byFile[name]() : { scene: { getObjectByName: () => part } };
   });
+  assert.deepEqual(requested, ['hotel-carbine.glb']);
+  const selected = installCombatModels(GH, { load });
+  // The selected primary is available without waiting for the other six.
+  assert.deepEqual(await selected, ['carbine', true]);
+  assert.ok(GH.lobbyCarbine);
+  assert.equal(GH.readyWorldModels.size, 0);
+  resume();
   assert.deepEqual(await GH.combatModels, {
     operator: true, carbine: true, m200: true, rpk: true, acr: true, vector: true, scar: true, mk14: true,
   });

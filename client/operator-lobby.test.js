@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lobbyLoadout } from './maps/operator-lobby.js';
+import * as T from 'three';
+import { frameOperator, lobbyLoadout } from './maps/operator-lobby.js';
 
 test('operator replaces placeholder and follows the saved build on return without rebuilding every frame', () => {
   const readyWorldModels = new Set();
@@ -40,4 +41,56 @@ test('operator replaces placeholder and follows the saved build on return withou
   sync(false);
   sync(true);
   assert.equal(created.length, 5);
+});
+
+test('the lobby clones the detailed factory carbine while retaining grips and custom builds', () => {
+  const stock = { camo: 'factory', stock: 'std', optic: 'reflex', muzzle: 'none', magazine: 'std', underbarrel: 'none' };
+  const menus = { _refreshMain() {} };
+  const botCtx = { worldGun(id, build) {
+    const root = new T.Group(), world = new T.Group(), grip = new T.Group();
+    world.name = 'world';
+    grip.name = 'grip';
+    root.add(world, grip);
+    return { root, build };
+  }};
+  const gh = { debug: { ctx: { settings: { primary: 'ar' }, hud: { menus }, botCtx } } };
+  const rig = { root: new T.Group(), setWeapon(id) {
+    this.gun = this.gunFactory(id);
+    this.root.add(this.gun.root);
+  }};
+  const sync = lobbyLoadout(gh, rig, () => stock);
+  sync(true);
+  assert.ok(rig.gun.root.getObjectByName('world'));
+  gh.lobbyCarbine = new T.Group();
+  gh.lobbyCarbine.name = 'detail';
+  sync(true);
+  assert.ok(rig.gun.root.getObjectByName('grip'));
+  assert.ok(rig.gun.root.getObjectByName('detail'));
+  assert.equal(gh.lobbyCarbine.parent, null);
+  assert.equal(rig.gun.root.getObjectByName('world'), undefined);
+  stock.underbarrel = 'vgrip';
+  menus._refreshMain();
+  sync(true);
+  assert.ok(rig.gun.root.getObjectByName('world'));
+  assert.equal(rig.gun.root.getObjectByName('detail'), undefined);
+});
+
+test('landscape frames the entire operator and portrait keeps the visor and rifle between panels', () => {
+  const camera = new T.PerspectiveCamera(31, 1, .05, 24);
+  const project = (x, y, z) => new T.Vector3(x, y, z).project(camera);
+  for (const [mode, aspect] of [['desktop', 16/9], ['wide', 844/390], ['wide', 4/3]]) {
+    frameOperator(camera, aspect, mode);
+    camera.updateMatrixWorld();
+    assert.ok(project(0, 1.82, .12).y < .8);
+    for (const foot of [-.235, .235]) {
+      const heel = project(foot, 0, .2);
+      assert.ok(heel.y > -.91 && heel.y < -.75);
+      assert.ok(heel.x > -.16 && heel.x < .33);
+    }
+  }
+  frameOperator(camera, 390/844, 'portrait');
+  camera.updateMatrixWorld();
+  assert.ok(project(0, 1.82, .12).y < .4);
+  assert.ok(project(.43, 1.06, .35).y > -.36);
+  assert.ok(project(-.48, 1.25, .3).x > -.9);
 });

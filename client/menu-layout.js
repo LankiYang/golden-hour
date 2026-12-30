@@ -54,6 +54,28 @@ export function installMenuLayout(win = window, doc = document) {
   return () => { events.abort(); if (pending) win.cancelAnimationFrame(pending); };
 }
 
+// The native HUD may show its unconfigured menu while the game is still
+// mounting. Keep it out of paint, hit testing and keyboard focus until the
+// application is ready, regardless of how quickly the renderer finishes.
+export async function presentInitialMenu(mount, doc = document) {
+  let result;
+  try {
+    result = await mount();
+  } catch (error) {
+    doc.getElementById("startup-error").hidden = false;
+    throw error;
+  }
+  const ui = doc.getElementById("ui");
+  ui.hidden = false;
+  doc.getElementById("startup").hidden = true;
+  // Restore the HUD's initial focus only on the active home page. The
+  // configured primary action can differ between local and Toy builds.
+  if (doc.activeElement === doc.body) {
+    ui.querySelector("#pg-main.on .primary[data-nav]:not([hidden]):enabled")?.focus({ preventScroll: true });
+  }
+  return result;
+}
+
 // Keep the native pages, data and actions. Only their presentation changes.
 export function installMenuPages(menus, doc = document, trainingMap = () => null) {
   const gunsmith = menus.pages.gunsmith;

@@ -36,7 +36,7 @@ COPY --chown=65532:65532 index.html i18n-zh.js ./
 COPY --chown=65532:65532 dist/game.js ./dist/
 COPY --chown=65532:65532 client ./client
 COPY --chown=65532:65532 assets/first-light.mp3 assets/armoury.json assets/grips.json assets/operators.bin \
-    assets/startup-pack.bin assets/hotel-wood-color.webp assets/hotel-wood-surface.webp ./assets/
+    assets/startup-pack.bin assets/hotel-wood-color.webp assets/hotel-wood-surface.webp assets/lobby-apron.webp ./assets/
 COPY --chown=65532:65532 assets/training/solo.bin assets/training/wasm_exec.js assets/training/GO-LICENSE.txt ./assets/training/
 COPY --from=content --chown=65532:65532 /src/release/ ./
 COPY --chown=65532:65532 docs/design/grayharbor/balance.json ./docs/design/grayharbor/

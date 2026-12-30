@@ -13,7 +13,7 @@ export const MAIN_CARD_META = Object.freeze({
   online: Object.freeze({
     tag: "ONLINE · 5V5",
     cta: "部署行动 ▸",
-    art: "./client/maps/previews/terminal.webp",
+    art: new URL("../maps/previews/terminal.webp", import.meta.url).href,
     tone: "hero",
     subtitle: "快速加入 · 创建房间",
     live: true,
@@ -21,7 +21,7 @@ export const MAIN_CARD_META = Object.freeze({
   training: Object.freeze({
     tag: "OFFLINE · TRAINING",
     cta: "选择战区 ▸",
-    art: "./client/maps/previews/hotel.webp",
+    art: new URL("../maps/previews/hotel.webp", import.meta.url).href,
     tone: "mode",
     subtitle: "自由选图 · 人机战术演练",
   }),
@@ -42,6 +42,19 @@ export const MAIN_CARD_META = Object.freeze({
     tone: "utility",
   }),
 });
+
+// CSS backgrounds on hidden controls otherwise start loading at reveal.
+export function preloadLobbyCards(doc = document) {
+  for (const { art } of Object.values(MAIN_CARD_META)) {
+    if (!art) continue;
+    const link = doc.createElement("link");
+    link.rel = "preload";
+    link.as = "image";
+    link.fetchPriority = "low";
+    link.href = art;
+    doc.head.append(link);
+  }
+}
 
 export function enhanceMainCard(button, doc = button?.ownerDocument ?? globalThis.document) {
   if (!button || button.dataset?.mwEnhanced === "1") return button;

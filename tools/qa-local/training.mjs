@@ -1,7 +1,7 @@
 // Exercise the real offline worker and menu in one browser across map changes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { configureGraphics, readRoomDiagnostics } from './browser.mjs';
+import { waitForMenu, configureGraphics, readRoomDiagnostics } from './browser.mjs';
 
 const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 const base = 'http://127.0.0.1:18095';
@@ -95,7 +95,7 @@ try {
   await page.addInitScript(configureGraphics);
   await page.addInitScript(observeTraining);
   await page.goto(base);
-  await page.waitForFunction(() => globalThis.GH?.ready && document.querySelector('#training-map'), null, { timeout: 90000 });
+  await waitForMenu(page, '#training-map');
   await page.locator('#pg-main [data-act=training]').click();
   for (const map of maps) await play(map);
   assert.deepEqual(report.errors, []);

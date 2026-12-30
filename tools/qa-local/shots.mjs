@@ -1,5 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
-import { configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
+import { waitForMenu, configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import assert from 'node:assert/strict';
 const browser = await chromium.launch({headless:true, ...(process.env.GH_CHROME_PATH ? {executablePath:process.env.GH_CHROME_PATH} : {}), args:['--host-resolver-rules=MAP www.bilibilitoy.com 127.0.0.1','--ignore-certificate-errors','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
@@ -36,7 +36,7 @@ async function open(label, rtc){
   }
  },{label,rtc});
  await page.goto(base+(rtc?'/?transport=webrtc':'/'),{waitUntil:'domcontentloaded',referer:'https://www.bilibili.com/toy/golden-hour/index.html'});
- await page.waitForFunction(()=>window.GH?.ready&&document.querySelector('#online-map'),null,{timeout:65000});
+ await waitForMenu(page,'#online-map',65000);
  await page.evaluate(()=>{
   GH.debug.gfx.setQuality('low');
   for(const key of ['hmBody','hmHead','hmKill']){

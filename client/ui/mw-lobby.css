@@ -20,9 +20,14 @@
    Compact / Mobile MWII Hardcore Bottom-Card Lobby (Portrait + Landscape + Tablet)
    Synchronized 3-zone architecture: Top Command Bar + Open 3D Stage + 3-Card Dock.
    ========================================================================== */
+/* Show a complete, interactive lobby on the first frame. The native HUD
+   normally staggers these entries after it removes its loading screen. */
+#ui #pg-main.mw-lobby.on :is(.nv, #loadcard, .lockup, #pcard) {
+  animation: none;
+}
 body.compact-menu #ui:has(#pg-main.mw-lobby.on) #ui-scrim {
   background:
-    linear-gradient(180deg, rgba(8, 7, 6, .84) 0%, rgba(8, 7, 6, .22) 24%, rgba(8, 7, 6, .08) 50%, rgba(8, 7, 6, .92) 84%, rgba(6, 5, 4, .98) 100%);
+    linear-gradient(180deg, #060c18d6, transparent 28%, transparent 69%, #03081188 100%);
 }
 body.compact-menu #ui #pg-main.mw-lobby {
   display: grid;
@@ -149,7 +154,7 @@ body.compact-menu #ui #pg-main.mw-lobby #pcard {
   grid-template-columns: minmax(0, 1fr) minmax(92px, .58fr);
   gap: 6px 10px;
   padding: 9px 11px;
-  background: linear-gradient(155deg, rgba(20, 17, 15, .95), rgba(11, 9, 8, .92));
+  background: linear-gradient(155deg, #101b26de, #081019d4);
   border: 1px solid rgba(255, 255, 255, .14);
   border-top: 2px solid var(--mw-accent);
   clip-path: none;
@@ -381,7 +386,7 @@ body.compact-menu #ui #pg-main.mw-lobby #loadcard {
     radial-gradient(ellipse 75% 65% at 32% 48%, rgba(var(--mw-accent-rgb), .12), transparent 70%),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, .024) 0 1px, transparent 1px 20px),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, .024) 0 1px, transparent 1px 20px),
-    linear-gradient(168deg, rgba(24, 20, 18, .94), rgba(11, 9, 8, .97));
+    linear-gradient(168deg, #102030e8, #070e16eb);
   border: 1px solid rgba(255, 255, 255, .18);
   border-top: 2px solid rgba(255, 255, 255, .36);
   border-left: 1px solid rgba(255, 255, 255, .18);
@@ -480,8 +485,11 @@ body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-mastery-she
   max-height: calc(var(--menu-height, 100dvh) - var(--gh-safe-top, 0px) - var(--gh-safe-bottom, 0px) - 110px);
 }
 body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-dock {
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.55fr);
+  gap: clamp(5px, 1vw, 10px);
+}
+body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby #loadcard {
+  grid-column: 4;
 }
 body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .vnav .nv.primary {
   grid-column: auto;
@@ -567,6 +575,65 @@ body.compact-menu[data-menu-layout="portrait"][data-menu-density="tight"] #ui #p
   height: 98px;
 }
 
+
+/* Keep controls clear of the operator on small phone and tablet displays. */
+@media (max-width: 884px) {
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby {
+    grid-template-columns: minmax(0,1fr) minmax(222px,39vw);
+  }
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-top-header {
+    max-width: 43vw;
+  }
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby #pcard {
+    grid-template-columns: minmax(0,1fr);
+  }
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .toy-profile {
+    grid-area: auto / 1;
+    border: 0;
+    padding: 0;
+  }
+  body.compact-menu #ui #pg-main.mw-lobby .mw-card-eyebrow {
+    font-size: 9px;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    padding: 3px 4px;
+  }
+  body.compact-menu #ui #pg-main.mw-lobby #lc-img {
+    width: clamp(36px,7vw,60px);
+  }
+  body.compact-menu #ui #pg-main.mw-lobby .lc-t b {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+}
+@media (max-height: 790px) {
+  body.compact-menu[data-menu-layout="portrait"] #ui #pg-main.mw-lobby :is(.pc-stats, .mode) {
+    display: none;
+  }
+}
+@media (max-height: 620px) {
+  body.compact-menu[data-menu-layout="portrait"] #ui #pg-main.mw-lobby .lockup {
+    height: auto;
+  }
+  body.compact-menu[data-menu-layout="portrait"] #ui #pg-main.mw-lobby :is(.kicker,.pc-xp) {
+    display: none;
+  }
+}
+@media (orientation: portrait) {
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .mw-dock {
+    grid-template-columns: minmax(0,1.1fr) minmax(0,1fr) minmax(0,2fr) minmax(0,1.38fr);
+  }
+}
+
+
+@media (max-width: 690px) and (orientation: landscape) {
+  body.compact-menu #ui #pg-main.mw-lobby #loadcard {
+    padding-inline: 7px;
+  }
+  body.compact-menu #ui #pg-main.mw-lobby .vnav .nv em {
+    display: none;
+  }
+}
 /* Mobile Online & Training Pages Synchronized Controls */
 body.compact-menu #ui #pg-online .mw-seg-field {
   grid-column: 1 / -1;
@@ -891,8 +958,8 @@ body:not(.compact-menu) #pg-training #training-start b {
      ========================================================================== */
   body:not(.compact-menu) #ui:has(#pg-main.mw-lobby.on) #ui-scrim {
     background:
-      linear-gradient(180deg, rgba(8, 7, 6, .82) 0%, rgba(8, 7, 6, .18) 20%, rgba(8, 7, 6, .06) 52%, rgba(8, 7, 6, .92) 90%, rgba(6, 5, 4, .98) 100%),
-      radial-gradient(ellipse 86% 68% at 50% 42%, transparent 56%, rgba(6, 5, 4, .52) 100%);
+      linear-gradient(180deg, #050b14cd, transparent 21%, transparent 79%, #03081122 91%, #030811b8),
+      radial-gradient(ellipse 76% 86% at 53% 52%, transparent 45%, #060e1c87 100%);
   }
 
   body:not(.compact-menu) #pg-main.mw-lobby .main-rail {
@@ -915,7 +982,7 @@ body:not(.compact-menu) #pg-training #training-start b {
   /* ---------------- Top Command Bar (Brand + Global Utility Nav) ---------------- */
   body:not(.compact-menu) #pg-main.mw-lobby .mw-top-header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 3.2rem;
     padding-right: 44rem;
   }
@@ -972,16 +1039,16 @@ body:not(.compact-menu) #pg-training #training-start b {
     flex-wrap: wrap;
   }
   body:not(.compact-menu) #pg-main.mw-lobby .mw-top-btn {
-    height: 3.6rem;
-    padding: 0 1.45rem;
+    height: max(36px, 4.4rem);
+    padding: 0 1.8rem;
     display: inline-flex;
     align-items: center;
     gap: .6rem;
-    background: rgba(14, 12, 11, .89);
+    background: #0a131ebd;
     border: 1px solid rgba(255, 255, 255, .14);
     border-bottom: .2rem solid transparent;
     color: rgba(242, 238, 234, .86);
-    font-size: var(--f1);
+    font-size: max(12px, var(--f1));
     font-weight: 600;
     letter-spacing: .16em;
     cursor: pointer;
@@ -1015,7 +1082,7 @@ body:not(.compact-menu) #pg-training #training-start b {
     z-index: 8;
   }
   body:not(.compact-menu) #pg-main.mw-lobby #pcard {
-    background: linear-gradient(155deg, rgba(20, 17, 15, .95), rgba(11, 9, 8, .92));
+    background: linear-gradient(155deg, #101b26de, #081019d4);
     border: 1px solid rgba(255, 255, 255, .14);
     border-top: .22rem solid var(--mw-accent);
     clip-path: none;
@@ -1127,7 +1194,8 @@ body:not(.compact-menu) #pg-training #training-start b {
   body:not(.compact-menu) #pg-main.mw-lobby .mw-dock {
     width: 100%;
     display: grid;
-    grid-template-columns: minmax(0, 2.7fr) minmax(0, 1.35fr);
+    grid-template-columns: minmax(0, 41%) minmax(0, 30%);
+    justify-content: space-between;
     gap: 1.4rem;
     align-items: stretch;
   }
@@ -1138,8 +1206,7 @@ body:not(.compact-menu) #pg-training #training-start b {
   }
   body:not(.compact-menu) #pg-main.mw-lobby .vnav {
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.36fr) minmax(0, 1fr);
     gap: 1.4rem;
     width: 100%;
     align-items: stretch;
@@ -1173,7 +1240,7 @@ body:not(.compact-menu) #pg-training #training-start b {
     transition: transform .18s var(--ease), border-color .16s, box-shadow .18s;
   }
   body:not(.compact-menu) #pg-main.mw-lobby .vnav .nv.primary {
-    grid-column: span 2;
+    grid-column: auto;
     border-color: var(--mw-accent-border);
     border-top: .28rem solid var(--mw-accent);
     box-shadow: 0 1.6rem 3.8rem rgba(0, 0, 0, .62), 0 0 2.4rem rgba(var(--mw-accent-rgb), .12);
@@ -1341,7 +1408,7 @@ body:not(.compact-menu) #pg-training #training-start b {
       radial-gradient(ellipse 75% 65% at 32% 48%, rgba(var(--mw-accent-rgb), .1), transparent 68%),
       repeating-linear-gradient(90deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 28px),
       repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 28px),
-      linear-gradient(168deg, rgba(24, 20, 18, .94), rgba(11, 9, 8, .97));
+      linear-gradient(168deg, #102030e8, #070e16eb);
     border: 1px solid rgba(255, 255, 255, .18);
     border-top: .24rem solid rgba(255, 255, 255, .36);
     border-left: 1px solid rgba(255, 255, 255, .18);
@@ -1421,13 +1488,6 @@ body:not(.compact-menu) #pg-training #training-start b {
     letter-spacing: .26em;
   }
 
-  @keyframes mw-card-rise {
-    from { opacity: 0; transform: translateY(1.4rem); }
-  }
-  body:not(.compact-menu) #pg-main.mw-lobby.on .nv,
-  body:not(.compact-menu) #pg-main.mw-lobby.on #loadcard {
-    animation: mw-card-rise .36s var(--ease) backwards;
-  }
 
   /* ==========================================================================
      Unified MWII Tactical Glass for Online / Training / Ranks / Unlock Pages

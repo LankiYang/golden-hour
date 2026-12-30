@@ -1,5 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
-import { configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
+import { waitForMenu, configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
 import { loadTrainingCatalog } from '../../client/maps/training-catalog.js';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import assert from 'node:assert/strict';
@@ -37,7 +37,7 @@ async function open(label,mobile=false) {
  },label);
  p.on('pageerror',e=>report.errors.push(e.stack));
  await p.goto(base+(mobile?'/?transport=webrtc':'/'),{referer:'https://www.bilibili.com/toy/golden-hour/index.html'});
- await p.waitForFunction(()=>globalThis.GH?.ready&&document.querySelector('#online-map'),null,{timeout:90000});
+ await waitForMenu(p);
  if(mobile)await p.evaluate(()=>GHInput.save({mode:'touch'}));
  await p.evaluate(()=>{GH.debug.gfx.setQuality('low');const hud=GH.debug.ctx.hud, end=hud.matchEnd;hud.matchEnd=function(...args){qa.end++;return end.apply(this,args);};});
  return p;

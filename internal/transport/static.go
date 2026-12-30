@@ -66,7 +66,7 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		return nil, err
 	}
 	publicAssets := []string{
-		"first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp",
+		"first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp", "lobby-apron.webp",
 	}
 	for _, model := range game.WeaponModelFiles() {
 		publicAssets = append(publicAssets, "models/"+model)

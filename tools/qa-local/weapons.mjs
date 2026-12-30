@@ -1,5 +1,5 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
-import { configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
+import { waitForMenu, configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
 const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import { rpkChallengeCatalog } from '../../client/rpk-challenges.js';
 import { ProgressLedger } from '../../client/progress-ledger.js';
@@ -25,12 +25,12 @@ async function open(label,mobile=false,seed={}) {
  },label);
  p.on('pageerror',e=>report.errors.push(e.stack));
  await p.goto(base+(mobile?'/?transport=webrtc':'/'),{referer:'https://www.bilibili.com/toy/golden-hour/index.html'});
- await p.waitForFunction(()=>globalThis.GH?.ready&&document.querySelector('#online-map'),null,{timeout:90000});
+ await waitForMenu(p);
  await p.evaluate(()=>{GH.debug.gfx.setQuality('low');const hud=GH.debug.ctx.hud, end=hud.matchEnd;hud.matchEnd=function(...args){qa.end++;return end.apply(this,args);};});
  return p;
 }
 async function syncIdentity(p) {
- await p.waitForFunction(()=>globalThis.GH?.ready&&document.querySelector('[data-toy-save-state]'),null,{timeout:90000});
+ await waitForMenu(p,'[data-toy-save-state]');
  await p.evaluate(()=>GH.debug.ctx.hud.menus._act('toy-profile-action'));
  await p.waitForFunction(()=>document.querySelector('[data-toy-save-state]')?.textContent==='成长云档已同步');
 }

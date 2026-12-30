@@ -3,9 +3,11 @@ import { installOperatorMotion } from "./operator-motion.js";
 import "./touch-controls.js";
 import { installOperatorGloves } from "./operator-gloves.js";
 import { installOperatorLobby } from "./maps/operator-lobby.js";
+import { preloadApron } from "./maps/lobby-apron.js";
 import { nativeScene } from "./maps/scene-registry.js";
-import { installCombatModels } from "./combat-models.js";
-import { installMenuLayout } from "./menu-layout.js";
+import { preloadLobbyCards } from "./ui/lobby-theme.js";
+import { installCombatModels, preloadDefaultWeapon } from "./combat-models.js";
+import { installMenuLayout, presentInitialMenu } from "./menu-layout.js";
 import { installToyContainer } from "./toy-container.js";
 import { installDesktopInput } from "./desktop-input.js";
 import { installRuntimeDiagnostics } from "./runtime-diagnostics.js";
@@ -30,11 +32,16 @@ const version = document.documentElement.dataset.bundle || "development";
 const startupOptions = new URLSearchParams(location.search);
 const baking = startupOptions.has("bake");
 const benchMode = startupOptions.has("bench");
+const useLobby = !baking && !benchMode && !startupOptions.has("autostart");
 const clearCacheMode = startupOptions.has("clear-cache");
 const connection = navigator.connection;
 const lowData = startupOptions.get("lowdata") === "1" || connection?.saveData === true ||
   ["slow-2g", "2g", "3g"].includes(connection?.effectiveType);
 installMenuLayout();
+if (useLobby) {
+  preloadApron();
+  preloadLobbyCards();
+}
 globalThis.GHToyContainer = installToyContainer();
 const policy = startupPolicy({
   coarse: matchMedia("(pointer: coarse)").matches,
@@ -520,31 +527,47 @@ else if (usePrebakedAssets) {
   // Bound the wait on slow networks while the renderer downloads in parallel.
   await Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, policy.mobile ? 700 : 350))]);
 }
-const script = document.createElement("script");
-script.src = game.href;
-script.onerror = () => {
-  document.querySelector("#ltxt").textContent = "游戏资源加载失败，请刷新重试";
-};
-document.body.append(script);
-await Promise.all([import("./telemetry.js"), import("./pvp.js")]);
-while (!globalThis.GH?.ready)
-  await new Promise((resolve) => setTimeout(resolve, 100));
-const ghReadyMs = performance.now();
-// All native menu actions are wired now. Do not let the fading cover
-// consume the first tap, or expose the unbound native deploy button.
-document.getElementById("loading")?.classList.add("menu-ready");
-installNativeRaycast(globalThis.GH.debug.world);
-if (!baking) {
-  installOperatorGloves(globalThis.GH.debug);
-  installFieldKit(globalThis.GH);
-  installOperatorMotion(globalThis.GH.debug);
-  installCombatModels(globalThis.GH, { schedule: callback => requestAnimationFrame(callback) });
-}
-await nativeScene.install(globalThis.GH);
-if (!baking && !benchMode && !startupOptions.has("autostart")) installOperatorLobby(globalThis.GH);
-const desktop = installDesktopInput(globalThis.GH);
-globalThis.GHInput?.bind(globalThis.GH, desktop.suspend);
-installWebGLRecovery(globalThis.GH, desktop.suspend);
+const ghReadyMs = await presentInitialMenu(async () => {
+  let load;
+  const renderer = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = game.href;
+    script.onload = () => {
+      if (useLobby && !lowData && globalThis.GH?.three) load = preloadDefaultWeapon();
+      resolve();
+    };
+    script.onerror = () => reject(Error("游戏资源加载失败，请刷新重试"));
+    document.body.append(script);
+  });
+  // pvp.js awaits Engine.ready() and installs the menu, routes and actions
+  // before its module resolves. Renderer readiness alone cannot open the UI.
+  await Promise.all([renderer, import("./telemetry.js"), import("./pvp.js")]);
+  const readyMs = performance.now();
+  const gh = globalThis.GH;
+  if (useLobby) document.getElementById("ltxt").textContent = "正在准备大厅";
+  installNativeRaycast(gh.debug.world);
+  let primary;
+  if (!baking) {
+    installOperatorGloves(gh.debug);
+    installFieldKit(gh);
+    installOperatorMotion(gh.debug);
+    primary = installCombatModels(gh, { load, schedule: callback => requestAnimationFrame(callback) });
+  }
+  await nativeScene.install(gh);
+  if (useLobby) {
+    // Avoid swapping in a second weapon on the first visible frame. Both
+    // assets are optional and must not hold up entry on a slow connection.
+    await Promise.race([
+      Promise.all([preloadApron(), primary]),
+      new Promise(resolve => setTimeout(resolve, 450)),
+    ]);
+    await installOperatorLobby(gh);
+  }
+  const desktop = installDesktopInput(gh);
+  globalThis.GHInput?.bind(gh, desktop.suspend);
+  installWebGLRecovery(gh, desktop.suspend);
+  return readyMs;
+});
 // Geometry actually used by the renderer owns its buffers. Release unused
 // optional data while keeping small runtime-reusable camo/weapon textures.
 boot.operators = null;

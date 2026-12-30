@@ -100,10 +100,10 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 			t.Fatalf("startup asset not cached/compressed: %s: %v", name, asset.Header())
 		}
 	}
-	for _, name := range []string{"hotel-wood-color.webp", "hotel-wood-surface.webp"} {
+	for _, name := range []string{"hotel-wood-color.webp", "hotel-wood-surface.webp", "lobby-apron.webp"} {
 		asset := get("/assets/"+assets.version+"/assets/"+name, "", "")
 		if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/webp" || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
-			t.Fatalf("wood texture not served as an immutable image: %s: %v", name, asset.Header())
+			t.Fatalf("texture not served as an immutable image: %s: %v", name, asset.Header())
 		}
 	}
 	for _, name := range []string{"hotel-carbine.glb", "m200.glb", "rpk.glb", "acr.glb", "vector.glb", "scar.glb", "mk14.glb"} {

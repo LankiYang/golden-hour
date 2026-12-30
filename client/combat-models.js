@@ -1,6 +1,6 @@
 // Optional weapon art loads after boot. Characters keep the native geometry,
 // materials, animation, ragdoll and hit-volume ownership from the game bundle.
-import { MODEL_WEAPONS, WEAPON_CATALOG } from './weapon-catalog.js';
+import { DEFAULT_PRIMARY_WEAPON, MODEL_WEAPONS, WEAPON_BY_ID, WEAPON_CATALOG } from './weapon-catalog.js';
 import { packedBuild, fetchAsset } from './packed-assets.js';
 import { installM200Handling, prepareM200Gun } from './m200-handling.js';
 import { configureRifleGrip } from './first-person-grip.js';
@@ -45,6 +45,7 @@ function installCarbine(GH, scene) {
     return apply(build(id, { ...options, configureGrip: gun => configureRifleGrip(gun, id, gun.build) }));
   };
   replaceCachedViews(GH, 'ar', null, apply);
+  GH.lobbyCarbine = scene;
 }
 
 const m200Slots = {
@@ -708,21 +709,36 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
   if (studio) patchBuilder(studio, 'buildGun');
 }
 
-export function installCombatModels(GH, injected = {}) {
-  const loader = injected.load ? null : Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
+function createModelLoader() {
+  const loader = Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
     .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
-  const load = injected.load ?? (name => loader.then(async value => {
+  return name => loader.then(async value => {
     const url = new URL(name, models);
     if (!packedBuild) return value.loadAsync(url.href);
     const response = await fetchAsset(url);
     if (!response.ok) throw Error('Model HTTP ' + response.status);
     return value.parseAsync(await response.arrayBuffer(), models.href);
-  }));
+  });
+}
+
+// The GLTF bridge requires GH.three, which exists at script load, well
+// before the HUD and character builders are ready to install the models.
+export function preloadDefaultWeapon(load = createModelLoader()) {
+  const file = WEAPON_BY_ID[DEFAULT_PRIMARY_WEAPON].model?.file;
+  if (!file) return load;
+  const pending = load(file);
+  // installCombatModels handles the failure and keeps native geometry.
+  pending.catch(() => {});
+  return name => name === file ? pending : load(name);
+}
+
+export function installCombatModels(GH, injected = {}) {
+  const load = injected.load ?? createModelLoader();
   installOpticUpdates(GH.debug.vm);
   const refresh = studioRefresh(GH.debug.ctx);
   const ready = GH.readyWorldModels = new Set();
   const warm = injected.schedule && scheduleWorldModels(GH, injected.schedule);
-  GH.combatModels = Promise.all(MODEL_WEAPONS.map(async ({ id, short, model }) => {
+  const jobs = MODEL_WEAPONS.map(async ({ id, short, model }) => {
     const key = model.key ?? id;
     try {
       const asset = await load(model.file);
@@ -739,7 +755,11 @@ export function installCombatModels(GH, injected = {}) {
       console.warn(short + '模型未载入，使用原有外观。', error);
       return [key, false];
     }
-  })).then(results => ({ operator: true, ...Object.fromEntries(results) }));
+  });
+  GH.combatModels = Promise.all(jobs).then(results => ({ operator: true, ...Object.fromEntries(results) }));
+  // The lobby only needs the selected primary. Other models can arrive later.
+  const primary = GH.debug.ctx?.settings?.primary;
+  return jobs[MODEL_WEAPONS.findIndex(weapon => weapon.id === primary)];
 }
 
 

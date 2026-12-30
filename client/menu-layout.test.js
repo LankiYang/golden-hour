@@ -1,6 +1,48 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { menuLayout, installMenuLayout } from "./menu-layout.js";
+import { menuLayout, installMenuLayout, presentInitialMenu } from "./menu-layout.js";
+
+function initialMenu() {
+  const body = {};
+  const primary = { focus() { doc.activeElement = primary; } };
+  const nodes = {
+    ui: { hidden: true, querySelector: () => primary },
+    startup: { hidden: false },
+    "startup-error": { hidden: true },
+  };
+  const doc = { body, activeElement: body, getElementById: id => nodes[id] };
+  return { doc, nodes, primary };
+}
+
+test("the renderer cannot reveal unbound menu actions or the previous scene", async () => {
+  const { doc, nodes, primary } = initialMenu();
+  let wireMenu, render;
+  const actions = new Promise(resolve => { wireMenu = resolve; });
+  const frame = new Promise(resolve => { render = resolve; });
+  const ready = presentInitialMenu(async () => {
+    await actions;
+    await frame;
+  }, doc);
+  assert.equal(nodes.ui.hidden, true);
+  wireMenu();
+  await actions;
+  assert.equal(nodes.ui.hidden, true);
+  assert.equal(nodes.startup.hidden, false);
+  assert.equal(doc.activeElement, doc.body);
+  render();
+  await ready;
+  assert.equal(nodes.ui.hidden, false);
+  assert.equal(nodes.startup.hidden, true);
+  assert.equal(doc.activeElement, primary);
+});
+
+test("startup failures offer a retry without exposing native deploy", async () => {
+  const { doc, nodes } = initialMenu();
+  await assert.rejects(presentInitialMenu(async () => { throw Error("module failed"); }, doc), /module failed/);
+  assert.equal(nodes.ui.hidden, true);
+  assert.equal(nodes.startup.hidden, false);
+  assert.equal(nodes["startup-error"].hidden, false);
+});
 
 test("home reflows from available width and height, including small desktop embeds", () => {
   for (const [width, height, layout, density] of [

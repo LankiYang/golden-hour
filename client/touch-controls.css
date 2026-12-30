@@ -537,7 +537,7 @@ body.touch-device.touch-portrait #touch-controls { visibility: hidden; }
 
 /* Menu layout lives in menu-layout.css, independently of combat input. */
 body.touch-device #hud,
-body.touch-device #loading { height: 100%; height: 100dvh; }
+body.touch-device #startup { height: 100%; height: 100dvh; }
 body.touch-device #hud { z-index: 10; }
 
 /* HUD islands: map upper-left, score upper-center, utilities upper-right;
@@ -617,10 +617,10 @@ body.touch-device #board .bd-h { flex-wrap: wrap; gap: 6px 12px; }
 body.touch-device:has(#hud.is-board) #touch-controls :is(#touch-look, #touch-stick, .touch-actions, .touch-button) { pointer-events: none; }
 body.touch-device:has(#hud.is-board) #touch-controls :is(#touch-stick, .touch-actions) { opacity: .15; }
 
-body.touch-device #loading .in { padding: calc(var(--touch-safe-top) + 24px) calc(var(--touch-safe-right) + 24px) calc(var(--touch-safe-bottom) + 24px) calc(var(--touch-safe-left) + 24px); }
-body.touch-device #loading h1 { font-size: clamp(38px, 7vw, 80px); }
-body.touch-device #loading :is(#lbar, .lrow) { width: min(100%, 420px); }
-body.touch-device #ltip { position: static; width: min(100%, 420px); text-align: left; margin-top: 16px; }
+body.touch-device #startup .in { padding: calc(var(--touch-safe-top) + 24px) calc(var(--touch-safe-right) + 24px) calc(var(--touch-safe-bottom) + 24px) calc(var(--touch-safe-left) + 24px); }
+body.touch-device #startup h1 { font-size: min(9vw, clamp(38px, 7vw, 80px)); }
+body.touch-device #startup :is(#lbar, .lrow) { width: min(100%, 420px); }
+body.touch-device #ltip { position: static; width: min(100%, 420px); min-height: 64px; text-align: left; margin-top: 16px; }
 body.touch-device #ltip p { min-height: 0; }
 
 /* Phone landscape, including 667x375 and 844x390. */

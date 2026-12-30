@@ -7,6 +7,23 @@ export function configureGraphics() {
       quality: 'low', renderVersion: 4, renderScale: .5, antialias: 'off',
     }));
   }
+  // Start before navigation scripts run. Waiting only for GH.ready would miss
+  // an exposed native Deploy screen while the menu module is still loading.
+  requestAnimationFrame(function firstMenu() {
+    const ui = document.getElementById('ui');
+    if (!ui || getComputedStyle(ui).display === 'none') return requestAnimationFrame(firstMenu);
+    window.firstMenuReady = !!document.getElementById('startup')?.hidden &&
+      !!ui.querySelector('#pg-main.mw-lobby [data-act="training"]') &&
+      !ui.querySelector('#pg-main [data-act="deploy"]');
+  });
+}
+
+export function waitForMenu(page, selector = '#online-map', timeout = 90000) {
+  return page.waitForFunction(target => {
+    if (document.getElementById('startup-error')?.hidden === false) throw Error('Game startup failed');
+    if (window.firstMenuReady === false) throw Error('The first menu frame exposed an unfinished lobby');
+    return window.firstMenuReady && window.GH?.ready && !!document.querySelector(target);
+  }, selector, { timeout });
 }
 
 // Only click once the lobby actually offers the start action.

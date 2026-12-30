@@ -653,7 +653,7 @@ body:not(.touch-device) #banner {
 body:not(.touch-device) #banner.threat {
   top: calc(12.4rem + var(--gh-safe-top));
 }
-body:not(.touch-device) #loading .in {
+body:not(.touch-device) #startup .in {
   padding: var(--gh-safe-top) var(--gh-safe-right) calc(9rem + var(--gh-safe-bottom)) calc(9.6rem + var(--gh-safe-left));
 }
 body:not(.touch-device) #ltip {

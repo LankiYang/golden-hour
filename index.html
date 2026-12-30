@@ -333,6 +333,7 @@
 
   /* ================================ MENUS ================================ */
   #ui { position: fixed; inset: 0; pointer-events: auto; text-shadow: none; }
+  #ui[hidden] { display: none; }
   #ui-scrim { position: absolute; inset: 0; transition: background-color .18s; background: linear-gradient(90deg, rgba(6, 4, 3, .94) 0%, rgba(6, 4, 3, .8) 30%, rgba(6, 4, 3, .16) 58%, rgba(6, 4, 3, 0) 76%, rgba(6, 4, 3, .5) 100%); }
   #ui[data-bg=dim] #ui-scrim { background: rgba(7, 5, 4, .89); }
   #ui[data-bg=dark] #ui-scrim { background: radial-gradient(120% 100% at 55% 45%, rgba(26, 17, 11, .95), rgba(6, 4, 3, .98)); }
@@ -517,16 +518,21 @@
   .e-btns { display: flex; gap: 1.4rem; margin-top: 3.4rem; opacity: 0; align-items: center; } .e-btns .btn { min-width: 26rem; height: 5.4rem; }
 
   /* ---- loading ---- */
-  .screen { position: fixed; inset: 0; display: flex; pointer-events: auto; }
-  #loading { align-items: flex-end; background: radial-gradient(120% 90% at 70% 40%, #3a1c0a 0%, #120904 55%, #050403 100%); transition: opacity .12s; }
-  #loading.menu-ready { pointer-events: none; }
-  #loading .in { padding: 0 0 9rem 9.6rem; width: 100%; }
+  #startup { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end;
+    background: radial-gradient(120% 90% at 70% 40%, #28394c 0%, #101a24 55%, #070b10 100%); }
+  #startup[hidden] { display: none; }
+  #startup .in { padding: 0 0 9rem 9.6rem; width: 100%; }
+  #startup h1 { font-size: min(11.6rem, 9vw); }
+  #startup h1 span { display: inline; margin-left: .16em; }
+  #startup-error { margin: 2rem 0 0; font-size: var(--f3); }
+  #startup-error a { display: inline-block; padding: 12px; color: var(--or2); }
+  #startup:has(#startup-error:not([hidden])) :is(#lbar, .lrow, #loading) { display: none; }
   #lbar { width: 56rem; height: .3rem; background: rgba(255, 255, 255, .15); margin-top: 3.4rem; position: relative; } #lbar b { position: absolute; inset: 0; background: var(--or); transform-origin: left; transform: scaleX(0); transition: transform .3s ease-out; box-shadow: 0 0 1.4rem var(--or); }
   .lrow { display: flex; justify-content: space-between; width: 56rem; margin-top: 1rem; font-size: var(--f1); letter-spacing: .4em; opacity: .7; } #lpct { font-variant-numeric: tabular-nums; letter-spacing: .1em; }
   #ltip { position: absolute; right: 9.6rem; bottom: 9rem; width: 52rem; text-align: right; } #ltip .tk { font-size: var(--f0); letter-spacing: .5em; color: var(--or2); } #ltip p { margin: .8rem 0 0; font-size: var(--f4); line-height: 1.4; text-transform: none; letter-spacing: .04em; opacity: .9; min-height: 5.4rem; } #ltip p b { color: var(--or2); font-weight: 600; }
   #lbar { overflow: hidden; } #lbar::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 9rem; background: linear-gradient(90deg, transparent, rgba(255, 226, 180, .85), transparent); animation: lsh 1.5s linear infinite; }
   @keyframes lsh { from { transform: translateX(-9rem); } to { transform: translateX(56rem); } }
-  #loading .in > * { animation: risu .6s var(--ease) backwards; } #loading .in > h1 { animation-delay: .06s; } #loading .in > #lbar { animation-delay: .14s; } #loading .in > .lrow { animation-delay: .2s; } #loading .in > #ltip { animation-delay: .3s; }
+  #startup .in > * { animation: risu .6s var(--ease) backwards; } #startup .in > h1 { animation-delay: .06s; } #startup .in > #lbar { animation-delay: .14s; } #startup .in > .lrow { animation-delay: .2s; }
   /* ---- legibility at small sizes: text is floored at ~11 px, so whatever is sized in rem around it gets room ---- */
   .sech { letter-spacing: .3em; white-space: nowrap; gap: 1rem; }
   #pcard, #mastery { width: max(40rem, 316px); }
@@ -601,15 +607,18 @@
   </div>
 </div>
 
-<div id="ui" class="hidden" data-bg="menu"><div id="ui-scrim"></div></div>
+<!-- Bootstrap owns the initial hidden attribute. The renderer controls .hidden between matches. -->
+<div id="ui" hidden class="hidden" data-bg="menu"><div id="ui-scrim"></div></div>
 
-<div id="loading" class="screen">
+<div id="startup">
   <div class="in">
-    <div class="kicker">SOLSTICE HOTEL &nbsp;·&nbsp; SKY LOBBY &nbsp;·&nbsp; 47F</div>
+    <div class="kicker">TACTICAL OPS</div>
     <h1>GOLDEN<span>HOUR</span></h1>
     <div id="lbar"><b></b></div>
     <div class="lrow"><span id="ltxt">PREPARING</span><span id="lpct">0%</span></div>
-    <div id="ltip"><div class="tk">FIELD NOTES</div><p id="ltipp"></p></div>
+    <p id="startup-error" role="alert" hidden>游戏加载失败。<a href="">重新加载</a></p>
+    <!-- The renderer dismisses its rotating tips as soon as the native HUD is ready. -->
+    <div id="ltip"><div id="loading"><div class="tk">FIELD NOTES</div><p id="ltipp"></p></div></div>
   </div>
 </div>
 
