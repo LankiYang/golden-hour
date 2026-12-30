@@ -1,0 +1,9 @@
+[
+  { "map": "killhouse", "start": [-3.513, 0, 1.9304], "yaw": -90, "landing": 6.9342 },
+  { "map": "rust", "start": [-8.3644, 0.0304, 20.3708], "yaw": -90, "landing": 7.1859 },
+  { "map": "rust", "start": [1.2573, 0.0334, 4.0816], "yaw": 180, "landing": 12.4431 },
+  { "map": "crash", "start": [-29.507, 6.4972, 38.1645], "yaw": 90, "landing": 9.9568 },
+  { "map": "crash", "start": [-2.964, 7.719, -32.1945], "yaw": 90, "landing": 15.0342 },
+  { "map": "crash", "start": [31.7373, 3.2417, -8.9584], "yaw": 0, "landing": 8.128 },
+  { "map": "crash", "start": [27.8257, 2.3373, 14.816], "yaw": 0, "landing": 6.703 }
+]

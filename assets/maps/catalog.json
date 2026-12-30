@@ -132,6 +132,21 @@
           "radius": 5.0
         }
       ]
+    },
+    {
+      "id": "killhouse",
+      "version": "1",
+      "modes": ["tdm"]
+    },
+    {
+      "id": "rust",
+      "version": "1",
+      "modes": ["tdm"]
+    },
+    {
+      "id": "crash",
+      "version": "1",
+      "modes": ["tdm"]
     }
   ]
 }

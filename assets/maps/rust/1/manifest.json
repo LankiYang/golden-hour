@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "rust",
+  "name": "锈蚀地带",
+  "version": "1",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/rust/1/scene.glb",
+  "sceneBytes": 3708300,
+  "sceneSHA256": "0e18c11ee6f04c129eb091344495cd7cca498b59b5a380f16819be510e06ceb1",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "d9bf95",
+    "fogColor": "d9bf95",
+    "fogDensity": 0.009
+  }
+}

@@ -9,9 +9,14 @@
 | 装卸货场 `shipment` | 3 | 团队死斗 | 团队死斗 | 16,349,380 |
 | 国际航站楼 `terminal` | 4 | 团队死斗、热点争夺 | 团队死斗、热点争夺 | 4,989,628 |
 | 核弹小镇 `nuketown` | 3 | 团队死斗、热点争夺 | 团队死斗、热点争夺 | 7,280,664 |
+| 训练仓库 `killhouse` | 1 | 团队死斗 | 团队死斗 | 3,815,792 |
+| 锈蚀地带 `rust` | 1 | 团队死斗 | 团队死斗 | 3,708,300 |
+| 坠机之地 `crash` | 1 | 团队死斗 | 团队死斗 | 10,003,804 |
 | 运动场 `cordon-field` | 1 | 无尽尸潮、限时守点 | 无尽尸潮、限时守点 | 62,464,116 |
 
-前五张来自 `assets/maps/catalog.json`。运动场由 `NewFieldHub` 独立注册，服务端启动需加 `-cordon-field`。游戏模式 ID 分别为 `tdm`、`hardpoint`、`cordon` 和 `cordon-relay`。夜雨街区与北线变电站未发布。
+前八张来自 `assets/maps/catalog.json`。运动场由 `NewFieldHub` 独立注册，服务端启动需加 `-cordon-field`。游戏模式 ID 分别为 `tdm`、`hardpoint`、`cordon` 和 `cordon-relay`。夜雨街区与北线变电站未发布。
+
+三张导入地图的来源、资源缺失情况和梯子操作见 [Source 地图导入与验证](source-maps.md)。
 
 港区货场不在目录和玩家打包清单内。团队竞技拒绝带包区的地图；新增地图不应被隐式加入全部模式。玩家界面隐藏内部资源版本号。来源与许可说明见对应版本的 `build.json` 与 `LICENSE.txt`。
 

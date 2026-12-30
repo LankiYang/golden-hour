@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "crash",
+  "name": "坠机之地",
+  "version": "1",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/crash/1/scene.glb",
+  "sceneBytes": 10003804,
+  "sceneSHA256": "6b5ab660acf93fd17fcda28236bd9cb8bcb9b3d12bed4a90a2bf61221a0877c0",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "dfc79d",
+    "fogColor": "dfc79d",
+    "fogDensity": 0.0075
+  }
+}

@@ -24,6 +24,7 @@ type Collider struct {
 	Max    [3]float64 `json:"max"`
 	NoMove bool       `json:"noMove"`
 	NoRay  bool       `json:"noRay"`
+	Ladder bool       `json:"ladder,omitempty"`
 	// Yaw (radians, three.js rotation.y) turns the box about its XZ centre.
 	// Min/Max stay in the box's own frame, so rotated walls, floors and
 	// vehicles collide exactly instead of being approximated by stair-stepped
@@ -91,6 +92,7 @@ func (n NavNode) Vec() Vec { return Vec{n.Pos[0], n.Pos[1], n.Pos[2]} }
 
 type World struct {
 	stands         []Collider
+	ladders        []Collider
 	revision       uint64 // invalidates room-local query buffers on rebuild
 	requireSupport bool
 	Nodes          []NavNode         `json:"nodes"`
@@ -152,8 +154,12 @@ func (w *World) Build() {
 
 func (w *World) buildGrid() {
 	w.grid = make(map[[2]int][]int)
+	w.ladders = nil
 	for i, c := range w.Colliders {
 		w.Colliders[i].rotation = nil
+		if c.Ladder && !c.NoMove && c.Yaw == 0 {
+			w.ladders = append(w.ladders, c)
+		}
 		if c.Yaw != 0 {
 			cs, sn := c.axes()
 			w.Colliders[i].rotation = &boxRotation{c.Yaw, cs, sn}
@@ -213,6 +219,34 @@ func (w *World) hasLanding(p Vec) bool {
 		}
 	})
 	return found
+}
+
+// Climb only from the broad face of an upright ladder, with the actor
+// centred between the rails. The reach includes one sprint tick and the
+// slight gap above the lower landing on Crash. Mirror canClimb in simulation.js.
+func (w *World) canClimb(p Vec, yaw float64) bool {
+	for i := range w.ladders {
+		c := &w.ladders[i]
+		if p.Y+1.9 < c.Min[1] || p.Y >= c.Max[1] {
+			continue
+		}
+		axis, side := 0, 2
+		depth, across, forward := p.X, p.Z, -math.Sin(yaw)
+		if c.Max[0]-c.Min[0] > c.Max[2]-c.Min[2] {
+			axis, side, depth, across, forward = 2, 0, p.Z, p.X, -math.Cos(yaw)
+		}
+		if across < c.Min[side] || across > c.Max[side] || math.Abs(forward) < .75 {
+			continue
+		}
+		gap := c.Min[axis] - depth
+		if forward < 0 {
+			gap = depth - c.Max[axis]
+		}
+		if gap >= .318 && gap <= .46 {
+			return true
+		}
+	}
+	return false
 }
 
 type Motion struct {
@@ -315,6 +349,11 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 	}
 	m.JumpHeld = jump
 	m.Vel.Y -= 22 * Step
+	if !sliding && !m.Crouch && in.Forward > .25 && math.Abs(in.Right) < .5 && w.canClimb(m.Pos, in.Yaw) {
+		// Reuse the vertical collision pass for headroom. At the top the
+		// remaining upward speed clears the lip and forward movement resumes.
+		m.Vel = Vec{Y: 4}
+	}
 	start := m.Pos
 	var wall Collider
 	for axis := 0; axis < 2; axis++ {

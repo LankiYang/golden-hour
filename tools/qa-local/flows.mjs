@@ -8,11 +8,24 @@ const browser = await chromium.launch({headless:true, ...(process.env.GH_CHROME_
 const base='http://127.0.0.1:18095';
 const report={errors:[],checks:[],maps:[],cloud:'isolated SDK simulation; no live cloud touched'};
 const pages=[];const clouds=new Map();
+const software = process.env.GH_QA_SOFTWARE_GL === '1';
 async function open(label,mobile=false) {
- const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:mobile?{width:844,height:390}:{width:1280,height:720},isMobile:mobile,hasTouch:mobile});pages.push(p);
+ const viewport = software
+  ? (mobile ? {width:740,height:380} : {width:880,height:520})
+  : (mobile ? {width:844,height:390} : {width:1280,height:720});
+ const p=await browser.newPage({ignoreHTTPSErrors:true,viewport,deviceScaleFactor: software ? .75 : 1,isMobile:mobile,hasTouch:mobile});pages.push(p);
  clouds.set(label,{});
  await p.exposeBinding('__cloud',(_,method,value)=>{if(method==='read')return structuredClone(clouds.get(label));Object.assign(clouds.get(label),value);});
  await p.addInitScript(configureGraphics);
+ // Two software WebGL clients can saturate the same CPU. Pace gameplay
+ // frames only in this optional flow test. Leave menus and network timers alone.
+ if (software) await p.addInitScript(() => {
+  const schedule = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = callback => schedule(time => {
+   if (window.GH?.G?.state === 'playing') setTimeout(() => callback(performance.now()), 800);
+   else callback(time);
+  });
+ });
  await p.addInitScript(label=>{
   Object.defineProperty(document,'referrer',{get:()=> 'https://www.bilibili.com/toy/golden-hour/index.html'});
   window.toy={isSupport:async()=>true,getUserProfile:async()=>({nickname:'QA-'+label,toyOpenId:'toid_v1_k01_'+label.repeat(44)}),
@@ -61,9 +74,10 @@ try {
  ]);
  const tdmMaps = online.maps.filter(map=>map.modes.includes('tdm')).map(map=>map.id);
  assert.ok(tdmMaps.includes('hotel'));
- const selected = process.env.SINGLE_MAP;
- if (selected) assert.ok(tdmMaps.includes(selected), 'Unknown TDM map: ' + selected);
- report.scope = { catalog: tdmMaps, tested: selected ? [selected] : tdmMaps };
+ const selected = process.env.SINGLE_MAP || process.env.TDM_MAPS;
+ const tested = selected ? selected.split(',').map(id => id.trim()) : tdmMaps;
+ for (const id of tested) assert.ok(tdmMaps.includes(id), 'Unknown TDM map: ' + id);
+ report.scope = { catalog: tdmMaps, tested, software };
  const host=await open('A'),guest=await open('B',true);
  for (const p of [host,guest]) {
   const cold = await p.evaluate(() => ({
@@ -75,6 +89,7 @@ try {
  const checkScenes = active => Promise.all([host, guest].map(page => checkHotel(page, active)));
  await checkScenes(false);
  for(const map of report.scope.tested){
+  console.log('opening TDM',map);
   const r=await create(host,map);assert.equal(r.phase,'lobby');assert.equal(r.players.length,10);
   assert.equal(r.mapId,map);assert.equal(r.modeId,'tdm');
   assert.equal(await host.evaluate(()=>GH.G.state),'menu');
@@ -82,10 +97,12 @@ try {
   await guest.evaluate(()=>qa.net.send({type:'start'}));await guest.waitForTimeout(150);assert.equal((await room(host)).phase,'lobby');
   const before=await profile(host);
   await startRoom(host);await Promise.all([live(host),live(guest)]);
+  console.log('both clients live',map);
   await checkScenes(r.clientScene === 'hotel');
   const visual=await host.evaluate(()=>({weapon:GH.debug.ctx.vm.id, meshes:GH.debug.gfx.renderer.info.render.triangles,state:GH.G.state,page:GH.debug.ctx.hud.menus.page}));
   assert.ok(visual.meshes>100);assert.equal(visual.state,'playing');
-  await host.screenshot({path:'.local/integration/'+map+'.png'});
+  if (process.env.GH_QA_SKIP_SCREENSHOTS !== '1')
+   await host.screenshot({path:'.local/integration/'+map+'.png',timeout:60000});
   await control({Room:r.room,Action:'end'});
   // On software WebGL the final rendered frame can take longer than 15 s.
   await Promise.all([host,guest].map(page => page.waitForFunction(

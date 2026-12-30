@@ -20,7 +20,7 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 > 2. **仓库改动与线上运行相互独立**：修改、清理或公开 GitHub 仓库不会自动改变线上已发布的 Toy 包或正在运行的 Go 服务端；同样，Toy 审核通过只更新静态前端，不会重启或更新 Go 服务端。凡改动涉及 Go 服务端代码、武器数值、协议或地图 `gameplay.json` / `world.json`，前端过审后必须同步部署服务端，避免线上前后端版本不匹配。
 > 3. **私密运维配置不入公开库**：生产服务器的部署脚本、systemd 配置、TLS 证书与管理员密钥保存在本地或服务器私密目录（不被 Git 跟踪）。换机发布或运维前需自行同步私密部署配置，严禁提交到公开仓库。
 
-在仓库根目录使用 Node.js 运行打包脚本。六图版还需要 Go 1.26，命令行打包会从当前源码编译离线模拟器，直接写到产物目录。本机 Go 服务使用仓库中的 `assets/training/solo.bin`，修改玩法后请按[引擎扩展指南](engine.md)更新它。
+在仓库根目录使用 Node.js 运行打包脚本。九图版还需要 Go 1.26，命令行打包会从当前源码编译离线模拟器，直接写到产物目录。本机 Go 服务使用仓库中的 `assets/training/solo.bin`，修改玩法后请按[引擎扩展指南](engine.md)更新它。
 
 ```sh
 node tools/field-assets.mjs
@@ -33,7 +33,7 @@ npm run package-toy -- --cordon-field --api-origin https://game.example.com:8008
 GH_API_ORIGIN=https://game.example.com:8008 npm run package-toy -- --cordon-field
 ```
 
-- 普通 `npm run package-toy` 只包含五张基础地图，不含运动场；不要将基础包连到已开放运动场的正式服。
+- 普通 `npm run package-toy` 只包含八张基础地图，不含运动场；不要将基础包连到已开放运动场的正式服。
 - 未设置 `--api-origin` 和 `GH_API_ORIGIN`（或显式传入空字符串 `--api-origin ''`）时，默认生成纯单人训练包。
 - 参数以 `node tools/package-toy.mjs --help` 为准；空 `data-api-origin` 是关闭标记，不会回退到 Toy 所在域名；原生开发页未设置该属性时仍可使用同源后端。非空 `--api-origin` 必须是完整 Origin，不能含路径、查询参数或登录信息，公网必须 HTTPS（localhost HTTP 开发除外）。
 
@@ -63,7 +63,7 @@ GH_API_ORIGIN=https://game.example.com:8008 npm run package-toy -- --cordon-fiel
 
 前端的 `--api-origin` 应与后端的 `-public-url` 一致。例如，后端为 `https://game.example.com:8443` 时，使用 `-origins=https://game.example.com:8443,https://www.bilibilitoy.com`。正式服保留默认 UID 校验。
 
-六图前端使用 `--cordon-field` 打包，服务端启动时也须传入 `-cordon-field`。直接部署 Go 服务时先在项目根目录运行 `node tools/field-assets.mjs`。Docker 在构建时完成恢复和校验，无需挂载本机 `.local/`。两种部署方式默认都只开放五张基础地图。
+九图前端使用 `--cordon-field` 打包，服务端启动时也须传入 `-cordon-field`。直接部署 Go 服务时先在项目根目录运行 `node tools/field-assets.mjs`。Docker 在构建时完成恢复和校验，无需挂载本机 `.local/`。两种部署方式默认都只开放八张基础地图。
 
 生产后端应使用受信任 CA 签发的 TLS 证书（域名证书或受信任 IP 证书），并开放 WebTransport（TCP + UDP）与 WebRTC ICE（UDP）端口，详见 [README 公网运行](../README.md#公网运行) 与 [联机协议](protocol.md)。
 

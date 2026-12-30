@@ -7,11 +7,19 @@ export class MapPicker {
     this.action = action;
     this.maps = [];
     this.buttons = new Map();
+    // The menu router may focus a card directly with preventScroll.
+    root.addEventListener('focusin', event => this.reveal(event.target));
+  }
+
+  reveal(button) {
+    if (this.root.classList.contains('map-grid-long'))
+      button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   setMaps(maps, defaultMap) {
     const hadFocus = this.root.contains(document.activeElement);
     this.maps = maps;
+    this.root.classList.toggle('map-grid-long', maps.length > 5);
     this.value = maps.some(map => map.id === this.value) ? this.value : defaultMap;
     this.buttons.clear();
     this.root.replaceChildren(...maps.map(map => {
@@ -53,6 +61,7 @@ export class MapPicker {
     }));
     this.update();
     if (hadFocus) this.focus();
+    else this.reveal(this.buttons.get(this.value));
   }
 
   get selected() { return this.maps.find(map => map.id === this.value); }
@@ -61,6 +70,7 @@ export class MapPicker {
     if (this.disabled || !this.buttons.has(id)) return false;
     this.value = id;
     this.update();
+    this.reveal(this.buttons.get(id));
     return true;
   }
 

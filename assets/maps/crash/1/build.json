@@ -1,0 +1,33 @@
+{
+  "source": "de_crash.bsp",
+  "sourceSHA256": "1a2673fde877784da6589a2c865ad4f952af1663a7c1881e1e5cf9ed226f7608",
+  "bspVersion": 20,
+  "textures": {
+    "embedded": 53,
+    "procedural": 39
+  },
+  "props": {
+    "procedural": 540,
+    "triangles": 162256,
+    "unavailable": 61,
+    "embedded": 87,
+    "omitted": 13,
+    "replacedLadders": 7,
+    "coverBoxes": 121,
+    "checkedInstances": 627,
+    "adjustedInstances": 12
+  },
+  "physics": {
+    "brushBoxes": 4226,
+    "terrainBoxes": 5948,
+    "colliders": 10295,
+    "nodes": 5652,
+    "spawns": 26
+  },
+  "batches": 92,
+  "triangles": 227498,
+  "compressionErrors": {
+    "POSITION": 0.015625,
+    "NORMAL": 0.374930402547602
+  }
+}

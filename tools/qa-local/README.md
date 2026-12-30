@@ -42,6 +42,10 @@ node tools/qa-local/layouts.mjs
 
 需要渲染的脚本在独立浏览器上下文中预设低画质、50% 渲染分辨率并关闭抗锯齿，保持布局测试的视口尺寸。软件渲染下酒店场景首次加载可能超过 30 秒，建房最多等待 90 秒。双客户端多地图验收需要更长时间，`flows.mjs` 每完成一张地图会打印地图 ID。
 
+使用 `TDM_MAPS=killhouse,rust,crash node tools/qa-local/flows.mjs` 可在同一对客户端依次验证三张团队死斗地图，覆盖对局退出后的场景切换。
+
+软件 WebGL 的截图读回超时时可设置 `GH_QA_SKIP_SCREENSHOTS=1`，保留两端实战、渲染三角形、结算与退房断言。两端共用 CPU 导致渲染阻塞时可加 `GH_QA_SOFTWARE_GL=1`，缩小视口并在实战期间将每帧回调延后 800 毫秒。该选项仅用于验证流程，不能用来评估帧率、输入延迟或射击同步。
+
 可用 `SINGLE_MAP=terminal node tools/qa-local/flows.mjs` 单独复测一张 TDM 地图，报告的 `scope` 会列出完整目录和本次选择。省略该变量时会检查全部 TDM 地图。`shots.mjs` 也接受 `SINGLE_MAP`，默认使用酒店，射击、换弹和重连断言对所有地图相同。
 
 | 脚本 | 验证内容 |

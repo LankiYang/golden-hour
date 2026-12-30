@@ -202,3 +202,60 @@ test('training flight uses the native solver at a stable rate and bounces on phy
       assert.deepEqual(run(yaw,schedule),expected);
   }
 });
+
+test('Source ladders lead onto the same landings in prediction and native training', () => {
+  const routes = JSON.parse(readFileSync(new URL('../internal/game/testdata/source-ladders.json', import.meta.url)));
+  for (const id of new Set(routes.map(r => r.map))) {
+    const { colliders, bounds } = JSON.parse(readFileSync(new URL(`../assets/maps/${id}/1/world.json`, import.meta.url)));
+    const prediction = new World(colliders, bounds);
+    const { engine, world } = nativeFixture(), player = engine.debug.player;
+    const restore = prepareTrainingWorld(engine, { colliders, nodes: [], spawns: [] });
+    try {
+      for (const route of routes.filter(r => r.map === id)) {
+        const [x, y, z] = route.start, yaw = route.yaw * Math.PI / 180;
+        const landed = body => Math.abs(body.y - route.landing) < .05 && Math.hypot(body.x - x, body.z - z) > 2.6;
+        const state = motion({ x, y, z });
+        for (let i = 0; i < 300 && !(state.ground && landed(state)); i++)
+          prediction.move(state, { forward: 1, right: 0, buttons: 0, yaw });
+        assert.ok(state.ground && landed(state), `${id} prediction stopped at height ${state.y}`);
+
+        for (const [hz, limit] of [[60, 4.6], [20, 7.5]]) {
+          const actor = player.e = { x, y: y + .001, z, r: .32, h: 1.8, onGround: true };
+          const vel = player.vel = { x: 0, y: 0, z: 0 };
+          player.yaw = yaw;
+          player.mode = 'normal';
+          player.ctx = { input: { any: codes => codes.includes('KeyW') } };
+          for (let i = 0; i < 5 * hz && !(actor.onGround && landed(actor)); i++) {
+            const speed = Math.min(limit, Math.hypot(vel.x, vel.z) + (actor.onGround ? 40 : 18) / hz);
+            vel.x = -Math.sin(yaw) * speed;
+            vel.z = -Math.cos(yaw) * speed;
+            vel.y -= 22 / hz;
+            world.move(actor, vel.x / hz, vel.y / hz, vel.z / hz, { step: .42, snap: vel.y <= 0 });
+            if (actor.onGround || actor.hitCeil) vel.y = 0;
+          }
+          assert.ok(actor.onGround && landed(actor), `${id} training at ${hz} Hz stopped at height ${actor.y}`);
+        }
+      }
+    } finally { restore(); }
+  }
+});
+
+test('ladders require a forward approach and respect ceilings and retreat', () => {
+  const w = new World([
+    { min: [-7, -.1, -7], max: [7, 0, 7] },
+    { min: [-.4, 0, -.05], max: [.4, 5, 0], ladder: true },
+    { min: [-1, 3, 0], max: [1, 3.2, 1] },
+  ]);
+  for (const [x, z, yaw, forward, right] of [
+    [0, .36, 0, 0, 1], [.75, -.02, Math.PI / 2, 1, 0], [0, .36, Math.PI, 1, 0],
+  ]) {
+    const body = motion({ x, y: 0, z });
+    w.move(body, { yaw, forward, right, buttons: 0 });
+    assert.equal(body.y, 0);
+  }
+  const body = motion({ x: 0, y: 0, z: .36 });
+  for (let i = 0; i < 60; i++) w.move(body, { yaw: 0, forward: 1, right: 0, buttons: 0 });
+  assert.ok(Math.abs(body.y - 1.2) < .002);
+  for (let i = 0; i < 60; i++) w.move(body, { yaw: 0, forward: -1, right: 0, buttons: 0 });
+  assert.ok(body.ground && body.z > 1);
+});

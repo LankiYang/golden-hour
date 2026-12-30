@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "killhouse",
+  "name": "训练仓库",
+  "version": "1",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/killhouse/1/scene.glb",
+  "sceneBytes": 3815792,
+  "sceneSHA256": "7b8c252586b53b31a8c15c2f0cb9287883f8c115ae188a3fb903a0c4b2a896ed",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "c6a579",
+    "fogColor": "c6a579",
+    "fogDensity": 0.009
+  }
+}

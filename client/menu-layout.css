@@ -516,6 +516,29 @@ body.compact-menu[data-menu-density="short"] #ui .e-stats { grid-template-column
   body.compact-menu #ui #online-map .map-card { height: 52px; min-height: 48px; }
   body.compact-menu #ui #online-map .map-card small { display: none; }
 }
+/* With a long catalog, reserve space for the public rooms below the commands. */
+@media (max-width: 700px) {
+  body.compact-menu #ui #pg-online .online-layout:has(#online-maps:not([hidden]) .map-grid-long) {
+    grid-template-rows: auto minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+  body.compact-menu #ui #online-maps:not([hidden]):has(.map-grid-long) ~ .online-squad #online-hall {
+    display: block;
+    overflow-y: auto;
+  }
+}
+@media (max-width: 700px) and (max-height: 760px) {
+  body.compact-menu #ui #online-map.map-grid-long { max-height: var(--map-height); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  body.compact-menu #ui #pg-online .online-layout:has(#online-maps:not([hidden]) .map-grid-long) {
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  body.compact-menu #ui #online-maps:has(.map-grid-long) { grid-column: auto; overflow-y: auto; }
+  body.compact-menu #ui #online-map.map-grid-long { max-height: none; grid-template-columns: minmax(0, 1fr); }
+  body.compact-menu #ui #online-map.map-grid-long .map-card { height: 52px; min-height: 48px; }
+  body.compact-menu #ui #online-map.map-grid-long small { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   body.compact-menu #ui .page { transition: none; }
 }

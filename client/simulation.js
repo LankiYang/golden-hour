@@ -68,11 +68,29 @@ export function colliderBoundsXZ(c) {
   return [cx - ex, cx + ex, cz - ez, cz + ez];
 }
 
+// Axis-aligned ladders, shared by prediction and native training.
+// Require a forward approach between the rails. Mirror World.canClimb.
+export function canClimb(ladders, x, y, z, yaw, r = .32, h = 1.8) {
+  for (const { min, max } of ladders) {
+    if (y + h + .1 < min[1] || y >= max[1]) continue;
+    const alongX = max[0] - min[0] <= max[2] - min[2];
+    const axis = alongX ? 0 : 2, side = 2 - axis;
+    const depth = alongX ? x : z, across = alongX ? z : x;
+    if (across < min[side] || across > max[side]) continue;
+    const forward = alongX ? -Math.sin(yaw) : -Math.cos(yaw);
+    if (Math.abs(forward) < .75) continue;
+    const gap = forward < 0 ? depth - max[axis] : min[axis] - depth;
+    if (gap >= r - .002 && gap <= r + .14) return true;
+  }
+  return false;
+}
+
 // Fixed-step prediction, kept numerically equivalent to internal/game/world.go.
 export class World {
   constructor(colliders, bounds = {}, requireSupport = false) {
     this.requireSupport = requireSupport;
     this.colliders = colliders;
+    this.ladders = colliders.filter(c => c.ladder && !c.noMove && !c.yaw);
     this.bounds = {
       minX: bounds.minX ?? -31,
       maxX: bounds.maxX ?? 31,
@@ -269,6 +287,11 @@ export class World {
     }
     m.jumpHeld = jump;
     m.vy -= 22 * STEP;
+    if (!sliding && !m.crouch && input.forward > .25 && Math.abs(input.right) < .5 &&
+        canClimb(this.ladders, m.x, m.y, m.z, input.yaw)) {
+      m.vx = m.vz = 0;
+      m.vy = 4;
+    }
     const startX = m.x, startZ = m.z, startY = m.y;
     let wall;
     for (let axis = 0; axis < 2; axis++) {

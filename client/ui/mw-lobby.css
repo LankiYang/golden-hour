@@ -645,6 +645,13 @@ body.compact-menu #ui #pg-training .map-card {
 body.compact-menu[data-menu-density="short"] #ui #pg-training .map-card {
   height: clamp(78px, 34vh, 136px);
 }
+body.compact-menu #ui #pg-training .map-grid-long {
+  grid-auto-rows: minmax(84px, 1fr);
+  scrollbar-width: thin;
+}
+body.compact-menu #ui #pg-training .map-grid-long .map-card {
+  height: auto;
+}
 body.compact-menu #ui #pg-training .training-actions {
   grid-area: actions;
   margin: 0;
