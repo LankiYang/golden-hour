@@ -1,6 +1,9 @@
 package game
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 const (
 	fragsPerLife  = 2
@@ -111,9 +114,27 @@ func (m *soloTDM) Tick(h *Hub, r *Room) {
 // damage and two exposure rays. Use the current room's collision grid.
 func (m *soloTDM) blast(h *Hub, r *Room, owner *Player, point Vec) {
 	w := h.world(r)
-	origin := point.Add(Vec{Y: .35})
-	for _, target := range r.Players {
-		if !target.Alive || h.Now < target.ProtectedUntil || target != owner && m.Friendly(owner, target) {
+	// Lift the exposure rays clear of ground clutter only in open space.
+	// Under a floor or beam, cast from the grenade itself to keep both
+	// the shielding above it and the clear paths out from underneath.
+	origin := point
+	const lift = .35
+	if w.Ray(point, Vec{Y: 1}, lift+.001) > lift {
+		origin.Y += lift
+	}
+
+	// A kill can end TDM immediately. Resolve enemies in stable order, then
+	// self damage, so a simultaneous lethal blast cannot flip the winner.
+	targets := make([]uint32, 0, len(r.Players))
+	for id, p := range r.Players {
+		if p != owner && !m.Friendly(owner, p) {
+			targets = append(targets, id)
+		}
+	}
+	slices.Sort(targets)
+	for _, id := range append(targets, owner.ID) {
+		target := r.Players[id]
+		if !target.Alive || h.Now < target.ProtectedUntil {
 			continue
 		}
 		body := target.Motion.Pos.Add(Vec{Y: 1})

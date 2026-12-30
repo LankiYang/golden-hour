@@ -116,3 +116,46 @@ func TestSoloTDMBlast(t *testing.T) {
 		t.Fatal("self damage credited a kill")
 	}
 }
+
+func TestSoloTDMBlastUnderThinFloor(t *testing.T) {
+	h, a, b, r := pair(t)
+	live(h, r)
+	m := &soloTDM{}
+	r.Mode = m
+	m.OnRoundStart(h, r)
+	owner, above := r.Players[a.ID], r.Players[b.ID]
+	owner.Motion.Pos = Vec{X: 3.5}
+	above.Motion.Pos = Vec{Y: .38}
+	h.World.Colliders = append(h.World.Colliders, Collider{
+		Min: [3]float64{-.5, .30, -2}, Max: [3]float64{.5, .38, 2},
+	})
+	h.World.Build()
+	// A grenade under a low platform can reach the thrower through
+	// the side opening, while the player standing directly above is safe.
+	m.blast(h, r, owner, Vec{Y: .06})
+	if above.HP != 100 || owner.HP >= 100 {
+		t.Fatalf("unexpected health above %v, beside platform %v", above.HP, owner.HP)
+	}
+}
+
+func TestSoloTDMBlastAtMatchPoint(t *testing.T) {
+	h, a, b, r := pair(t)
+	m := &soloTDM{}
+	r.Mode = m
+	// Either side can throw the winning grenade. Both players are in
+	// lethal range and the first kill ends the round.
+	for _, id := range []uint32{a.ID, b.ID} {
+		live(h, r)
+		m.OnRoundStart(h, r)
+		r.Scores[0], r.Scores[1] = r.ScoreLimit-1, r.ScoreLimit-1
+		for _, p := range r.Players {
+			p.Motion.Pos = Vec{X: float64(2*p.Team - 1)}
+			p.HP = 15
+		}
+		owner := r.Players[id]
+		m.blast(h, r, owner, Vec{Y: .06})
+		if r.Phase != "over" || r.Winner != owner.Team || !owner.Alive {
+			t.Fatalf("thrower team %d, result %v, winner %d", owner.Team, r.Scores, r.Winner)
+		}
+	}
+}
