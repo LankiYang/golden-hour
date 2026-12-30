@@ -1,3 +1,4 @@
+import { setRoomActions, restoreNativeActions } from "./action-policy.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -157,9 +158,8 @@ test("pointerMove accumulates high-polling getCoalescedEvents samples accurately
 
 test("solo rooms expose only the grenade control and release it when returning to multiplayer", () => {
   const { controls: c, input, event, element } = harness();
-  const classes = new Set(["online-session"]);
   const previous = globalThis.document;
-  globalThis.document = { hidden: false, body: { classList: { contains: key => classes.has(key), toggle() {} } } };
+  globalThis.document = { hidden: false, body: { dataset: {}, classList: { toggle() {} } } };
   try {
     Object.assign(c, { rotate: {}, root: {}, utility: {}, bind: () => true, applyLayout() {}, update: TouchControls.prototype.update });
     c.gyro.sync = () => {};
@@ -170,23 +170,27 @@ test("solo rooms expose only the grenade control and release it when returning t
       c.buttons.set(action, element(action));
     c.buttons.get("pause").textContent = "暂停";
     const grenade = c.buttons.get("grenade");
+    setRoomActions(input, []);
+    assert.match(document.body.dataset.disabledActions, /grenade/);
     c.update();
     assert.equal(grenade.hidden, true);
-    classes.add("solo-grenades");
+    setRoomActions(input, ["grenade"]);
+    assert.doesNotMatch(document.body.dataset.disabledActions, /grenade/);
     c.update();
     assert.equal(grenade.hidden, false);
     assert.equal(c.buttons.get("upgrade").hidden, true);
     assert.equal(c.buttons.get("dive").hidden, true);
     c.pointerDown(event(grenade, 1, 620));
     assert.ok(input.touchDown.has("KeyG"));
-    classes.delete("solo-grenades");
+    setRoomActions(input, []);
     c.update();
     assert.equal(grenade.hidden, true);
     assert.equal(c.pointers.size, 0);
     c.pointerDown(event(grenade, 2, 620));
     c.tap("grenade");
     assert.ok(!input.touchDown.has("KeyG") && !input.touchKeys.has("KeyG"));
-    classes.clear();
+    restoreNativeActions(input);
+    assert.equal(document.body.dataset.disabledActions, undefined);
     c.update();
     assert.equal(grenade.hidden, false);
     assert.equal(c.buttons.get("upgrade").hidden, false);

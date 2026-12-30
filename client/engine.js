@@ -1,4 +1,4 @@
-import { beginReload, advanceReload, reloadComplete } from "./reload-sync.js";
+import { beginReload, reloadComplete } from "./reload-sync.js";
 import {
   World,
   STEP,
@@ -10,18 +10,19 @@ import {
   SLIDE,
 } from "./simulation.js";
 import { ATTACHMENT_SLOTS, DEFAULT_PRIMARY_WEAPON, EXTENDED_WEAPON_IDS, WEAPON_BY_ID } from "./weapon-catalog.js";
-import { bindDragAim, clearInputState, releaseDragAim, dragHint } from "./desktop-input.js";
+import { clearInputState, releaseDragAim, dragHint } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
 import { nativeSceneLayers } from './scene-layers.js';
 import { ImpactSurfaces, effectWorld } from './impact-surfaces.js';
 import { OnlineGlass, glassCollider } from './glass.js';
 import { setTeamPerspective, resetTeamRadar } from "./allegiance.js";
-import { applyCombatFeedback, feedbackRange, meleePropFeedback, shotFeedback } from "./online-feedback.js";
+import { applyCombatFeedback, meleePropFeedback, shotFeedback } from "./online-feedback.js";
 import { rememberInput, replayMotion, smoothCorrection } from "./local-prediction.js";
 import { countdown, roundRules, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
 import { ONLINE_TIMING } from './session-timing.js';
-import { createGrenadeView } from "./solo-grenades.js";
+import { SessionEquipment } from "./session-equipment.js";
+import { mountNativeRoom } from "./native-room.js";
 import { SnapshotStream } from "./snapshot-stream.js";
 import { createRemote, removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
 
@@ -42,6 +43,7 @@ export class Engine extends EventTarget {
     super();
     this.setConnection(connection);
     this.nativeScene = nativeScene;
+    this.equipment = new SessionEquipment(this);
     this.now = now;
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
@@ -71,7 +73,7 @@ export class Engine extends EventTarget {
     this.nativeScene?.reset?.(this.ctx, { menu: true });
   }
   resetMap(quiet = false) {
-    this.grenades?.reset();
+    this.equipment.reset();
     if (this.mapRuntime?.reset) this.mapRuntime.reset({ quiet });
     else this.ctx?.fx?.reset?.();
   }
@@ -141,117 +143,14 @@ export class Engine extends EventTarget {
     this.roundStarted = false;
     this.lastSnapshot = null;
     this.reloadRequest = null;
-    const { ctx, debug: d, player: p, input } = this;
-    this.glass = new OnlineGlass(ctx.glass, this.gh.three);
-    this.original = {
-      playerUpdate: p.update,
-      damage: p.damage,
-      matchUpdate: ctx.match.update,
-      matchDamage: ctx.match.damage,
-      actors: ctx.match.actors,
-      bots: ctx.match.bots,
-      hudUpdate: ctx.hud.update,
-      fire: ctx.combat.fire,
-      melee: ctx.combat.melee,
-      reload: ctx.arsenal.startReload,
-      loadAmmo: ctx.arsenal._load,
-      weaponEvents: ctx.arsenal._events,
-      throwGrenade: ctx.arsenal._throw,
-      swap: ctx.arsenal.swap,
-      lockChange: input.onLockChange,
-      lock: input.lock,
-      primary: ctx.settings.primary,
-      playerTeam: p.team,
-      scores: ctx.match.scores,
-      scoreLimit: ctx.match.scoreLimit,
-      time: ctx.match.time,
-    };
-    if (!this.deploymentRequested) input.unlock();
-    ctx.match.k9.clear();
-    for (const bot of ctx.match.bots)
-      for (const rig of bot.rigs) rig.root.visible = false;
-    ctx.match.bots = [];
-    ctx.match.actors = [p];
-    resetTeamRadar(ctx.hud.map);
-    ctx.match.update = () => {};
-    ctx.match.damage = () => {};
-    ctx.hud.update = (dt, state) => {
-      if (!this.lastSnapshot || !this.roundStarted) return;
-      if (this.gh.G.state !== "playing") {
-        this.renderRemotes(dt);
-        this.renderModeFrame(dt);
-      }
-      this.original.hudUpdate.call(ctx.hud, dt, this.grenades?.hudState(state) ?? state);
-      this.modeHud?.();
-      if (ctx.hud.magRoll) {
-        // Online ammo is already confirmed. Finish the native number roll
-        // before paint so the magazine and reserve change together.
-        ctx.hud.magRoll = null;
-        const counter = ctx.hud.e.mag;
-        counter._v = state.ars.slot.ammo;
-        counter.textContent = counter._v;
-      }
-    };
-    p.damage = () => {};
-    ctx.settings.primary = primary;
-    this.resetArsenal(primary);
-    // Unlock checks can replace a saved loadout during reset. Announce the
-    // accepted primary before an automatic room creates its co-op seats.
-    this.primary = ctx.settings.primary;
-    ctx.arsenal._throw = () => this.throwGrenade();
-    p.update = (dt, ars) => this.update(dt, ars);
-    ctx.combat.fire = (actor, eye, dir, weapon, spread, muzzle) => {
-      if (this.phase === "live" && p.alive) this.sendShot(dir, weapon.id);
-      const range = feedbackRange(this.specs, weapon?.id);
-      this.shotFeedback(actor, eye, dir, muzzle, range, { weapon, spread });
-      return {
-        point: eye.clone().addScaledVector(dir, 140),
-        actor: null,
-        head: false,
-        any: false,
-        dist: 140,
-      };
-    };
-    ctx.combat.melee = (actor, _eye, dir) => this.melee(actor, dir);
-    const arsenal = ctx.arsenal;
-    arsenal.startReload = () => this.startReload();
-    // Native animation cues still play, but may only mark the clip as loaded.
-    // A snapshot is the only source of a refill in an online match.
-    arsenal._load = () => { arsenal.loaded = true; };
-    arsenal._events = () => {
-      advanceReload(this.reloadRequest, arsenal);
-      this.original.weaponEvents.call(arsenal);
-    };
-    ctx.arsenal.swap = (slot) => {
-      const w = arsenal.slots[slot];
-      if (!w || !p.alive) return;
-      const before = arsenal.state;
-      this.original.swap.call(arsenal, slot);
-      if (before !== "holster" && arsenal.state === "holster") {
-        this.reloadRequest = null;
-        this.net.send(this.equipCommand(w.def.id)).catch(() => {});
-      }
-    };
-    input.onLockChange = (locked) => {
-      if (!locked) {
-        this.releaseDrag();
-        clearInputState(input);
-        if (this.gh.G.state === "playing") this.pause();
-      }
-      this.dispatchEvent(new CustomEvent("lock", { detail: locked }));
-    };
-    input.lock = () => this.lock({ fallbackToDrag: true });
-    this.dragMode = false;
-    this.dragActive = false;
-    this.dragPointer = null;
-    this.controls = new AbortController();
-    bindDragAim(input, this, this.controls.signal, () => input.onLockChange(false));
-    ctx.hud.show("menu");
-    ctx.hud.menus.go(entryPage);
-    this.gh.G.state = "menu";
-    this.gh.G.timeScale = 1;
-    ctx.match.state = "idle";
-    ctx.match.live = false;
+    try {
+      this.glass = new OnlineGlass(this.ctx.glass, this.gh.three);
+      this.equipment.configure(null);
+      this.nativeRoom = mountNativeRoom(this, primary, entryPage);
+    } catch (error) {
+      this.exit();
+      throw error;
+    }
   }
   setRoom(room, mapData, adapter, sceneAdapter) {
     this.roundHud = roundRules(room, adapter);
@@ -261,7 +160,6 @@ export class Engine extends EventTarget {
     if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
       const mapChanged = this.mapId !== mapData.mapId || this.mapVersion !== mapData.version;
       this.mapRuntime = sceneAdapter?.createRuntime?.(this) ?? null;
-      this.configureGrenades(room.modeState?.grenadesPerLife);
       this._propHit.body = null;
       const colliders = this.mapRuntime?.bindColliders?.(mapData.colliders) ?? mapData.colliders;
       const panes = (mapData.glass || []).map(glassCollider);
@@ -281,6 +179,7 @@ export class Engine extends EventTarget {
     }
     if (room.phase === "lobby") this.roundStarted = false;
     if (!this.active) return;
+    this.equipment.configure(room.modeState, adapter?.actions);
     this.roster = new Map(room.players.map(p => [p.id, p]));
     const me = this.roster.get(this.net.id);
     if (me) {
@@ -289,28 +188,8 @@ export class Engine extends EventTarget {
     }
     pruneRemotes(this.remotes, this.roster, me?.team, this.sceneLayers);
   }
-  // Equipment is a room rule, independent of the map and input device.
-  // No allowance is granted by the native arsenal's default reset.
-  configureGrenades(limit) {
-    this.grenades?.reset();
-    this.grenades = Number.isSafeInteger(limit) && limit > 0
-      ? { limit, ...createGrenadeView(this) } : null;
-    globalThis.document?.body?.classList.toggle("solo-grenades", !!this.grenades);
-  }
   resetArsenal(primary, respawn = false) {
-    const { arsenal } = this.ctx;
-    const stock = this.grenades ? (respawn ? this.grenades.limit : arsenal.grenades) : 0;
-    arsenal.reset(primary);
-    arsenal.grenades = stock;
-  }
-  throwGrenade() {
-    // Native animation calls this at release. Wait for the worker's ordered
-    // stock confirmation and never run native hotel physics in a room.
-    if (!this.grenades || !this.active || !this.net.writer || this.phase !== "live" ||
-        this.gh.G.state !== "playing" || !this.player.alive || !this.ctx.arsenal.grenades) return;
-    const { x, y, z } = this.player.viewDir;
-    this.net.send({ type: "throw-grenade", round: this.room.round,
-      yaw: Math.atan2(-x, -z), pitch: Math.asin(clamp(y, -1, 1)) }).catch(() => {});
+    this.equipment.resetArsenal(primary, respawn);
   }
   deploy() {
     if (!this.active) return;
@@ -490,7 +369,7 @@ export class Engine extends EventTarget {
     const { arsenal } = this.ctx;
     if (this.phase !== "live" || this.ending || !this.player.alive || !this.net.writer ||
         arsenal.state === "reload" || this.reloadRequest?.slot === arsenal.slot) return;
-    this.original.reload.call(arsenal);
+    this.nativeRoom.reload();
     if (arsenal.state !== "reload") return;
     const weapon = arsenal.slot.def.id;
     const spec = this.specs?.find(w => w.id === weapon);
@@ -611,7 +490,7 @@ export class Engine extends EventTarget {
     // Mode visuals and culling use the final camera, including a followed teammate.
     this.modeSpectate?.();
     this.modeFrame?.(dt);
-    this.grenades?.update(dt);
+    this.equipment.update(dt);
   }
   update(dt, ars) {
     const p = this.player;
@@ -912,18 +791,7 @@ export class Engine extends EventTarget {
     this.applyEvent(e);
   }
   applyEvent(e) {
-    if (e.type === "grenade") {
-      if (this.phase === "live") this.grenades?.event(e);
-      return;
-    }
-    if (e.type === "grenade-stock") {
-      if (this.grenades && Number.isSafeInteger(e.remaining) && e.remaining >= 0 && e.remaining <= this.grenades.limit) {
-        const arsenal = this.ctx.arsenal;
-        if (e.remaining < arsenal.grenades) this.ctx.audio.foley("grenade_throw");
-        arsenal.grenades = e.remaining;
-      }
-      return;
-    }
+    this.equipment.event(e);
     if (e.type === "reload-rejected") {
       if (this.reloadRequest && e.nonce === this.reloadRequest.nonce) this.finishReload(this.reloadRequest);
       return;
@@ -983,7 +851,7 @@ export class Engine extends EventTarget {
       this.reloadRequest = null;
     }
     if (e.type === "round-end") {
-      this.grenades?.reset();
+      this.equipment.reset();
       this.beginEnding();
     }
     if (e.type === "spawn" && e.id === this.net.id) {
@@ -1004,7 +872,7 @@ export class Engine extends EventTarget {
     if (!wasActive) return;
     this.impactSurfaces?.dispose();
     this.impactSurfaces = this.effectWorld = null;
-    this.configureGrenades(0);
+    this.equipment.dispose();
     this._propHit.body = null;
     this.glass?.dispose();
     this.glass = null;
@@ -1016,7 +884,8 @@ export class Engine extends EventTarget {
     this.dragActive = false;
     this.releaseDrag();
     clearInputState(this.input);
-    this.controls.abort();
+    this.nativeRoom?.dispose();
+    this.nativeRoom = null;
     for (const id of this.remotes.keys()) removeRemote(this.remotes, id, this.sceneLayers);
     this.stream.reset();
     this.roster = null;
@@ -1032,30 +901,7 @@ export class Engine extends EventTarget {
     this.crouchInputHeld = false;
     this.slideRequestPending = false;
     this.slideRequestUntil = 0;
-    const o = this.original,
-      c = this.ctx,
-      p = this.player;
-    p.update = o.playerUpdate;
-    p.damage = o.damage;
-    p.team = o.playerTeam;
-    c.match.update = o.matchUpdate;
-    c.match.damage = o.matchDamage;
-    c.match.actors = o.actors;
-    c.match.bots = o.bots;
-    c.match.scores = o.scores;
-    c.match.scoreLimit = o.scoreLimit;
-    c.match.time = o.time;
-    c.hud.update = o.hudUpdate;
-    c.combat.fire = o.fire;
-    c.combat.melee = o.melee;
-    c.arsenal.startReload = o.reload;
-    c.arsenal._load = o.loadAmmo;
-    c.arsenal._events = o.weaponEvents;
-    c.arsenal._throw = o.throwGrenade;
-    c.arsenal.swap = o.swap;
-    this.input.onLockChange = o.lockChange;
-    this.input.lock = o.lock;
-
+    const { ctx: c, player: p } = this;
     this.predicted = null;
     this.gh.G.state = "menu";
     c.match.state = "idle";

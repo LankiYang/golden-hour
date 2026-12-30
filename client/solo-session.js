@@ -77,7 +77,7 @@ export function createSoloSession({engine, account, progression, loading, map, m
     onlineKills: new MatchProgress(account, 'training', progression),
     async getMap(id,version) {
       const data = (await net.load()).map;
-      if (id !== map.id || version !== map.version || data.sceneSHA256 !== map.sceneSHA256)
+      if (id !== map.id || version !== map.version || data.mapId !== id || data.version !== version || data.sceneSHA256 !== map.sceneSHA256)
         throw Error('单人地图版本不一致，请刷新游戏。');
       return data;
     },

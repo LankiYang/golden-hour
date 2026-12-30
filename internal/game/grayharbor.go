@@ -15,7 +15,7 @@ const GrayharborPreviewVersion = "2"
 
 func loadGrayharborBundle(root string) ([]MapDefinition, ModeRegistration, error) {
 	base := filepath.Join(root, ".local", "grayharbor", "assets")
-	bundle := os.DirFS(base)
+	bundle := assetFS{os.DirFS(base)}
 	maps, id, mode, err := loadMapBundles(bundle)
 	if err != nil {
 		return nil, ModeRegistration{}, err
@@ -23,7 +23,7 @@ func loadGrayharborBundle(root string) ([]MapDefinition, ModeRegistration, error
 	if len(maps) != 1 || id != "grayharbor" || mode != grayharborMode || maps[0].Version != GrayharborPreviewVersion {
 		return nil, ModeRegistration{}, fmt.Errorf("invalid Grayharbor catalog")
 	}
-	data, err := fs.ReadFile(bundle, "maps/grayharbor/"+GrayharborPreviewVersion+"/balance.json")
+	data, err := bundle.ReadFile("maps/grayharbor/" + GrayharborPreviewVersion + "/balance.json")
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}
@@ -49,7 +49,7 @@ func NewLocalHub(root string) (*Hub, error) {
 	var modes []ModeRegistration
 	dust := os.DirFS(filepath.Join(LocalDustRoot(root), "assets"))
 	if _, err := fs.Stat(dust, "maps/dust2/17/manifest.json"); err == nil {
-		local, _, _, err := loadRegisteredMaps(dust, mapRegistry{
+		local, _, _, err := loadRegisteredMaps(assetFS{dust}, mapRegistry{
 			DefaultMap: "dust2", DefaultMode: "defusal", Maps: []mapRef{{ID: "dust2", Version: "17"}},
 		})
 		if err != nil {

@@ -1,3 +1,4 @@
+import { setRoomActions } from "./action-policy.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InputDevices, INPUT_SETTINGS_KEY } from "./input-devices.js";
@@ -75,14 +76,14 @@ test("standard pad movement, aim, fire, crouch, jump, melee and weapon switch re
 });
 
 test("LB throws once in native and grenade-enabled solo training and stays available for defusal", () => {
-  for (const [classes, modeId, expected] of [
-    [[], "tdm", ["KeyG", "KeyX"]],
-    [["online-session", "solo-grenades"], "tdm", ["KeyG"]],
-    [["online-session"], "tdm", []],
-    [["online-session"], "defusal", ["KeyH"]],
+  for (const [allowed, expected] of [
+    [null, ["KeyG", "KeyX"]],
+    [["grenade"], ["KeyG"]],
+    [[], []],
+    [["interact"], ["KeyH"]],
   ]) {
     const { controller, button, input } = harness();
-    controller.doc = { body: { classList: { contains: name => classes.includes(name) }, dataset: { modeId } } };
+    if (allowed) setRoomActions(input, allowed);
     controller.poll(0);
     button(4, true);
     button(13, true);

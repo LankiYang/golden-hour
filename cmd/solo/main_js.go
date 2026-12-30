@@ -1,21 +1,38 @@
 //go:build js && wasm
 
-// Built by tools/build-solo.mjs with only simulation assets embedded.
+// A single worker runs one map version supplied by the release catalog.
 package main
 
 import (
-	"embed"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"syscall/js"
 	"time"
 
-	"github.com/LankiYang/golden-hour/assets"
 	"github.com/LankiYang/golden-hour/internal/game"
 )
 
-//go:embed maps docs .local/cordon/poses.json
-var fieldData embed.FS
+// Only copy assets requested by the same loaders used on the server.
+type workerAssets struct{ js.Value }
+
+func (files workerAssets) ReadFile(name string) ([]byte, error) {
+	if files.Type() != js.TypeObject {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+	}
+	src := files.Get(name)
+	if src.IsUndefined() {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	}
+	if !src.InstanceOf(js.Global().Get("Uint8Array")) || src.Length() == 0 {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+	}
+	data := make([]byte, src.Length())
+	if js.CopyBytesToGo(data, src) != len(data) {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: io.ErrUnexpectedEOF}
+	}
+	return data, nil
+}
 
 type peer struct{}
 
@@ -35,15 +52,14 @@ func (peer) Snapshot(b []byte) {
 }
 func (peer) Close(reason string) { peer{}.Send(game.Event{"type": "failed", "message": reason}) }
 
+func loadHub() (*game.Hub, error) {
+	g := js.Global()
+	defer g.Delete("soloFiles")
+	return game.NewSoloHub(workerAssets{g.Get("soloFiles")}, g.Get("soloMap").String(), g.Get("soloVersion").String())
+}
+
 func main() {
-	// Use the exact same versioned map registry and data embedded in the server.
-	// Only the optional cooperative field has its own asset source.
-	id := js.Global().Get("soloMap").String()
-	var files fs.FS = assets.Maps
-	if id == "cordon-field" {
-		files = fieldData
-	}
-	h, err := game.NewSoloHub(files, id, js.Global().Get("soloVersion").String())
+	h, err := loadHub()
 	if err != nil {
 		peer{}.Close(err.Error())
 		return

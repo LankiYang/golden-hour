@@ -299,15 +299,9 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   height: 4.8rem;
 }
 
-body.online-session:not(.cordon-session) #fu,
-body.online-session:not(.solo-grenades) #wfrag,
-body.online-session #k9-own,
-body.online-session #k9-foe,
-body.online-session #k9-edge,
-body.online-session #k9-alarm,
-body.online-session #k9-threat,
-body.online-session #k9-prox,
-body.online-session #gs-fu {
+body[data-disabled-actions~="grenade"] #wfrag,
+body[data-disabled-actions~="k9"]:not(.cordon-session) #fu,
+body[data-disabled-actions~="k9"] :is(#k9-own, #k9-foe, #k9-edge, #k9-alarm, #k9-threat, #k9-prox, #gs-fu) {
   display: none !important;
 }
 .online-squad .tbl .online-member span:nth-child(2) {

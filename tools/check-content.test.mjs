@@ -35,6 +35,9 @@ test('release checks require compatible map, mode, training and wire definitions
   const bad = structuredClone(training);
   bad.profiles.team.modes[0].native = true;
   assert.throws(() => verifyContent(catalog, bad), /训练模式/);
+  const classic = structuredClone(training);
+  classic.profiles.team.classic = true;
+  assert.throws(() => verifyContent(catalog, classic), /训练模式/);
   const incomplete = structuredClone(training);
   delete incomplete.profiles.team.difficulties;
   assert.throws(() => verifyContent(catalog, incomplete), /训练模式/);
@@ -61,7 +64,7 @@ test('replaying weapon adapters preserves the exact shipped renderer and refuses
   assert.throws(() => validateStartupAssets(Buffer.concat([bundle, Buffer.of(32)]), pack), /Obsolete startup pack/);
 });
 
-test('native training skips online-only playlists and selects an eligible map', async () => {
+test('unlisted TDM maps default to room simulation and online-only playlists stay hidden', async () => {
   const online = {id:'arena', version:'1', modes:['blitz']};
   const native = {id:'home', version:'1', modes:['tdm']};
   const registry = {schema:1, maps:[online, native], defaultMap:online.id};
@@ -73,6 +76,8 @@ test('native training skips online-only playlists and selects an eligible map', 
   };
   const result = await loadTrainingCatalog(fetcher);
   assert.equal(result.defaultMap, native.id);
+  assert.deepEqual(result.maps[0].training.modes, [{id:'tdm',name:'团队死斗'}]);
+  assert.ok(!result.maps[0].training.classic);
   assert.deepEqual(result.maps.map(m => m.id), [native.id]);
   registry.training = training.profiles;
   assert.deepEqual((await loadTrainingCatalog(fetcher)).maps.map(m => m.id), [online.id, native.id]);

@@ -1,11 +1,18 @@
 // Exercise the real offline worker and menu in one browser across map changes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { trainingByMap } from '../../client/maps/training-catalog.js';
 import { waitForMenu, configureGraphics, readRoomDiagnostics } from './browser.mjs';
 
 const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 const base = 'http://127.0.0.1:18095';
-const maps = (process.env.SINGLE_MAP || process.env.TDM_MAPS || 'killhouse,rust,crash,favela').split(',').map(id => id.trim());
+const selection = process.argv.find(arg => arg.startsWith('--map='))?.slice(6);
+const requested = selection || process.env.SINGLE_MAP || process.env.TDM_MAPS;
+const registry = await (await fetch(base + '/assets/maps/catalog.json')).json();
+const profiles = trainingByMap(registry.training, new Map(registry.maps.map(m => [m.id,m])));
+const maps = requested ? requested.split(',').map(id => id.trim()) :
+  registry.maps.filter(m => profiles.get(m.id)?.modes.some(mode => mode.id === 'tdm')).map(m => m.id);
+assert.ok(maps.length, 'missing solo team deathmatch maps');
 const report = { maps: [], errors: [] };
 const browser = await chromium.launch({
   headless: true, executablePath: process.env.GH_CHROME_PATH || undefined,
@@ -27,6 +34,9 @@ function observeTraining() {
         q.events.push(data);
       }
       if (event.type === 'event' && data?.type === 'kill') q.kill ??= data;
+      if (event.type === 'event' && data?.type === 'grenade-stock') {
+        queueMicrotask(() => { q.receipt = { ...data, displayed: GH.debug.ctx.arsenal.grenades }; });
+      }
       if (event.type === 'snapshot' && data.phase === 'live') {
         q.start ??= data.players;
         q.scores = data.scores;
@@ -78,8 +88,25 @@ async function play(map) {
   const victim = players.find(p => p.id === firstKill.victim);
   assert.ok(killer?.bot && victim && killer.team !== victim.team && result.scores[killer.team] > 0);
   assert.ok(triangles > 100);
+  console.log('live solo TDM', map, result.tick, 'triangles', triangles);
+  // Exercise the actual key binding and release animation. Death during
+  // wind-up cancels a throw, so retry on a fresh life in that case.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.waitForFunction(() => qa.receipt || (GH.debug.player.alive && GH.debug.input.enabled &&
+      GH.debug.ctx.arsenal.state === 'ready'), null, {polling:200, timeout:120000});
+    if (!await page.evaluate(() => !!qa.receipt)) {
+      console.log('throwing', map, attempt + 1);
+      await page.keyboard.press('g', {delay:120});
+    }
+    await page.waitForFunction(() => qa.receipt || !GH.debug.player.alive, null, {polling:200, timeout:60000});
+    result.receipt = await page.evaluate(() => qa.receipt);
+    if (result.receipt) break;
+  }
+  assert.equal(result.receipt?.equipment, 'frag');
+  assert.equal(result.receipt.remaining, 1);
+  assert.equal(result.receipt.displayed, 1);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => GH.G.state === 'paused' && GH.debug.ctx.hud.menus.page === 'pause');
+  await page.waitForFunction(() => GH.G.state === 'paused' && GH.debug.ctx.hud.menus.page === 'pause', null, {timeout:60000});
   // Confirm twice within the menu's three-second window, even on software GL.
   await page.evaluate(() => {
     const menus = GH.debug.ctx.hud.menus;
@@ -88,7 +115,7 @@ async function play(map) {
   });
   await page.waitForFunction(() => GH.debug.ctx.hud.menus.page === 'training' &&
     !document.body.classList.contains('online-session') && qa.net.worker === null);
-  assert.equal(await page.evaluate(() => document.body.classList.contains('solo-grenades')), false);
+  assert.equal(await page.evaluate(() => document.body.hasAttribute('data-disabled-actions')), false);
   report.maps.push(result);
   console.log('verified solo TDM', map, result.moved, firstKill.weapon);
 }
@@ -99,7 +126,7 @@ try {
   await page.addInitScript(configureGraphics);
   await page.addInitScript(observeTraining);
   await page.goto(base);
-  await waitForMenu(page, '#training-map');
+  await waitForMenu(page, '#training-map', 150000);
   await page.locator('#pg-main [data-act=training]').click();
   for (const map of maps) await play(map);
   assert.deepEqual(report.errors, []);
@@ -109,7 +136,10 @@ try {
   report.diagnostics = await readRoomDiagnostics(page);
   report.training = await page.evaluate(() => ({
     status: document.querySelector('#training-status')?.textContent, tick: window.qa?.tick,
-    moved: window.qa?.moved.map(team => team.size), kill: window.qa?.kill,
+    moved: window.qa?.moved.map(team => team.size), kill: window.qa?.kill, receipt: window.qa?.receipt,
+    clipTime: window.GH?.debug?.ctx.arsenal.clipT, duration: window.GH?.debug?.ctx.arsenal.clipDur,
+    deaths: window.GH?.debug?.player.deaths, alive: window.GH?.debug?.player.alive,
+    weaponState: window.GH?.debug?.ctx.arsenal.state, inputEnabled: window.GH?.debug?.input.enabled,
   })).catch(() => null);
   throw error;
 } finally {

@@ -1,3 +1,4 @@
+import { actionsFor } from "./action-policy.js";
 import { TouchInput, stickVector } from "./touch-input.js";
 import { GyroAim } from "./gyro-aim.js";
 import "./input-devices.js";
@@ -5,6 +6,7 @@ import { startupPolicy } from "./performance-policy.js";
 import { defaultLayout, normalizeLayout, controlRect, readLayout, saveLayout, canStartLook, touchLookDelta, LAYOUT_KEY } from "./touch-layout.js";
 import { lockLandscapeOrientation, requestLandscape } from "./screen-orientation.js";
 
+const actionId = action => action === "upgrade" ? "k9" : action;
 const heldActions = {
   fire: "Mouse0",
   aim: "Mouse1",
@@ -283,26 +285,24 @@ export class TouchControls {
       if (this.rotateQuitButton.hidden !== quitHidden) this.rotateQuitButton.hidden = quitHidden;
     }
     const alive = debug.player.alive;
-    const online = document.body.classList.contains("online-session");
-    const grenades = !online || document.body.classList.contains("solo-grenades");
+    const policy = actionsFor(this.state.input);
     const interactive = this.enabled && !this.portrait && !document.hidden && playing && alive && debug.ctx.match.state !== "countdown" && debug.ctx.match.state !== "over";
     const view = this.view;
     if ((!interactive && this.interactive) ||
-        (this.enabled && view && (view.online !== online || view.grenades !== grenades))) this.reset();
+        (this.enabled && view && view.policy !== policy)) this.reset();
     this.interactive = interactive;
-    this.online = online;
     if (globalThis.GHInput?.effective !== "gamepad")
       this.state.input.touchActive = this.enabled && !this.portrait && !document.hidden && playing;
     const board = this.state.input.keys.has("Tab") || this.state.input.touchKeys.has("Tab");
     const aiming = interactive && !!this.state.input.aim?.requested();
     this.gyro.sync();
     if (view && view.state === G.state && view.phase === debug.ctx.match.state &&
-        view.alive === alive && view.online === online && view.grenades === grenades && view.board === board && view.aiming === aiming &&
+        view.alive === alive && view.policy === policy && view.board === board && view.aiming === aiming &&
         view.portrait === this.portrait && view.enabled === this.enabled &&
         view.hidden === document.hidden && view.revision === this.state.revision &&
         view.stance === debug.player.stance && view.mode === debug.player.mode) return;
     this.view = {
-      state: G.state, phase: debug.ctx.match.state, alive, online, grenades, board, aiming,
+      state: G.state, phase: debug.ctx.match.state, alive, policy, board, aiming,
       portrait: this.portrait, enabled: this.enabled, hidden: document.hidden,
       revision: this.state.revision, stance: debug.player.stance, mode: debug.player.mode,
     };
@@ -325,12 +325,12 @@ export class TouchControls {
     for (const [action, button] of this.buttons) {
       if (action in heldActions || action === "crouch" || action === "swap" || action === "sprint")
         button.disabled = !interactive;
-      if (action === "grenade") button.hidden = !grenades;
-      if (action === "upgrade" || action === "dive") button.hidden = online;
+      const enabled = policy[actionId(action)];
+      if (enabled !== undefined) button.hidden = !enabled;
       if (button.hasAttribute("aria-pressed")) {
         const code = heldActions[action] || toggleActions[action];
         const pressed = action === "aim" ? aiming : action === "crouch"
-          ? (online ? this.state.input.touchKeys.has("KeyC") : debug.player.stance === "crouch" || debug.player.mode === "slide")
+          ? (policy.holdCrouch ? this.state.input.touchKeys.has("KeyC") : debug.player.stance === "crouch" || debug.player.mode === "slide")
           : this.state.input.touchKeys.has(code);
         const value = String(pressed);
         if (button.getAttribute("aria-pressed") !== value) button.setAttribute("aria-pressed", value);
@@ -343,7 +343,9 @@ export class TouchControls {
     if (button?.disabled || button?.hidden) return;
     event.preventDefault();
     const action = button?.dataset.action;
-    if (action && !(action in heldActions) && !(this.online && action === "crouch")) {
+    const policy = actionsFor(this.state?.input);
+    if (policy[actionId(action)] === false) return;
+    if (action && !(action in heldActions) && !(policy.holdCrouch && action === "crouch")) {
       this.tap(action);
       return;
     }
@@ -357,7 +359,7 @@ export class TouchControls {
       kind = action === "fire" && !this.layout.fireLook ? "button" : "look";
       element = button || this.look;
       code = heldActions[action];
-    } else if (action === "crouch" && this.online) {
+    } else if (action === "crouch" && policy.holdCrouch) {
       kind = "button";
       element = button;
       code = "KeyC";
@@ -445,7 +447,8 @@ export class TouchControls {
     this.update();
   }
   tap(action) {
-    if (this.buttons.get(action)?.hidden) return;
+    const policy = actionsFor(this.state?.input);
+    if (this.buttons.get(action)?.hidden || policy[actionId(action)] === false) return;
     if (action === "fullscreen") return this.fullscreen();
     if (!this.bind()) return;
     if (action === "pause") {
@@ -462,7 +465,7 @@ export class TouchControls {
     } else if (this.interactive) {
       if (toggleActions[action]) this.state.toggle(toggleActions[action]);
       else if (action === "crouch") {
-        if (this.online) this.state.pulse("KeyC");
+        if (policy.holdCrouch) this.state.pulse("KeyC");
         else {
           const crouched = this.gh.debug.player.stance === "crouch" || this.gh.debug.player.mode === "slide";
           if (crouched) this.state.release("KeyC");

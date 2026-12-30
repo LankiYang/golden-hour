@@ -1,10 +1,47 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
-import { WEAPON_CATALOG, indexWeaponCatalog } from "../client/weapon-catalog.js";
+import { checkWeaponCatalog, validateBalance } from "./sync-weapon-catalog.mjs";
+import { balance } from "./weapon-source/balance.mjs";
+import { ATTACHMENT_SLOTS, WEAPON_ATTACHMENT_CHOICES, WEAPON_BY_ID, WEAPON_CATALOG, indexWeaponCatalog } from "../client/weapon-catalog.js";
+import { validateWeaponRigs, weaponRig } from "../client/weapon-rigs.js";
 import { WEAPONS, decodeCosmeticEvent, decodeSnapshot } from "../client/net.js";
 
 test("Go and browser use the same weapon slots, build channels and public models", checkWeaponCatalog);
+
+test("factory rigs use the first choice and require calibrated actions, grips and sockets", () => {
+  for (const weapon of WEAPON_CATALOG.filter(w => w.model?.shell)) {
+    const rig = weaponRig(weapon);
+    for (const slot of ATTACHMENT_SLOTS)
+      assert.equal(rig.defaults[slot], WEAPON_ATTACHMENT_CHOICES[weapon.id][slot][0]);
+    assert.equal(rig.slots[rig.underbarrelPart], "underbarrel");
+  }
+  for (const patch of [{ shell: "acr" }, { shell: "ghost" }, { action: "missing" }]) {
+    const catalog = structuredClone(WEAPON_BY_ID);
+    Object.assign(catalog.acr.model, patch);
+    assert.throws(() => validateWeaponRigs(catalog), /animation shell or action/);
+  }
+  for (const [slot, message] of [["optic", /optic socket/], ["muzzle", /muzzle socket/], ["magazine", /floorplate/]]) {
+    const choices = structuredClone(WEAPON_ATTACHMENT_CHOICES);
+    choices.acr[slot].push("newpart");
+    assert.throws(() => validateWeaponRigs(WEAPON_BY_ID, choices), message);
+  }
+});
+
+test("extended weapons reject missing, unknown and invalid server modifiers", () => {
+  for (const change of [
+    parts => delete parts.acrquiet,
+    parts => parts.unknown = {},
+    parts => parts.acr45.mag = 70_000,
+    parts => delete parts.acr45.reserve,
+    parts => parts.acrreflex.adsTime = 0,
+    parts => parts.acrquiet.reload = .8,
+    parts => parts.acrlight.mobility = NaN,
+  ]) {
+    const entries = structuredClone(balance);
+    change(entries.acr.attachments);
+    assert.throws(() => validateBalance(entries), /attachment/);
+  }
+});
 
 test("v1 wire slots survive changes to presentation order and decode in both packet types", () => {
   const original = ["ar", "smg", "shotgun", "pistol", "m200", "rpk", "acr", "vector", "scar", "mk14"];

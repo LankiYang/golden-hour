@@ -1,3 +1,5 @@
+import { syncActionClip } from "./native-room.js";
+import { actionsFor } from "./action-policy.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hotelScene } from "./maps/hotel-scene.js";
@@ -80,7 +82,7 @@ test('online empty reload waits for a refill and suppresses repeated reload requ
   const slot = { def: { id: 'pistol' }, ammo: 0, reserve: 90 };
   const arsenal = engine.ctx.arsenal = { slot, slots: [slot], state: 'ready', clip: {} };
   engine.ctx.vm = { release() {} };
-  engine.original = { reload() { this.state = 'reload'; } };
+  engine.nativeRoom = { reload() { engine.ctx.arsenal.state = 'reload'; } };
   engine.net.send = async command => { commands.push(command.type); };
   const frame = (reload, ammo, reserve) => engine.reconcileAmmo({ weapon: 'pistol', alive: true, reload, ammo, reserve });
 
@@ -123,7 +125,7 @@ test('a refilled magazine confirms reload when the in-progress snapshots never a
   const newSlot = { def: { id: 'pistol' }, ammo: 0, reserve: 90 };
   const arsenal = engine.ctx.arsenal = { slot: newSlot, slots: [oldSlot, newSlot], state: 'ready' };
   engine.ctx.vm = { release() {} };
-  engine.original = { reload() { this.state = 'reload'; } };
+  engine.nativeRoom = { reload() { engine.ctx.arsenal.state = 'reload'; } };
   engine.net.send = async () => {};
 
   engine.startReload();
@@ -844,14 +846,16 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
   };
   try {
     engine.ready = async () => {};
-    engine.controls = { abort() {} };
+    engine.active = false;
     engine.input = { keys: new Set(), touchKeys: new Set(), unlock() {}, el: { addEventListener() {} } };
     engine.ctx.match = { ...engine.ctx.match, k9: { clear() {} }, bots: [] };
     engine.ctx.hud = { ...engine.ctx.hud, show() {}, menus: { go() {} }, map: { blips: [] } };
     engine.ctx.arsenal = { slots: [{ def: { id: 'ar' } }], reset() {} };
     engine.ctx.audio = { ...engine.ctx.audio, music: { menu() {} } };
     engine.ctx.combat = {};
-    engine.original = { actors: [], bots: [], arsenal: {}, scoreLimit: 40 };
+    engine.ctx.match.scoreLimit = 40;
+    await engine.enter('ar');
+    resets.length = 0;
     engine.ctx.match.scoreLimit = 180;
     p.reset = () => {};
     engine.exit();
@@ -873,6 +877,20 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
     pages.length = 0;
     await engine.enter('ar', undefined, 'training');
     assert.deepEqual(pages, ['training'], 'local simulation must never open the network directory');
+    engine.exit();
+
+    const prototype = { _load() {} };
+    Object.setPrototypeOf(engine.ctx.arsenal, prototype);
+    engine.ctx.hud.menus.go = () => { throw new Error('menu failure'); };
+    await assert.rejects(engine.enter('ar'), /menu failure/);
+    assert.equal(engine.active, false);
+    assert.equal(engine.ctx.arsenal._throw, nativeThrow);
+    assert.equal(Object.hasOwn(engine.ctx.arsenal, '_load'), false);
+    assert.equal(engine.ctx.arsenal._load, prototype._load);
+    assert.equal(engine.ctx.match.scoreLimit, 40);
+    assert.equal(actionsFor(engine.input).k9, true);
+    assert.equal(document.body.dataset.disabledActions, undefined);
+    engine.exit();
   } finally {
     globalThis.document = oldDocument;
   }
@@ -958,7 +976,7 @@ test('co-op pickups during reload and missing weapon snapshots cannot freeze the
   const slot = { def: { id: 'vector' }, ammo: 0, reserve: 60 };
   const arsenal = engine.ctx.arsenal = { slot, slots: [slot], state: 'ready' };
   engine.ctx.vm = { release() {} };
-  engine.original = { reload() { this.state = 'reload'; } };
+  engine.nativeRoom = { reload() { engine.ctx.arsenal.state = 'reload'; } };
   engine.net.send = async () => {};
   engine.startReload();
   engine.reconcileAmmo({ weapon: 'vector', alive: true, reload: 1200, ammo: 0, reserve: 90 });
@@ -1007,7 +1025,7 @@ test('reload rejection is scoped to one request and leaves its replacement intac
   const slot = {def:{id:'vector', mag:25}, ammo:0, reserve:65};
   const a = engine.ctx.arsenal = {slot, slots:[slot], state:'ready'};
   engine.ctx.vm = {release() {}};
-  engine.original = {reload() { this.state = 'reload'; }};
+  engine.nativeRoom = { reload() { engine.ctx.arsenal.state = 'reload'; } };
   engine.net.send = async command => sent.push(command);
   engine.startReload();
   const reject = {type:'reload-rejected', nonce:sent[0].nonce};
@@ -1052,36 +1070,87 @@ test("grenades follow mode and life across room snapshots, loadout changes and e
   const map = {mapId:'test',version:'1',colliders:[]};
   engine.setRoom(room,map);
   engine.resetArsenal('ar',true);
-  engine.throwGrenade();
+  engine.equipment.release('grenade');
   assert.equal(arsenal.grenades,0);
   assert.deepEqual(sent,[]);
-  engine.setRoom({...room,modeState:{grenadesPerLife:2}},map);
+  const granted = {...room,modeState:{equipment:[{id:'frag',perLife:2}]}};
+  engine.setRoom(granted);
+  const policy = actionsFor(engine.input);
+  assert.equal(policy.grenade, true);
   p.alive = false;
   snapshot(0);
   assert.equal(arsenal.grenades,2);
   sent.length = 0;
   engine.gh.G.state = 'paused';
-  engine.throwGrenade();
+  engine.equipment.release('grenade');
   engine.gh.G.state = 'playing';
-  engine.throwGrenade();
+  engine.equipment.release('grenade');
   assert.equal(sent.length,1);
-  assert.equal(sent[0].type,'throw-grenade');
+  assert.equal(sent[0].type,'use-equipment');
+  assert.equal(sent[0].equipment,'frag');
   assert.equal(sent[0].round,4);
   assert.ok(Math.abs(sent[0].pitch-Math.PI/6)<1e-6);
   assert.equal(arsenal.grenades,2, 'wait for stock confirmation');
-  for (const remaining of [1,1,7,-1]) engine.applyEvent({type:'grenade-stock',remaining});
+  engine.applyEvent({type:'grenade-stock',remaining:0,equipment:'frag',round:3});
+  engine.applyEvent({type:'grenade-stock',remaining:0,equipment:'other',round:4});
+  assert.equal(arsenal.grenades,2, 'wrong round and other equipment are ignored');
+  for (const remaining of [1,1,2,7,-1]) engine.applyEvent({type:'grenade-stock',remaining,equipment:'frag',round:4});
+  engine.setRoom(structuredClone(granted));
+  assert.equal(actionsFor(engine.input),policy,'repeated room events preserve held controls');
   engine.resetArsenal('ar');
   snapshot(0);
   assert.equal(arsenal.grenades,1,'changing weapon cannot refill');
   engine.applyEvent({type:'grenade-stock',remaining:0});
-  engine.throwGrenade();
+  engine.equipment.release('grenade');
   assert.equal(sent.length,1);
   assert.deepEqual(cues,['grenade_throw','grenade_throw']);
   p.alive = false;
   snapshot(0);
   assert.equal(arsenal.grenades,2);
-  engine.configureGrenades(0);
+  engine.setRoom(room);
+  assert.equal(arsenal.grenades,0, 'revoking a grant clears the equipped slot immediately');
   engine.resetArsenal('ar',true);
   engine.applyEvent({type:'grenade-stock',remaining:2});
   assert.equal(arsenal.grenades,0, 'unrelated room ignores late stock');
+});
+
+test("explicit room equipment wins over a legacy grant, and legacy workers still receive their release", () => {
+  const {engine,p} = fixture();
+  const sent = [];
+  engine.ctx.arsenal.reset = () => {};
+  engine.net.send = async command => sent.push(command);
+  engine.room = { round: 3 };
+  engine.gh = { G: { state: 'playing' } };
+  p.viewDir = new Vector3(0,0,-1);
+  for (const equipment of [[], null, [{id:'unknown', perLife:2}], [{id:'frag', perLife:0}]]) {
+    engine.equipment.configure({ equipment, grenadesPerLife:2 }, ['interact']);
+    engine.resetArsenal('ar', true);
+    engine.equipment.release('grenade');
+    assert.equal(actionsFor(engine.input).grenade, false);
+    assert.equal(actionsFor(engine.input).interact, true);
+  }
+  assert.equal(sent.length,0);
+  engine.equipment.configure({ grenadesPerLife:2 });
+  engine.resetArsenal('ar', true);
+  engine.equipment.release('grenade');
+  assert.equal(actionsFor(engine.input).interact, false);
+  assert.equal(sent[0].type,'throw-grenade');
+});
+
+test("room clips catch up after a slow frame without advancing a paused worker or overriding reload", () => {
+  for (const state of ["draw", "holster", "throw"]) {
+    const arsenal = { state, clipT: .05, clipDur: 1.2 };
+    syncActionClip(arsenal, 120, 126);
+    assert.equal(arsenal.clipT, .05, "snapshot jitter");
+    syncActionClip(arsenal, 120, 150);
+    assert.equal(arsenal.clipT, .5);
+    syncActionClip(arsenal, 120, 150);
+    syncActionClip(arsenal, 120, 118);
+    assert.equal(arsenal.clipT, .5);
+    syncActionClip(arsenal, 120, 300);
+    assert.equal(arsenal.clipT, 1.2);
+  }
+  const reload = { state: "reload", clipT: .05, clipDur: 2 };
+  syncActionClip(reload, 120, 300);
+  assert.equal(reload.clipT, .05);
 });

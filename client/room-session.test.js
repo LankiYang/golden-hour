@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerMapScene, registerModeAdapter } from "./content-adapters.js";
+import { prepareClassicTraining } from "./classic-training.js";
+import { nativeScene, registerMapScene, registerModeAdapter } from "./content-adapters.js";
 import { RoomSession } from "./room-session.js";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -18,7 +19,7 @@ function room(patch = {}) {
 registerMapScene("testmap", { prepare: context => context.engine.mount(context) });
 registerModeAdapter("testmode", { prepare: context => context.engine.mountMode(context) });
 
-function fixture({ authorize, connect, mount, getMap, timeout = 500 } = {}) {
+function fixture({ authorize, connect, mount, getMap, engine: sharedEngine, timeout = 500 } = {}) {
   const log = [], commands = [], frames = [], errors = [];
   const net = Object.assign(new EventTarget(), {
     id: 4, writer: {}, checkSupport() {},
@@ -30,7 +31,7 @@ function fixture({ authorize, connect, mount, getMap, timeout = 500 } = {}) {
     async leave() { log.push("leave"); },
     async send(value) { commands.push(value); },
   });
-  const engine = {
+  const engine = sharedEngine ?? {
     ctx: { settings: { primary: "ar" }, match: {} }, log,
     mount: mount || (() => { log.push("mount"); return () => log.push("dispose-scene"); }),
     mountMode() { return () => log.push("dispose-mode"); },
@@ -138,12 +139,13 @@ test("leaving during mode loading unwinds the map HUD before engine exit, even o
   engine.mountMode = () => mode.promise;
   const first = session.join("quick");
   await tick();
+  const request = session.scene.request;
   await session.leave();
   assert.deepEqual(log.slice(1), ["leave", "dispose-scene", "exit"]);
   assert.equal(update, native);
 
   mode.resolve(() => log.push("dispose-late-mode"));
-  await Promise.all([first, session.scene.mount]);
+  await Promise.all([first, assert.rejects(request, { name: "AbortError" })]);
   assert.deepEqual(log.slice(1), ["leave", "dispose-scene", "exit", "dispose-late-mode"]);
   engine.mountMode = mountMode;
   await session.join("quick");
@@ -254,4 +256,67 @@ test("quick join uses the primary accepted by local unlock checks for hello and 
   assert.equal(log[0].primary, "ar");
   assert.equal(commands[0].weapon, "ar");
   await session.leave();
+});
+
+test("cancelled solo and classic decoders drain before another session mounts on the same engine", async t => {
+  const solo = pending(), classic = pending(), order = [];
+  const { session, engine } = fixture({ mount() {
+    order.push("solo");
+    return solo.promise;
+  } });
+  const first = session.join("quick");
+  await tick();
+  await session.leave();
+  t.mock.method(nativeScene, "prepare", () => {
+    order.push("classic");
+    return classic.promise;
+  });
+  const controller = new AbortController();
+  const training = prepareClassicTraining({
+    engine, map: nativeScene.trainingMap, signal: controller.signal, loading: {},
+  });
+  await tick();
+  assert.deepEqual(order, ["solo"]);
+  solo.resolve(() => order.push("dispose-solo"));
+  await tick();
+  assert.deepEqual(order, ["solo", "dispose-solo", "classic"]);
+
+  controller.abort();
+  engine.mount = () => { order.push("online"); };
+  const online = fixture({ engine }).session;
+  const last = online.join("quick");
+  await tick();
+  assert.equal(order.at(-1), "classic");
+  classic.resolve(() => order.push("dispose-classic"));
+  await Promise.all([first, assert.rejects(training, { name: "AbortError" }), last]);
+  assert.deepEqual(order, ["solo", "dispose-solo", "classic", "dispose-classic", "online"]);
+  assert.equal(online.phase, "joined");
+  await online.leave();
+});
+
+test("cancelling a queued room skips its adapter without blocking unrelated engines", async () => {
+  const decoder = pending();
+  const { session, engine } = fixture({ mount: () => decoder.promise });
+  const first = session.join("quick");
+  await tick();
+  await session.leave();
+  let mounts = 0;
+  engine.mount = () => { mounts++; };
+  const queued = fixture({ engine }).session;
+  const second = queued.join("quick");
+  await tick();
+  await queued.leave();
+
+  const independent = fixture().session;
+  await independent.join("quick");
+  assert.equal(independent.phase, "joined");
+  await independent.leave();
+
+  decoder.reject(Error("cancelled decoder"));
+  await Promise.all([first, second]);
+  await tick();
+  assert.equal(mounts, 0);
+  await queued.join("quick");
+  assert.equal(mounts, 1);
+  await queued.leave();
 });

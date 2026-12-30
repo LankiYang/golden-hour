@@ -1,3 +1,4 @@
+import { actionsFor } from "./action-policy.js";
 // Physical keyboard/mouse bindings translate to the prototype's stable input
 // codes. Touch and gamepad already write those codes on their own channel.
 export const KEY_BINDINGS_KEY = "gh-key-bindings-v1";
@@ -109,8 +110,9 @@ export class BoundInput {
   }
   press(code) {
     if (this.held.has(code)) return;
-    const canonical = this.bindings.byCode.get(code)?.code;
-    if (!canonical) return;
+    const action = this.bindings.byCode.get(code);
+    if (!action || actionsFor(this.input)[action.id] === false) return;
+    const canonical = action.code;
     this.held.set(code, canonical);
     if (!this.input.keys.has(canonical)) {
       this.input.keys.add(canonical);

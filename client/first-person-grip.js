@@ -64,9 +64,9 @@ function vertical(y, z) {
 // Hip transform is independent of the optic's eye relief and aim axis. The
 // trigger hand keeps its native trigger/selector poses relative to the grip.
 const profiles = {
-  ar:     { hip: [.091, -.151, -.285], rot: [.027, .053, -.015], left: support.ar },
-  m200:   { hip: [.063, -.140, -.348], rot: [.024, .030, -.018], left: support.m200, right: [12, -23, 204], mag: [-44, -141, -134] },
-  rpk:    { hip: [.081, -.154, -.367], rot: [.007, .020, -.015], left: support.rpk, right: [12, -24, 232], mag: [-44, -151, -128] },
+  ar:     { hip: [.091, -.151, -.285], rot: [.027, .053, -.015], left: support.ar, factoryOnly: true },
+  m200:   { hip: [.063, -.140, -.348], rot: [.024, .030, -.018], left: support.m200, poleX: .44, right: [12, -23, 204], mag: [-44, -141, -134] },
+  rpk:    { hip: [.081, -.154, -.367], rot: [.007, .020, -.015], left: support.rpk, drum: 'rpk75', right: [12, -24, 232], mag: [-44, -151, -128] },
   acr:    { hip: [.085, -.148, -.343], rot: [.024, .044, -.018], left: support.acr, right: [12, -23, 230], mag: [-44, -151, -151],
     mounts: { acrvgrip: vertical(-48, -295), acrangled: support.acrangled } },
   vector: { hip: [.087, -.135, -.333], rot: [.030, .049, -.022], left: vertical(-70, -246), right: [12, -20, 227], mag: [-44, -193, -127],
@@ -87,6 +87,22 @@ const floorplates = {
   scar: [-188, -95], scar30: [-264, -95], scarfast: [-220, -95],
   mk14: [-179, -91], mk1430: [-260, -91], mk14fast: [-212, -91],
 };
+
+// Checked alongside model sockets at catalog generation time. Attachments
+// without a distinct hold share the factory grip, but each magazine has its
+// own contact point during the reload.
+export function validateRifleGrip(id, choices) {
+  const profile = profiles[id];
+  if (!profile?.left) throw Error('Missing rifle grip: ' + id);
+  for (const mount of Object.keys(profile.mounts ?? {})) {
+    if (!choices.underbarrel.includes(mount)) throw Error('Unknown grip mount: ' + mount);
+  }
+  if (!profile.right) return;
+  for (const magazine of [id, ...choices.magazine.slice(1)]) {
+    if (!floorplates[magazine]) throw Error('Missing magazine floorplate: ' + magazine);
+  }
+  if (profile.drum && !choices.magazine.includes(profile.drum)) throw Error('Unknown drum: ' + profile.drum);
+}
 
 function atWrist(grip, wrist) {
   return { ...grip, pos: grip.pos.clone().fromArray(wrist).multiplyScalar(.001) };
@@ -115,7 +131,7 @@ export function configureRifleGrip(gun, id, build = {}) {
   if (!profile) return;
   const { grips, arms, hip } = gun;
   // Native accessory grips already follow the carbine's procedural mounts.
-  if (id === 'ar' && (build.stock !== 'std' || build.camo !== 'factory' ||
+  if (profile.factoryOnly && (build.stock !== 'std' || build.camo !== 'factory' ||
       (build.underbarrel !== 'none' && build.underbarrel !== 'laser'))) return;
   const left = profile.mounts?.[build.underbarrel] ?? profile.left;
   if (left.thenar) arms.L.material.userData.thenar = thenarUniform(arms, left.thenar);
@@ -134,7 +150,7 @@ export function configureRifleGrip(gun, id, build = {}) {
     const [baseY, baseZ] = floorplates[build.magazine] ?? floorplates[id];
     calibrated.magPush = atWrist(grips.magPush, [-17, baseY - 25, baseZ + 46]);
     // The drum is wider than a hand. Cradle its base instead of wrapping it.
-    calibrated.mag = build.magazine === 'rpk75'
+    calibrated.mag = profile.drum && build.magazine === profile.drum
       ? { ...calibrated.magPush, name: 'mag' }
       : atWrist(grips.mag, profile.mag);
   }
@@ -143,7 +159,7 @@ export function configureRifleGrip(gun, id, build = {}) {
   arms.cfg = {
     ...cfg, reach: .93,
     shoulderL: cfg.shoulderL.clone().set(-.245, -.30, 0),
-    pole: cfg.pole.clone().set(id === 'm200' ? .44 : .60, -1, .06),
+    pole: cfg.pole.clone().set(profile.poleX ?? .60, -1, .06),
     up: cfg.up.clone().set(-.5, 1, .30).normalize(),
   };
   hip.pos.fromArray(profile.hip);

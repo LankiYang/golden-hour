@@ -1,7 +1,8 @@
 {
   "field": {
     "id": "cordon-field",
-    "version": "1"
+    "version": "1",
+    "simulation": "field.bin"
   },
   "profiles": {
     "survival": {
@@ -37,8 +38,7 @@
       "modes": [
         {
           "id": "tdm",
-          "name": "团队死斗",
-          "native": false
+          "name": "团队死斗"
         }
       ],
       "difficulties": [
@@ -53,13 +53,13 @@
     "team": {
       "maps": [
         "hotel",
-        "nuketown"
+        "nuketown",
+        "terminal"
       ],
       "modes": [
         {
           "id": "tdm",
-          "name": "团队死斗",
-          "native": true
+          "name": "团队死斗"
         },
         {
           "id": "hardpoint",
@@ -73,7 +73,29 @@
         "veteran"
       ],
       "difficultyLabel": "人机难度",
-      "defaultDifficulty": "regular"
+      "defaultDifficulty": "regular",
+      "classic": true
+    },
+    "standard": {
+      "maps": [
+        "sublevel-07",
+        "shipment"
+      ],
+      "modes": [
+        {
+          "id": "tdm",
+          "name": "团队死斗"
+        }
+      ],
+      "difficulties": [
+        "recruit",
+        "regular",
+        "hardened",
+        "veteran"
+      ],
+      "difficultyLabel": "人机难度",
+      "defaultDifficulty": "regular",
+      "classic": true
     }
   }
 }

@@ -26,13 +26,17 @@ async function files(directory, prefix = "") {
 
 async function checkTraining(base) {
   const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
-  const catalog = await loadTrainingCatalog(async url => new Response(await fs.readFile(url)));
-  for (const id of ['killhouse', 'rust', 'crash', 'favela']) {
+  const catalog = await loadTrainingCatalog(async url => {
+    assert.equal(url.href, new URL('assets/maps/catalog.json', base).href);
+    return new Response(await fs.readFile(url));
+  });
+  for (const id of ['hotel', 'nuketown', 'sublevel-07', 'shipment', 'terminal', 'killhouse', 'rust', 'crash', 'favela']) {
     const map = catalog.maps.find(entry => entry.id === id);
-    assert.deepEqual(map.training.modes, [{ id: 'tdm', name: '团队死斗', native: false }], id);
+    assert.deepEqual(map.training.modes[0], { id: 'tdm', name: '团队死斗' }, id);
     assert.equal(map.training.defaultDifficulty, 'regular');
+    assert.equal(!!map.training.classic, ['hotel', 'nuketown', 'sublevel-07', 'shipment', 'terminal'].includes(id));
   }
-  for (const id of ['hotel', 'nuketown']) {
+  for (const id of ['hotel', 'nuketown', 'terminal']) {
     const map = catalog.maps.find(entry => entry.id === id);
     assert.deepEqual(map.training.modes.map(mode => mode.id), ['tdm', 'hardpoint']);
   }
@@ -238,6 +242,11 @@ test('field candidate serves hashed actor URLs without exposing the second map',
   assert.ok(names.includes('assets/training/solo.bin'));
   assert.ok(names.includes('client/solo-worker.js'));
   assert.ok(!names.includes('assets/maps/cordon-field/1/gameplay.json'));
+  assert.ok(names.includes('assets/training/field.bin'));
+  const { loadSoloFiles } = await import(new URL('client/solo-map.js', base));
+  const simulation = await loadSoloFiles(field.id,field.version, async url => new Response(await fs.readFile(url)));
+  assert.deepEqual(simulation['maps/cordon-field/1/world.json'], new Uint8Array(
+    await fs.readFile(path.join(root,'content/cordon-field/1/world.json'))));
   const prefix = 'assets/maps/cordon-field/1/';
   const actors = JSON.parse(await fs.readFile(path.join(out, prefix, 'actors.json')));
   const manifest = JSON.parse(await fs.readFile(path.join(root, '.local/cordon', prefix, 'manifest.json')));

@@ -137,7 +137,7 @@ func (d *defusal) teamState(r *Room, team int) Event {
 func (h *Hub) roomForTeam(r *Room, team int) Event {
 	e := h.roomEvent(r)
 	if d, ok := r.Mode.(*defusal); ok {
-		e["modeState"] = d.teamState(r, team)
+		e["modeState"] = r.equipment.snapshot(d.teamState(r, team))
 	}
 	return e
 }

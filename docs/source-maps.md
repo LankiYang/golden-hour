@@ -80,7 +80,7 @@ go test -count=1 -run 'TestSource|TestLadder' ./internal/game
 node --test client/training-world.test.js client/map-picker.test.js
 ```
 
-更新地图后，按 [地图与模式](maps-and-modes.md) 的说明准备运动场资源，运行 `npm run build-solo` 重建单人训练包。
+更新地图后，按[地图与模式](maps-and-modes.md)的说明重新构建服务端和静态包。单人模拟器按版本加载选中的地图。
 
 完整 Go 测试让角色实走双方出生点之间的路线、142 个出生点到各自三个交战点的路线，并验证出生遮挡和九架梯子的落点。每张图另跑一局默认 40 分比赛，核对计分、复活和结算。加 `-short` 会跳过逐条实走。还可在本地 QA 服务运行时用下列命令验证同一对客户端连续切换地图、开局、结算和退房。
 

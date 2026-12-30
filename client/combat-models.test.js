@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import * as THREE from 'three';
 import { Box3, Group, Vector3 } from 'three';
 import { installCombatModels, preloadDefaultWeapon, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
+import { MODEL_WEAPONS } from './weapon-catalog.js';
+import { weaponRig } from './weapon-rigs.js';
 
 function customAsset(rootName, attachName) {
   const scene = new Group(), factory = new Group(); factory.name = rootName; scene.add(factory);
@@ -12,6 +14,12 @@ function customAsset(rootName, attachName) {
   }
   const attachments = new Group(); attachments.name = attachName; scene.add(attachments);
   return { scene, scenes: [scene, attachments] };
+}
+
+function catalogAsset(weapon) {
+  if (!weapon.model.shell) return { scene: { getObjectByName: () => ({}) } };
+  const spec = weaponRig(weapon);
+  return customAsset(spec.rootName, spec.variantScenes[0]);
 }
 
 test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon models', async () => {
@@ -408,6 +416,85 @@ test('one model failure does not shift or cancel other installation results', as
     operator: true, carbine: true, m200: true, rpk: true, acr: false, vector: false, scar: true, mk14: true,
   });
   assert.equal(warn.mock.callCount(), 2);
+});
+
+test('one dispatcher per builder survives repeated installs, reverse completion and malformed models', async t => {
+  const pending = new Map(), calls = [];
+  const load = name => new Promise(resolve => {
+    assert.ok(!pending.has(name), 'duplicate load: ' + name);
+    pending.set(name, resolve);
+  });
+  function native(id, options) {
+    calls.push({ owner: this, id, options });
+    return { id, root: new Group(), anchors: { muzzle: new Vector3(), sight: new Vector3() } };
+  }
+  const vm = { ctx: { buildGun: native }, guns: {} };
+  const botCtx = { worldGun: native };
+  const studio = { buildGun: native, items: new Map(), cards: new Map(), flat: new Map(), shaded: {} };
+  const ctx = { settings: { primary: 'mk14' }, botCtx, hud: { menus: { studio } } };
+  const GH = { debug: { vm, ctx } };
+  const warning = t.mock.method(console, 'warn', () => {});
+  const selected = installCombatModels(GH, { load });
+  const all = GH.combatModels;
+  const entries = [vm.ctx.buildGun, botCtx.worldGun, studio.buildGun];
+  assert.equal(installCombatModels(GH, { load }), selected);
+  assert.equal(GH.combatModels, all);
+  assert.equal(pending.size, MODEL_WEAPONS.length);
+  vm.ctx.buildGun('mk14');
+  assert.equal(calls.pop().id, 'mk14', 'native placeholder while loading');
+  for (const weapon of [...MODEL_WEAPONS].reverse()) {
+    const { model, id } = weapon;
+    pending.get(model.file)(id === 'acr' ? { scene: new Group() } : catalogAsset(weapon));
+    ctx.settings.primary = id;
+    const result = await installCombatModels(GH, { load });
+    assert.deepEqual(result, [model.key ?? id, id !== 'acr']);
+  }
+  await all;
+  assert.equal(warning.mock.callCount(), 1);
+  assert.deepEqual([vm.ctx.buildGun, botCtx.worldGun, studio.buildGun], entries);
+  assert.ok(!GH.readyWorldModels.has('acr'));
+  const loadout = { optic: 'irons', muzzle: 'mk14quiet' };
+  for (const [index, owner] of [vm.ctx, botCtx, studio].entries()) {
+    const options = owner === botCtx ? loadout : { build: loadout, detail: 'view' };
+    const gun = entries[index]('mk14', options);
+    assert.equal(gun.id, 'mk14');
+    assert.equal(gun.build, loadout);
+    assert.equal(gun.anchors.muzzle.z, -.928);
+    const call = calls.pop();
+    assert.equal(call.owner, owner);
+    assert.equal(call.id, 'ar');
+    assert.equal(!!call.options.configureGrip, owner === vm.ctx);
+    for (const id of ['acr', 'pistol']) {
+      entries[index](id, options);
+      assert.deepEqual(calls.pop(), { owner, id, options });
+    }
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a failed late rebuild restores all cached variants and keeps the active gun attached', async t => {
+  const clip = new Group();
+  const saved = optic => ({ id: 'acr', build: { optic }, root: new Group() });
+  const a = saved('irons'), b = saved('acrprism');
+  clip.add(a.root, b.root);
+  const vm = {
+    id: 'acr', gun: a, guns: { a, b }, ctx: { buildGun: id => ({ id }) },
+    build(ids, builds) {
+      if (builds.acr.optic === 'acrprism') throw Error('cannot compile optic');
+      const gun = this.guns.a = saved('irons');
+      clip.add(gun.root);
+    },
+    show() { assert.fail('must not display a partial build'); },
+  };
+  const GH = { debug: { vm } };
+  const warning = t.mock.method(console, 'warn', () => {});
+  installCombatModels(GH, { load: file => catalogAsset(MODEL_WEAPONS.find(w => w.model.file === file)) });
+  assert.equal((await GH.combatModels).acr, false);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(vm.gun, a);
+  assert.deepEqual(vm.guns, { a, b });
+  assert.deepEqual(clip.children, [a.root, b.root]);
+  assert.equal(vm.ctx.buildGun('acr').id, 'acr');
 });
 
 test('late M200 replaces prebaked cards without visiting the studio and keeps the HUD fallback', async () => {

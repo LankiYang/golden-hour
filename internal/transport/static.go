@@ -257,7 +257,11 @@ func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Solo team modes use the same simulation as live rooms, even without the
 // optional cooperative assets. Only the browser catalog gets the playlists.
 func loadSoloStatic(root string, files map[string][]byte, field bool) error {
-	for _, name := range []string{"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt"} {
+	names := []string{"assets/training/solo.bin", "assets/training/wasm_exec.js", "assets/training/GO-LICENSE.txt"}
+	if field {
+		names = append(names, "assets/training/field.bin")
+	}
+	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			return err
@@ -296,6 +300,21 @@ func loadSoloStatic(root string, files map[string][]byte, field bool) error {
 			}
 		}
 	}
+	// The picker reads one immutable release index. Only the selected map's
+	// world and gameplay are requested when its simulation starts.
+	var refs []struct{ ID, Version string }
+	if err := json.Unmarshal(registry["maps"], &refs); err != nil {
+		return err
+	}
+	manifests := make(map[string]json.RawMessage, len(refs))
+	for _, ref := range refs {
+		file := path.Join("assets/maps", ref.ID, ref.Version, "manifest.json")
+		if !json.Valid(files[file]) {
+			return fmt.Errorf("missing or invalid training manifest: %s", file)
+		}
+		manifests[ref.ID] = files[file]
+	}
+	registry["manifests"], _ = json.Marshal(manifests)
 	registry["training"], _ = json.Marshal(solo.Profiles)
 	files[name], _ = json.Marshal(registry)
 	return nil

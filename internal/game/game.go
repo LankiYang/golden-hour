@@ -51,6 +51,7 @@ type Command struct {
 	Ready        bool                   `json:"ready"`
 	Team         int                    `json:"team"`
 	Weapon       string                 `json:"weapon"`
+	Equipment    string                 `json:"equipment,omitempty"`
 	Tick         uint32                 `json:"tick"`
 	Yaw          float64                `json:"yaw"`
 	Pitch        float64                `json:"pitch"`
@@ -140,6 +141,7 @@ type Player struct {
 	shotAcks, compactSnapshots                                   bool
 	shotReceived                                                 uint32
 	pendingShot                                                  *bufferedShot
+	equipment                                                    []equipmentUse
 	fireBeforeReload                                             float64
 	participation                                                *matchParticipation
 }
@@ -158,6 +160,7 @@ type Room struct {
 	ID               string
 	Map              *MapDefinition
 	Mode             ModeRuntime
+	equipment        *roomEquipment
 	Capacity         int
 	Host             uint32
 	StartPolicy      RoomStartPolicy
@@ -280,7 +283,7 @@ func (h *Hub) mapSpawns(r *Room) []Spawn {
 	if r != nil && r.Map != nil && len(r.Map.Spawns) > 0 {
 		return r.Map.Spawns
 	}
-	return Spawns
+	return nil
 }
 func (h *Hub) mode(r *Room) ModeRuntime {
 	if r != nil && r.Mode != nil {
@@ -445,6 +448,7 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 			policy = StartAutomatic
 		}
 		room = &Room{ID: id, Map: &mapDefinition, Mode: mode, Capacity: rules.Capacity, StartPolicy: policy, Players: make(map[uint32]*Player), Phase: "lobby", Winner: -1, Created: time.Now(), TimeLimit: rules.TimeLimit, ScoreLimit: rules.ScoreLimit, Difficulty: hello.Difficulty}
+		room.equipment = newRoomEquipment(h.Catalog.modes[modeID].Equipment)
 		h.Rooms[id] = room
 	}
 	if room == nil {
@@ -542,7 +546,7 @@ func (h *Hub) roomEvent(r *Room) Event {
 		players = append(players, Event{"id": p.ID, "name": p.Name, "team": p.Team, "ready": p.Ready, "connected": p.Peer != nil || p.Bot, "bot": p.Bot, "kills": p.Kills, "deaths": p.Deaths, "score": p.Score})
 	}
 	mode := h.mode(r)
-	state := mode.Snapshot(r)
+	state := r.equipment.snapshot(mode.Snapshot(r))
 	return Event{"type": "room", "deploying": r.deploy != nil, "progressRound": progressionRound(r), "glass": h.world(r).glassState(), "room": r.ID, "round": r.Round, "public": true, "host": r.Host, "startPolicy": r.StartPolicy, "phase": r.Phase, "mapId": r.Map.ID, "mapName": r.Map.Name, "mapVersion": r.Map.Version, "mapBounds": r.Map.World.Bounds, "clientScene": r.Map.ClientScene, "modeId": mode.Info().ID, "modeName": mode.Info().Name, "modeAdapter": mode.Info().ClientAdapter, "modeState": state, "capacity": r.Capacity, "teamCount": mode.Rules().TeamCount, "teamSize": mode.Rules().TeamSize, "players": players, "scores": r.Scores, "scoreLimit": r.ScoreLimit, "timeLimit": r.TimeLimit, "winner": r.Winner, "difficulty": roomDifficulty(r)}
 }
 func (h *Hub) broadcast(r *Room, e Event) {
@@ -772,7 +776,7 @@ func (h *Hub) Handle(b Binding, c Command) {
 			p.Peer.Send(Event{"type": "pong", "nonce": c.Nonce, "tick": h.TickID})
 		}
 	default:
-		if h.mode(r).HandleCommand(h, r, p, c) {
+		if r.equipment.handle(h, r, p, c) || h.mode(r).HandleCommand(h, r, p, c) {
 			return
 		}
 		fail("未知指令")
@@ -813,6 +817,7 @@ func (h *Hub) startRound(r *Room) {
 		q.History = nil
 		h.spawn(r, q)
 	}
+	r.equipment.reset()
 	h.mode(r).OnRoundStart(h, r)
 	if !defusalRound || r.Round == 1 || newMatch {
 		h.beginDeployment(r)
@@ -851,6 +856,7 @@ func (h *Hub) spawnState(r *Room, p *Player) {
 	p.Input = Input{Yaw: best.Yaw}
 	p.HP = 100
 	p.Alive = true
+	clear(p.equipment)
 	p.pendingShot = nil
 	p.ReloadAt = 0
 	p.RespawnAt = 0
@@ -923,6 +929,7 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 	}
 	h.updateDeployment(r)
 	h.mode(r).Tick(h, r)
+	r.equipment.tick(h, r)
 	if r.Phase == "countdown" && h.Now >= r.EndAt {
 		r.Phase = "live"
 		r.EndAt = h.Now + r.TimeLimit
@@ -1233,6 +1240,7 @@ func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {
 }
 func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon string) {
 	victim.Alive = false
+	clear(victim.equipment)
 	victim.pendingShot = nil
 	victim.HP = 0
 	victim.Deaths++
@@ -1293,6 +1301,7 @@ func (h *Hub) end(r *Room) {
 		return
 	}
 	r.Phase = "over"
+	r.equipment.reset()
 	r.resultUntil = h.Now + h.mode(r).Rules().ResultSeconds
 	if z, coop := r.Mode.(*zombieCoop); coop && z.result == "" {
 		z.result = "任务超时"
@@ -1310,7 +1319,7 @@ func (h *Hub) end(r *Room) {
 		p.Ready = p.Bot
 		p.pendingShot = nil
 	}
-	h.broadcast(r, Event{"type": "round-end", "progressRound": progressionRound(r), "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": h.mode(r).Snapshot(r)})
+	h.broadcast(r, Event{"type": "round-end", "progressRound": progressionRound(r), "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": r.equipment.snapshot(h.mode(r).Snapshot(r))})
 	h.broadcastRoom(r)
 }
 func (h *Hub) Info() Event {

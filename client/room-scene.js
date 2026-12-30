@@ -7,6 +7,21 @@ export function disposeAdapter(cleanup) {
   try { cleanup(); } catch { globalThis.GHDiagnostics?.record("room-cleanup-error"); }
 }
 
+// A new solo session and the online lobby own different RoomScene instances,
+// but both use the same renderer as classic training. A decoder can outlive
+// cancellation. Finish its cleanup before another adapter touches that engine.
+const mounts = new WeakMap();
+export function queueSceneMount(engine, signal, prepare) {
+  const previous = mounts.get(engine) ?? Promise.resolve();
+  const request = previous.then(() => {
+    signal.throwIfAborted();
+    return prepare();
+  });
+  // Only keep a completion barrier. Errors still reach the initiating caller.
+  mounts.set(engine, request.then(() => {}, () => {}));
+  return request;
+}
+
 export function mapLoader(origin, pageURL) {
   const cache = new Map();
   return (id, version, signal) => {
@@ -40,7 +55,6 @@ export class RoomScene {
   constructor({ engine, net, loading, getMap, catalog, onReady, onError }) {
     Object.assign(this, { engine, net, loading, getMap, catalog, onReady, onError });
     this.content = new RoomContent();
-    this.mount = Promise.resolve();
     this.reset();
   }
   cancel() {
@@ -84,10 +98,7 @@ export class RoomScene {
       signal.throwIfAborted();
       if (!adapters) throw Error("房间地图、碰撞数据或模式版本不匹配，请刷新大厅。");
 
-      // A decoder may finish asynchronously after abort. Its cleanup must run
-      // before the next adapter takes ownership of the same native scene.
-      const mounting = this.mount.then(async () => {
-        signal.throwIfAborted();
+      await queueSceneMount(this.engine, signal, async () => {
         const context = { engine: this.engine, room: this.room, map: adapters.map, mapData: data, signal,
           onProgress: progress => { if (!signal.aborted) this.loading.progress(progress); } };
         // Release mounted layers before engine.exit restores the native HUD,
@@ -106,8 +117,6 @@ export class RoomScene {
           throw error;
         }
       });
-      this.mount = mounting.catch(() => {});
-      await mounting;
       signal.throwIfAborted();
       this.loading.update(90, "正在准备对局");
       this.engine.setRoom(this.room, data, adapters.adapter, adapters.scene);

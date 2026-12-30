@@ -2,13 +2,12 @@ package game
 
 import (
 	"fmt"
-	"io/fs"
 	"slices"
 )
 
 // NewSoloHub uses the same catalog, balance, collision, and AI as a live room.
 // Only the requested map is decoded for each worker.
-func NewSoloHub(files fs.FS, id, version string) (*Hub, error) {
+func NewSoloHub(files AssetReader, id, version string) (*Hub, error) {
 	if id != "cordon-field" {
 		registry, err := readRegistry(files)
 		if err != nil {
@@ -36,13 +35,7 @@ func NewSoloHub(files fs.FS, id, version string) (*Hub, error) {
 		} else if modes == nil {
 			base = "tdm"
 		}
-		modes := registry.teamModes()
-		for i := range modes {
-			if modes[i].Info.ID == "tdm" {
-				modes[i].New = func() ModeRuntime { return &soloTDM{} }
-			}
-		}
-		catalog, err := NewCatalog(maps, modes, id, base)
+		catalog, err := NewCatalog(maps, registry.soloModes(), id, base)
 		if err != nil {
 			return nil, err
 		}
@@ -52,9 +45,24 @@ func NewSoloHub(files fs.FS, id, version string) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := NewCatalog(maps, cordonModes(mode), "cordon-field", mode.Info.ID)
+	if len(maps) != 1 || maps[0].ID != id || maps[0].Version != version {
+		return nil, fmt.Errorf("unknown solo map %q at version %q", id, version)
+	}
+	catalog, err := NewCatalog(maps, cordonModes(mode), id, mode.Info.ID)
 	if err != nil {
 		return nil, err
 	}
 	return NewHubWithCatalog(catalog)
+}
+
+// Training uses the same mode runtimes as online play. Grants are a session
+// policy shared by all maps that support the mode.
+func (registry mapRegistry) soloModes() []ModeRegistration {
+	modes := registry.teamModes()
+	for i := range modes {
+		if modes[i].Info.ID == "tdm" {
+			modes[i].Equipment = []EquipmentGrant{{ID: fragID, PerLife: 2}}
+		}
+	}
+	return modes
 }

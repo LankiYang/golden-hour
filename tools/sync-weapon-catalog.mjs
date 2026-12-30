@@ -1,9 +1,48 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { ATTACHMENT_SLOTS, WEAPON_ATTACHMENT_CHOICES, WEAPON_BY_ID, WEAPON_IDS, WEAPON_PROTOCOL_LIMITS } from "../client/weapon-catalog.js";
+import { validateWeaponRigs } from "../client/weapon-rigs.js";
 import { balance } from "./weapon-source/balance.mjs";
 
 const target = new URL("../internal/game/weapon_catalog_gen.go", import.meta.url);
+
+// Only permit effects consumed by the server for each slot. Requiring an
+// explicit entry even for cosmetic parts catches misspelled or omitted IDs.
+const effectFields = {
+  optic: ["adsTime", "adsMove", "mobility"],
+  muzzle: ["adsTime", "falloff"],
+  underbarrel: ["adsTime", "adsMove", "mobility", "hip"],
+  magazine: ["adsTime", "reload", "mag", "reserve"],
+  stock: ["adsTime", "adsMove", "mobility"],
+};
+
+function validateAttachments(weapon, { hipBloom, attachments }) {
+  const { id, build } = weapon;
+  const extended = build?.field === "weaponBuilds" && !build.stockMovementOnly;
+  if (!extended) {
+    if (attachments || hipBloom !== undefined) throw Error("Unexpected attachment effects: " + id);
+    return;
+  }
+  if (!Number.isFinite(hipBloom) || hipBloom < 0 || !attachments)
+    throw Error("Missing attachment effects: " + id);
+  const choices = WEAPON_ATTACHMENT_CHOICES[id];
+  const expected = new Set();
+  for (const slot of ATTACHMENT_SLOTS) {
+    for (const part of choices[slot].slice(1)) {
+      const effect = attachments[part];
+      if (!Object.hasOwn(attachments, part) || !effect || typeof effect !== "object" ||
+          Array.isArray(effect) || expected.has(part) || (effect.mag === undefined) !== (effect.reserve === undefined))
+        throw Error("Invalid attachment effects: " + id + "/" + part);
+      expected.add(part);
+      for (const [key, value] of Object.entries(effect)) {
+        if (!effectFields[slot].includes(key) || !Number.isFinite(value) || value <= 0 ||
+            (["mag", "reserve"].includes(key) && (!Number.isInteger(value) || value > 65535)))
+          throw Error("Invalid attachment modifier: " + id + "/" + part + "/" + key);
+      }
+    }
+  }
+  if (Object.keys(attachments).length !== expected.size) throw Error("Unknown attachment effects: " + id);
+}
 
 export function validateBalance(entries, catalog = WEAPON_BY_ID) {
   if (Object.keys(entries).length !== Object.keys(catalog).length)
@@ -21,11 +60,27 @@ export function validateBalance(entries, catalog = WEAPON_BY_ID) {
         !Number.isSafeInteger(s.pellets) || s.pellets < 1 || s.pellets > 255 ||
         ![s.mag, s.reserve].every(n => Number.isSafeInteger(n) && n > 0 && n <= 65535))
       throw Error("Invalid weapon balance: " + id);
+    validateAttachments(item, entries[id]);
   }
+}
+
+function renderEffects(id) {
+  const { hipBloom, attachments } = balance[id];
+  const parts = Object.entries(attachments);
+  const width = Math.max(...parts.map(([part]) => part.length));
+  const rows = parts.map(([part, effect]) => {
+    const fields = Object.entries(effect).map(([k, value]) => k + ": " + value).join(", ");
+    const key = (JSON.stringify(part) + ":").padEnd(width + 3);
+    return `\t\t${key} {${fields}},`;
+  });
+  return `\t"${id}": {hipBloom: ${hipBloom}, effects: map[string]attachmentEffect{
+${rows.join("\n")}
+\t}},`;
 }
 
 function renderCatalog() {
   validateBalance(balance);
+  validateWeaponRigs();
   const weapons = WEAPON_IDS.map(id => {
     const {stats: s, reach, reload, spread} = balance[id];
     return `\t{ID: "${id}", Damage: ${s.dmg[0]}, MinDamage: ${s.dmg[1]}, FalloffStart: ${s.range[0]}, FalloffEnd: ${s.range[1]}, Head: ${s.head}, Range: ${reach}, Interval: 60.0 / ${s.rpm}, Reload: ${reload}, Mag: ${s.mag}, Reserve: ${s.reserve}, Pellets: ${s.pellets}, Spread: ${spread}},`;
@@ -62,6 +117,10 @@ ${weapons.join("\n")}
 
 var buildChoices = map[string]attachmentChoices{
 ${choices.join("\n")}
+}
+
+var extendedSpecs = map[string]extendedWeaponSpec{
+${WEAPON_IDS.filter(id => balance[id].attachments).map(renderEffects).join("\n")}
 }
 `;
 }

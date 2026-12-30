@@ -19,43 +19,17 @@ type attachmentChoices struct {
 	stocks       []string
 }
 
-type extendedWeaponSpec struct {
-	hipBloom     float64
-	extMagID     string
-	extMag       int
-	extReserve   int
-	extReloadMul float64
-	fastMagID    string
-	fastReload   float64
-	quietID      string
-	quietRange   float64
+// Generated, per-weapon effects keep user-selected IDs separate from trusted
+// values. Zero means no change. Mag and reserve override the base capacities.
+type attachmentEffect struct {
+	mag, reserve               int
+	reload, falloff, hip       float64
+	mobility, adsMove, adsTime float64
 }
 
-var extendedSpecs = map[string]extendedWeaponSpec{
-	"acr": {
-		hipBloom: 2.1,
-		extMagID: "acr45", extMag: 45, extReserve: 180, extReloadMul: 1.15,
-		fastMagID: "acrfast", fastReload: .78,
-		quietID: "acrquiet", quietRange: .92,
-	},
-	"vector": {
-		hipBloom: 1.8,
-		extMagID: "vec40", extMag: 40, extReserve: 200, extReloadMul: 1.18,
-		fastMagID: "vecfast", fastReload: .76,
-		quietID: "vecquiet", quietRange: .90,
-	},
-	"scar": {
-		hipBloom: 2.6,
-		extMagID: "scar30", extMag: 30, extReserve: 120, extReloadMul: 1.16,
-		fastMagID: "scarfast", fastReload: .78,
-		quietID: "scarquiet", quietRange: .92,
-	},
-	"mk14": {
-		hipBloom: 2.8,
-		extMagID: "mk1430", extMag: 30, extReserve: 120, extReloadMul: 1.16,
-		fastMagID: "mk14fast", fastReload: .78,
-		quietID: "mk14quiet", quietRange: .92,
-	},
+type extendedWeaponSpec struct {
+	hipBloom float64
+	effects  map[string]attachmentEffect
 }
 
 func allowedChoice(value string, allowed []string) string {
@@ -162,22 +136,23 @@ func (p *Player) extendedWeapon(w Weapon) Weapon {
 		return w
 	}
 	b := p.extendedBuild(w.ID)
-	if b.Muzzle == spec.quietID {
-		w.FalloffStart *= spec.quietRange
-		w.FalloffEnd *= spec.quietRange
+	if falloff := spec.effects[b.Muzzle].falloff; falloff != 0 {
+		w.FalloffStart *= falloff
+		w.FalloffEnd *= falloff
 	}
-	if b.Magazine == spec.extMagID {
-		w.Mag, w.Reserve = spec.extMag, spec.extReserve
-		w.Reload *= spec.extReloadMul
-	} else if b.Magazine == spec.fastMagID {
-		w.Reload *= spec.fastReload
+	mag := spec.effects[b.Magazine]
+	if mag.mag != 0 {
+		w.Mag, w.Reserve = mag.mag, mag.reserve
+	}
+	if mag.reload != 0 {
+		w.Reload *= mag.reload
 	}
 	return w
 }
 
 func (p *Player) extendedMovement() (float64, float64) {
 	w := Weapons[p.Weapon]
-	_, ok := extendedSpecs[w.ID]
+	spec, ok := extendedSpecs[w.ID]
 	if !ok {
 		if p.WeaponBuilds[w.ID].Stock == "light" {
 			return 1.03, 1.12
@@ -187,96 +162,31 @@ func (p *Player) extendedMovement() (float64, float64) {
 	b := p.extendedBuild(w.ID)
 	base := weaponCatalog[p.Weapon]
 	mobility, adsMove := base.mobility, base.adsMove
-	switch b.Optic {
-	case "acrprism":
-		adsMove *= .92
-	case "scarprism":
-		adsMove *= .90
-	case "scarscope", "mk14scope":
-		adsMove *= .84
-	case "mk14prism":
-		adsMove *= .96
-	}
-	switch b.Underbarrel {
-	case "scarbipod":
-		mobility *= .97
-	case "mk14light":
-		mobility *= 1.06
-	}
-	switch b.Stock {
-	case "acrlight", "scarlight":
-		mobility *= 1.05
-		adsMove *= 1.06
-	case "vecstock":
-		mobility *= 1.06
-		adsMove *= 1.08
-	case "mk14compact":
-		mobility *= 1.05
-		adsMove *= 1.07
+	for _, id := range [...]string{b.Optic, b.Underbarrel, b.Stock} {
+		effect := spec.effects[id]
+		if effect.mobility != 0 {
+			mobility *= effect.mobility
+		}
+		if effect.adsMove != 0 {
+			adsMove *= effect.adsMove
+		}
 	}
 	return mobility, adsMove
 }
 
 func (p *Player) updateExtendedAim(buttons uint8) {
 	w := Weapons[p.Weapon]
-	_, ok := extendedSpecs[w.ID]
+	spec, ok := extendedSpecs[w.ID]
 	if !ok {
 		p.ExtendedADS = 0
 		return
 	}
 	b := p.extendedBuild(w.ID)
 	adsTime := weaponCatalog[p.Weapon].adsTime
-	switch b.Optic {
-	case "acrreflex", "mk14prism":
-		adsTime *= .96
-	case "vecreflex":
-		adsTime *= .95
-	case "acrholo":
-		adsTime *= 1.03
-	case "vecholo":
-		adsTime *= 1.04
-	case "scarholo":
-		adsTime *= 1.02
-	case "acrprism", "scarprism":
-		adsTime *= 1.12
-	case "mk14scope":
-		adsTime *= 1.16
-	case "scarscope":
-		adsTime *= 1.20
-	}
-	switch b.Muzzle {
-	case "acrquiet", "vecquiet":
-		adsTime *= 1.04
-	case "scarquiet", "mk14quiet":
-		adsTime *= 1.05
-	case "scarbrake", "mk14brake":
-		adsTime *= 1.03
-	}
-	switch b.Underbarrel {
-	case "acrvgrip":
-		adsTime *= 1.03
-	case "acrangled":
-		adsTime *= .93
-	case "vecangled", "mk14light":
-		adsTime *= .92
-	case "scarvgrip":
-		adsTime *= 1.04
-	case "mk14vgrip":
-		adsTime *= .97
-	}
-	switch b.Magazine {
-	case "acr45":
-		adsTime *= 1.05
-	case "vec40", "scar30", "mk1430":
-		adsTime *= 1.06
-	}
-	switch b.Stock {
-	case "vecstock":
-		adsTime *= .90
-	case "scarlight":
-		adsTime *= .94
-	case "mk14compact":
-		adsTime *= .93
+	for _, id := range [...]string{b.Optic, b.Muzzle, b.Underbarrel, b.Magazine, b.Stock} {
+		if factor := spec.effects[id].adsTime; factor != 0 {
+			adsTime *= factor
+		}
 	}
 	rate := 1.0
 	if buttons&ButtonADS == 0 {
@@ -294,8 +204,8 @@ func (p *Player) extendedSpread(now float64) float64 {
 	b := p.extendedBuild(w.ID)
 	base := weaponCatalog[p.Weapon]
 	hip := base.hipMin
-	if b.Underbarrel == "veclaser" {
-		hip *= .74
+	if factor := spec.effects[b.Underbarrel].hip; factor != 0 {
+		hip *= factor
 	}
 	spread := hip + math.Hypot(p.Motion.Vel.X, p.Motion.Vel.Z)/6.9*1.4
 	if now-p.LastShotAt < .6 {

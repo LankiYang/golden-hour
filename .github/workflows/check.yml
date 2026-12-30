@@ -24,6 +24,7 @@ jobs:
       - run: node tools/field-assets.mjs
       - run: make check
       - run: go test ./...
+      - run: GOOS=js GOARCH=wasm GOMAXPROCS=1 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/solo
       - run: npm test
       - name: Check both map catalogs and generated assets
         run: |
@@ -35,4 +36,5 @@ jobs:
         run: |
           npm run package-toy -- --cordon-field --out bin/ci
           cmp <(gzip -dc assets/training/solo.bin) <(gzip -dc bin/ci/assets/training/solo.bin)
+          cmp <(gzip -dc assets/training/field.bin) <(gzip -dc bin/ci/assets/training/field.bin)
           cmp assets/training/wasm_exec.js bin/ci/assets/training/wasm_exec.js

@@ -110,8 +110,9 @@ type ModeRuntime interface {
 }
 
 type ModeRegistration struct {
-	Info ModeInfo
-	New  func() ModeRuntime
+	Info      ModeInfo
+	New       func() ModeRuntime
+	Equipment []EquipmentGrant
 }
 
 type Catalog struct {
@@ -168,6 +169,10 @@ func NewCatalog(maps []MapDefinition, modes []ModeRegistration, defaultMap, defa
 		if rules.Capacity < 1 || rules.Capacity > 10 || rules.TeamCount < 1 || rules.TeamCount > 2 || rules.TeamSize < 1 || rules.TeamCount*rules.TeamSize > rules.Capacity || !finite(rules.TimeLimit) || rules.TimeLimit <= 0 || rules.ScoreLimit < 0 || !finite(rules.ResultSeconds) || rules.ResultSeconds < 0 {
 			return nil, fmt.Errorf("mode %q has invalid rules", registration.Info.ID)
 		}
+		if err := validateEquipment(registration.Equipment); err != nil {
+			return nil, fmt.Errorf("mode %q: %w", registration.Info.ID, err)
+		}
+		registration.Equipment = append([]EquipmentGrant(nil), registration.Equipment...)
 		c.modes[registration.Info.ID] = registration
 	}
 	if _, ok := c.maps[defaultMap]; !ok {

@@ -5,6 +5,14 @@ const base = new URL('../../assets/maps/', import.meta.url);
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+// Newly registered team maps inherit standard room simulation. Classic
+// training is opt-in and is never advertised as a server mode.
+export const teamTraining = {
+  modes: [{ id: 'tdm', name: '团队死斗' }],
+  difficulties: ['recruit', 'regular', 'hardened', 'veteran'],
+  difficultyLabel: '人机难度', defaultDifficulty: 'regular',
+};
+
 async function readJSON(url, signal, fetcher) {
   const response = await fetcher(url, { credentials: 'omit', signal });
   if (!response.ok) throw Error('无法读取单人训练地图资源。');
@@ -20,7 +28,9 @@ export function trainingByMap(profiles, maps) {
     if (!profile || !Array.isArray(profile.maps) || !profile.maps.length ||
         !Array.isArray(profile.modes) || !profile.modes.length ||
         !profile.modes.every(mode => key(mode?.id) && typeof mode.name === 'string' && mode.name &&
-          (mode.native === undefined || mode.native === false || (mode.native === true && mode.id === 'tdm'))) ||
+          mode.id !== 'classic' && mode.native === undefined) ||
+        (profile.classic !== undefined && typeof profile.classic !== 'boolean') ||
+        (profile.classic && (profile.cooperative || !profile.modes.some(mode => mode.id === 'tdm'))) ||
         new Set(profile.modes.map(mode => mode.id)).size !== profile.modes.length ||
         !Array.isArray(profile.difficulties) || !profile.difficulties.includes(profile.defaultDifficulty) ||
         !profile.difficulties.every(key) || !profile.difficultyLabel)
@@ -33,6 +43,10 @@ export function trainingByMap(profiles, maps) {
       index.set(id, profile);
     }
   }
+  for (const [id, ref] of maps) {
+    if (!index.has(id) && (ref.modes === undefined || (Array.isArray(ref.modes) && ref.modes.includes('tdm'))))
+      index.set(id, teamTraining);
+  }
   return index;
 }
 
@@ -41,26 +55,28 @@ export async function loadTrainingCatalog(fetcher = fetch) {
   const registry = await readJSON(new URL('catalog.json', base), signal, fetcher);
   if (registry.schema !== 1 || !Array.isArray(registry.maps) || !registry.maps.length ||
       new Set(registry.maps.map(map => map?.id)).size !== registry.maps.length ||
-      !registry.maps.every(map => ID.test(map?.id) && VERSION.test(map.version)))
+      !registry.maps.every(map => typeof map?.id === 'string' && ID.test(map.id) &&
+        typeof map.version === 'string' && VERSION.test(map.version)))
     throw Error('单人训练地图目录无效。');
   const refs = new Map(registry.maps.map(map => [map.id, map]));
   const profiles = trainingByMap(registry.training, refs);
-  const maps = await Promise.all(registry.maps.map(async ({ id, version }) => {
+  const maps = await Promise.all(registry.maps.filter(ref => profiles.has(ref.id)).map(async ({ id, version }) => {
     const training = profiles.get(id);
-    const manifest = await readJSON(new URL(id + '/' + version + '/manifest.json', base), signal, fetcher);
+    // Source checkouts may serve the unexpanded authoring catalog.
+    const manifest = registry.manifests?.[id] ??
+      await readJSON(new URL(id + '/' + version + '/manifest.json', base), signal, fetcher);
     if (manifest.schema !== 1 || manifest.id !== id || manifest.version !== version || !manifest.name ||
         manifest.worldAsset !== 'world.json' || manifest.gameplayAsset !== 'gameplay.json' ||
         !validSceneDescriptor(manifest))
       throw Error('单人训练地图配置无效。');
-    if (training) manifest.training = training;
-    return manifest;
+    return { ...manifest, training };
   }));
   const available = maps.filter(map => {
     const adapter = mapSceneAdapter(map.clientScene);
-    // Maps without an explicit solo profile only support native TDM.
-    const modes = refs.get(map.id).modes;
-    if (!map.training && modes !== undefined && (!Array.isArray(modes) || !modes.includes('tdm'))) return false;
-    return map.training !== false && (adapter === nativeScene || typeof adapter?.prepareTrainingWorld === 'function');
+    if (!map.training || !adapter) return false;
+    if (map.training.classic && adapter !== nativeScene && typeof adapter.prepareTrainingWorld !== 'function')
+      throw Error('地图不支持经典训练 ' + map.id);
+    return true;
   });
   if (!refs.has(registry.defaultMap) || !available.length) throw Error('缺少默认训练地图。');
   const first = available.find(map => map.id === registry.defaultMap) ?? available[0];

@@ -9,6 +9,18 @@ import (
 	"github.com/LankiYang/golden-hour/assets"
 )
 
+// AssetReader supplies individual release files by slash-separated name.
+// The browser worker and embedded server assets need no directory operations.
+type AssetReader interface {
+	ReadFile(name string) ([]byte, error)
+}
+
+type assetFS struct{ fs.FS }
+
+func (a assetFS) ReadFile(name string) ([]byte, error) {
+	return fs.ReadFile(a.FS, name)
+}
+
 type mapRegistry struct {
 	Schema       int           `json:"schema"`
 	DefaultMap   string        `json:"defaultMap"`
@@ -56,7 +68,7 @@ func LoadBundledMaps() ([]MapDefinition, string, string, error) {
 	return loadMapBundles(assets.Maps)
 }
 
-func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
+func loadMapBundles(fsys AssetReader) ([]MapDefinition, string, string, error) {
 	registry, err := readRegistry(fsys)
 	if err != nil {
 		return nil, "", "", err
@@ -64,8 +76,8 @@ func loadMapBundles(fsys fs.FS) ([]MapDefinition, string, string, error) {
 	return loadRegisteredMaps(fsys, registry)
 }
 
-func readRegistry(fsys fs.FS) (mapRegistry, error) {
-	registryJSON, err := fs.ReadFile(fsys, "maps/catalog.json")
+func readRegistry(fsys AssetReader) (mapRegistry, error) {
+	registryJSON, err := fsys.ReadFile("maps/catalog.json")
 	if err != nil {
 		return mapRegistry{}, fmt.Errorf("read map registry: %w", err)
 	}
@@ -80,7 +92,7 @@ func readRegistry(fsys fs.FS) (mapRegistry, error) {
 	return registry, nil
 }
 
-func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, string, string, error) {
+func loadRegisteredMaps(fsys AssetReader, registry mapRegistry) ([]MapDefinition, string, string, error) {
 	definitions := make([]MapDefinition, 0, len(registry.Maps))
 	seen := make(map[string]bool, len(registry.Maps))
 	for _, ref := range registry.Maps {
@@ -89,7 +101,7 @@ func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, stri
 		}
 		seen[ref.ID] = true
 		root := path.Join("maps", ref.ID, ref.Version)
-		manifestData, err := fs.ReadFile(fsys, path.Join(root, "manifest.json"))
+		manifestData, err := fsys.ReadFile(path.Join(root, "manifest.json"))
 		if err != nil {
 			return nil, "", "", fmt.Errorf("read map %q manifest: %w", ref.ID, err)
 		}
@@ -103,11 +115,11 @@ func loadRegisteredMaps(fsys fs.FS, registry mapRegistry) ([]MapDefinition, stri
 		if (manifest.ClientScene == "gltf" || manifest.SceneAsset != "") && manifest.SceneAsset != path.Join("assets", "maps", ref.ID, ref.Version, "scene.glb") {
 			return nil, "", "", fmt.Errorf("map %q has an invalid scene asset path", ref.ID)
 		}
-		worldJSON, err := fs.ReadFile(fsys, path.Join(root, manifest.WorldAsset))
+		worldJSON, err := fsys.ReadFile(path.Join(root, manifest.WorldAsset))
 		if err != nil {
 			return nil, "", "", fmt.Errorf("read map %q world: %w", ref.ID, err)
 		}
-		gameplayJSON, err := fs.ReadFile(fsys, path.Join(root, manifest.GameplayAsset))
+		gameplayJSON, err := fsys.ReadFile(path.Join(root, manifest.GameplayAsset))
 		if err != nil {
 			return nil, "", "", fmt.Errorf("read map %q gameplay: %w", ref.ID, err)
 		}

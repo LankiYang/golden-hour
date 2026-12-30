@@ -56,6 +56,8 @@ try {
   GH.debug.ctx.hud.menus._gsEquip();
   GH.debug.ctx.hud.menus._act('training');
  });
+ // This scenario verifies the original training settlement and cloud flush.
+ await fresh.locator('#training-mode-tabs').getByRole('radio', {name:'经典训练'}).click();
  await fresh.locator('#training-start').click();
  await fresh.waitForFunction(()=>GH.G.state==='playing'&&GH.debug.ctx.vm.id==='rpk'&&GH.debug.ctx.vm.gun.root.name==='RPK',null,{timeout:90000});
  assert.equal(await fresh.evaluate(()=>GH.debug.ctx.arsenal.slot.ammo),40);

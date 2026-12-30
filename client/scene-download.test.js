@@ -35,7 +35,7 @@ test('cancelled scene downloads stop reporting progress and release the reader',
   assert.equal(res.body.locked, false);
 });
 
-test('a stalled map body times out, closes the request, and can be downloaded again', async () => {
+test('a stalled map body times out, closes the request, and can be downloaded again', {timeout: 15000}, async () => {
   let requests = 0, disconnected;
   const closed = new Promise(resolve => { disconnected = resolve; });
   const server = createServer((request, reply) => {
@@ -49,7 +49,11 @@ test('a stalled map body times out, closes the request, and can be downloaded ag
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const url = 'http://127.0.0.1:' + server.address().port;
-    await assert.rejects(downloadSceneBuffer(url, 2, undefined, undefined, { idleMs: 100 }), /长时间没有进度/);
+    // Give a cold, busy test runner time to establish the HTTP connection.
+    // If it times out before the first byte, no reply exists to emit close.
+    const progress = [];
+    await assert.rejects(downloadSceneBuffer(url, 2, undefined, n => progress.push(n), { idleMs: 1500 }), /长时间没有进度/);
+    assert.deepEqual(progress, [1]);
     await closed;
     assert.deepEqual([...new Uint8Array(await downloadSceneBuffer(url, 2))], [1, 2]);
   } finally {

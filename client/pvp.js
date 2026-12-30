@@ -6,14 +6,13 @@ import { installMenuPages } from './menu-layout.js';
 import { loadApiConfig } from "./api-config.js";
 import { createOnlineLobby, difficultyLabel } from "./online-lobby.js";
 import { createSoloSession } from "./solo-session.js";
-import { prepareTeamHud } from "./modes/teams.js";
 import { RoomSession } from "./room-session.js";
-import { disposeAdapter, mapLoader } from "./room-scene.js";
-import { nativeScene, mapSceneAdapter } from "./content-adapters.js";
+import { mapLoader } from "./room-scene.js";
+import { nativeScene } from "./content-adapters.js";
 import { MatchLoading } from './match-loading.js';
 import { MapPicker } from './maps/map-picker.js';
-import { prepareTrainingFlight } from './maps/training-world.js';
-import { loadTrainingCatalog, loadTrainingMap } from './maps/training-catalog.js';
+import { classicTraining, prepareClassicTraining } from './classic-training.js';
+import { loadTrainingCatalog, teamTraining } from './maps/training-catalog.js';
 import { ToyAccount } from "./toy-account.js";
 import { isLocalDevSession, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
@@ -170,46 +169,45 @@ const trainingPage = pageShell({
   }),
 });
 const trainingPicker = new MapPicker($('training-map'), 'training-map');
-const TRAINING_DIFFICULTIES = [
-  { id: "recruit", label: "新兵" },
-  { id: "regular", label: "普通" },
-  { id: "hardened", label: "强化" },
-  { id: "veteran", label: "老兵" },
-];
-
 let selectedMode, soloTier = "normal";
+function lockTrainingSelection(locked) {
+  trainingPicker.setDisabled(locked);
+  $('training-start').disabled = locked;
+  renderTrainingDifficultyTabs();
+}
+
 function renderTrainingDifficultyTabs() {
   const profile = trainingPicker.selected?.training;
-  $("training-mode").hidden = !profile;
-  if (profile) {
-    selectedMode = profile.modes.find(m => m.id === selectedMode?.id) ?? profile.modes[0];
-    if (profile.cooperative && !profile.difficulties.includes(soloTier)) soloTier = profile.defaultDifficulty;
-    $("training-mode-tabs").replaceChildren(...profile.modes.map(mode => el("button", {
-      type:"button", role:"radio", text:mode.name, "aria-checked":String(mode === selectedMode),
-      className:mode === selectedMode ? "mw-seg-btn is-active" : "mw-seg-btn",
-      on:{click:() => { selectedMode = mode; renderTrainingDifficultyTabs(); }},
-    })));
-  }
+  if (!profile) return;
+  const modes = profile.classic ? [...profile.modes, classicTraining] : profile.modes;
+  $("training-mode").hidden = !modes.length;
+  selectedMode = modes.find(m => m.id === selectedMode?.id) ?? modes[0];
+  if (profile.cooperative && !profile.difficulties.includes(soloTier)) soloTier = profile.defaultDifficulty;
+  $("training-mode-tabs").replaceChildren(...modes.map(mode => el("button", {
+    type:"button", role:"radio", text:mode.name, disabled:trainingPicker.disabled, "aria-checked":String(mode === selectedMode),
+    className:mode === selectedMode ? "mw-seg-btn is-active" : "mw-seg-btn",
+    on:{click:() => { selectedMode = mode; renderTrainingDifficultyTabs(); }},
+  })));
   const container = $("training-difficulty-tabs");
   if (!container) return;
-  const survival = profile?.cooperative;
+  const survival = profile.cooperative;
   const currentTier = survival ? soloTier : ctx.settings.difficulty || "regular";
-  const tiers = profile ? profile.difficulties.map(id => ({id, label:difficultyLabel(id)})) : TRAINING_DIFFICULTIES;
-  label("training-difficulty", (profile?.difficultyLabel ?? "人机难度") + " · " + difficultyLabel(currentTier));
-  container.replaceChildren(...tiers.map((tier, targetIdx) => {
+  const tiers = profile.difficulties.map(id => ({id, label:difficultyLabel(id)}));
+  label("training-difficulty", profile.difficultyLabel + " · " + difficultyLabel(currentTier));
+  container.replaceChildren(...tiers.map(tier => {
     const active = tier.id === currentTier;
     return el("button", {
       type: "button",
       className: active ? "mw-seg-btn is-active" : "mw-seg-btn",
       role: "radio",
       "aria-checked": String(active),
-      disabled: Boolean(trainingRequest),
+      disabled: trainingPicker.disabled,
       text: tier.label,
       on: {
         click: () => {
           if (survival) { soloTier = tier.id; renderTrainingDifficultyTabs(); return; }
-          const curIdx = Math.max(0, TRAINING_DIFFICULTIES.findIndex(t => t.id === (ctx.settings.difficulty || "regular")));
-          const delta = targetIdx - curIdx;
+          const order = teamTraining.difficulties;
+          const delta = order.indexOf(tier.id) - Math.max(0, order.indexOf(currentTier));
           if (delta !== 0) menus._act("difficulty", delta);
           renderTrainingDifficultyTabs();
         },
@@ -220,19 +218,25 @@ function renderTrainingDifficultyTabs() {
 
 let trainingCatalog;
 function openTraining() {
-  if (!trainingPicker.selected)
-    trainingPicker.setMaps([nativeScene.trainingMap], nativeScene.trainingMap.id);
-  renderTrainingDifficultyTabs();
   menus.go('training');
-  if (trainingCatalog) return;
+  if (trainingCatalog) {
+    renderTrainingDifficultyTabs();
+    return;
+  }
+  lockTrainingSelection(true);
   label('training-status', '正在读取地图…');
   trainingCatalog = loadTrainingCatalog().then(catalog => {
+    selectedMode = null;
     trainingPicker.setMaps(catalog.maps, catalog.defaultMap);
-    renderTrainingDifficultyTabs();
-    if (!trainingRequest) label('training-status', '');
+    label('training-status', '');
   }).catch(() => {
     trainingCatalog = null;
-    if (!trainingRequest) label('training-status', `地图列表加载失败，仍可训练${nativeScene.trainingMap.name}。返回后可重试。`);
+    const fallback = { ...nativeScene.trainingMap, training: { ...teamTraining, modes: [classicTraining] } };
+    trainingPicker.setMaps([fallback], fallback.id);
+    label('training-status', `地图列表加载失败，仅可在${fallback.name}进行经典训练。返回后可重试。`);
+  }).finally(() => {
+    lockTrainingSelection(false);
+    if (menus.page === 'training') trainingPicker.focus();
   });
 }
 
@@ -248,68 +252,45 @@ function cancelTraining() {
 }
 
 function releaseTraining() {
-  if (!activeTraining) return;
-  const { scene, world, presentation, flight } = activeTraining;
+  activeTraining?.dispose();
   activeTraining = null;
-  disposeAdapter(presentation);
-  disposeAdapter(flight);
-  try { disposeAdapter(world); } finally { disposeAdapter(scene); }
 }
 
 async function startTraining() {
   const map = trainingPicker.selected;
-  if (!map || solo || trainingRequest || session.room || session.busy) return;
+  if (!map || !selectedMode || trainingPicker.disabled || solo || trainingRequest || session.room || session.busy) return;
   label('training-status', '');
   ctx.audio.init();
-  if (map.training && !selectedMode.native) {
+  if (selectedMode !== classicTraining) {
     solo = createSoloSession({engine, account, progression, loading:matchLoading, map, mode:selectedMode,
       difficulty: map.training.cooperative ? soloTier : ctx.settings.difficulty || map.training.defaultDifficulty,
       onExit(message) {
         solo = null;
+        lockTrainingSelection(false);
         dragButton.hidden = true;
         menus.go('training', true);
         label('training-status', message || '');
       },
     });
+    lockTrainingSelection(true);
     return solo.join('quick');
   }
-  const adapter = mapSceneAdapter(map.clientScene);
   const request = trainingRequest = new AbortController();
   const { signal } = request;
-  let scene, world, presentation, flight;
-  trainingPicker.setDisabled(true);
-  $('training-start').disabled = true;
-  matchLoading.begin(map.name, '单人训练', { message: '正在读取地图配置', cancelLabel: '取消加载', onCancel: cancelTraining });
+  lockTrainingSelection(true);
+  matchLoading.begin(map.name, classicTraining.name, { message: '正在读取地图配置', cancelLabel: '取消加载', onCancel: cancelTraining });
   // Reserve the user gesture for mouse capture like online deployment.
   engine.prepareDeployment();
   try {
-    const mapData = adapter === nativeScene ? null : await loadTrainingMap(map, AbortSignal.any([signal, AbortSignal.timeout(12000)]));
-    signal.throwIfAborted();
-    // A cancelled room's decoder may still be releasing the shared world.
-    await session.scene.mount;
-    signal.throwIfAborted();
-    scene = await adapter.prepare({
-      engine, mapData, signal, room: { mapName: map.name },
-      onProgress: progress => matchLoading.progress(progress),
+    activeTraining = await prepareClassicTraining({
+      engine, map, signal, loading:matchLoading,
     });
     signal.throwIfAborted();
-    matchLoading.update(90, '正在准备人机路线');
-    world = adapter.prepareTrainingWorld?.(engine, mapData);
-    flight = prepareTrainingFlight(engine.debug);
-    // Native training has no room event to install the map's pause and board labels.
-    presentation = prepareTeamHud({ engine, room: {
-      mapId: map.id, mapName: map.name, modeName: "团队死斗", scoreLimit: ctx.match.scoreLimit || 40,
-    } }, { nativeTraining: true });
-    activeTraining = { scene, world, presentation, flight, mapName: map.name };
     engine.deploymentRequested = false;
     menus._act('deploy', 1);
     matchLoading.finish();
   } catch (failure) {
-    activeTraining = null;
-    disposeAdapter(presentation);
-    disposeAdapter(flight);
-    disposeAdapter(world);
-    disposeAdapter(scene);
+    releaseTraining();
     if (!signal.aborted) {
       engine.cancelDeployment();
       matchLoading.hide();
@@ -319,8 +300,7 @@ async function startTraining() {
     }
   } finally {
     trainingRequest = null;
-    trainingPicker.setDisabled(false);
-    $('training-start').disabled = false;
+    lockTrainingSelection(false);
     if (menus.page === 'training') trainingPicker.focus();
   }
 }
@@ -358,6 +338,7 @@ router.registerPage("training", {
   onEnter() { trainingPicker.focus(); },
   onBack() {
     if (trainingRequest) { cancelTraining(); return; }
+    if (solo) { void solo.leave(); return; }
     menus.go("main");
     training?.focus({ preventScroll: true });
   },

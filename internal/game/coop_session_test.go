@@ -9,7 +9,7 @@ import (
 
 // Use the tracked simulation data so these regressions run on a clean checkout,
 // without restoring the full client asset package or depending on local maps.
-func stadiumRoom(t *testing.T, mode string, members int) (*Hub, *Room, []Binding) {
+func stadiumFiles(t *testing.T) fstest.MapFS {
 	t.Helper()
 	files := fstest.MapFS{}
 	read := func(dst, src string) {
@@ -26,7 +26,18 @@ func stadiumRoom(t *testing.T, mode string, members int) (*Hub, *Room, []Binding
 	for _, file := range []string{"manifest.json", "world.json", "gameplay.json"} {
 		read("maps/cordon-field/1/"+file, field+file)
 	}
-	h, err := NewSoloHub(files, "cordon-field", "1")
+	return files
+}
+
+func TestSoloCordonRequiresRequestedVersion(t *testing.T) {
+	if _, err := NewSoloHub(stadiumFiles(t), "cordon-field", "wrong"); err == nil {
+		t.Fatal("accepted a different field version")
+	}
+}
+
+func stadiumRoom(t *testing.T, mode string, members int) (*Hub, *Room, []Binding) {
+	t.Helper()
+	h, err := NewSoloHub(stadiumFiles(t), "cordon-field", "1")
 	if err != nil {
 		t.Fatal(err)
 	}

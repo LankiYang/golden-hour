@@ -1,3 +1,4 @@
+import { setRoomActions, restoreNativeActions } from "./action-policy.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { KEY_ACTIONS, KEY_BINDINGS_KEY, KeyBindings, BoundInput, normalizeBindings, validBinding, bindingLabel } from "./key-bindings.js";
@@ -126,4 +127,23 @@ test("desktop hook cancels only bound gameplay keys; modifier keyup and blur can
   assert.equal(i.keys.size, 0); assert.equal(i.boundInput.held.size, 0); assert.equal(gh.G.state, "paused");
   gh.G.state = "playing";
   b.capturing = true; i.handleKeyboard(event("KeyI"), true); assert.equal(i.keys.size, 0);
+});
+
+test("room actions govern physical aliases and custom bindings without affecting other inputs", () => {
+  const b = new KeyBindings(), i = input(), bound = new BoundInput(i, b);
+  b.assign("grenade", 0, "KeyJ");
+  setRoomActions(i, ["interact"]);
+  for (const code of ["KeyJ", "KeyQ", "KeyB", "Digit3", "KeyX", "KeyH"]) bound.press(code);
+  assert.deepEqual([...i.keys], ["KeyH"]);
+  const native = input();
+  new BoundInput(native, b).press("KeyJ");
+  assert.deepEqual([...native.keys], ["KeyG"]);
+  bound.release("KeyH");
+  setRoomActions(i, ["grenade"]);
+  bound.press("KeyH"); bound.press("KeyJ"); bound.press("KeyQ");
+  assert.deepEqual([...i.keys], ["KeyG"]);
+  bound.release("KeyJ"); bound.release("KeyQ");
+  restoreNativeActions(i);
+  bound.press("KeyB"); bound.press("KeyX");
+  assert.deepEqual([...i.keys], ["KeyB", "KeyX"]);
 });

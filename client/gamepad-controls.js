@@ -1,3 +1,4 @@
+import { actionsFor } from "./action-policy.js";
 import { TouchInput } from "./touch-input.js";
 
 export function gamepadStick(x = 0, y = 0, deadzone = .18) {
@@ -113,14 +114,14 @@ export class GamepadControls {
         if (Math.hypot(left.x, left.y) < .1 || (input.aim?.requested() ?? held(6)) || held(7)) this.sprinting = false;
         if (this.sprinting) this.input.press("ShiftLeft");
         else this.input.release("ShiftLeft");
-        const online = this.doc?.body?.classList.contains("online-session");
+        const actions = actionsFor(input);
         if (press(3) || press(15)) this.input.pulse(this.gh.debug.ctx.arsenal.cur === 0 ? "Digit2" : "Digit1");
         if (press(12)) this.input.pulse("KeyT");
         if (press(4)) {
-          if (online && this.doc.body.dataset.modeId === "defusal") this.input.pulse("KeyH");
-          else if (!online || this.doc.body.classList.contains("solo-grenades")) this.input.pulse("KeyG");
+          if (actions.interact) this.input.pulse("KeyH");
+          else if (actions.grenade) this.input.pulse("KeyG");
         }
-        if (!online && press(13)) this.input.pulse("KeyX");
+        if (actions.dive && press(13)) this.input.pulse("KeyX");
         this.input.move(-left.y || 0, left.x);
         const dt = this.lastTime == null ? 1 / 60 : Math.max(0, Math.min(.1, (time - this.lastTime) / 1000));
         const settings = this.gh.debug.ctx.settings;

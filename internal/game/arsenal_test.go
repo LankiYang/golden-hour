@@ -39,6 +39,27 @@ func TestArsenalV2WeaponAttachmentsAndBallistics(t *testing.T) {
 		}
 	}
 
+	// The selected builds exercise every modifier slot, including combined
+	// movement bonuses and penalties. Check the first ADS tick before clamping.
+	for _, want := range []struct {
+		id                         string
+		mobility, adsMove, adsTime float64
+	}{
+		{"acr", .93 * 1.05, .85 * 1.06, .24 * 1.03 * 1.04 * .93 * 1.05},
+		{"vector", 1.03 * 1.06, .96 * 1.08, .16 * .95 * 1.04 * 1.06 * .90},
+		{"scar", .86 * .97 * 1.05, .74 * .90 * 1.06, .27 * 1.12 * 1.05 * 1.06 * .94},
+		{"mk14", .83 * 1.06 * 1.05, .70 * .84 * 1.07, .29 * 1.16 * 1.05 * .92 * .93},
+	} {
+		p.Weapon, p.ExtendedADS = weaponSlots[want.id], 0
+		mobility, adsMove := p.weaponMovement()
+		p.updateExtendedAim(ButtonADS)
+		if math.Abs(mobility-want.mobility) > 1e-9 || math.Abs(adsMove-want.adsMove) > 1e-9 ||
+			math.Abs(p.ExtendedADS-Step/want.adsTime) > 1e-9 {
+			t.Errorf("%s movement %v, ADS movement %v, first ADS tick %v", want.id, mobility, adsMove, p.ExtendedADS)
+		}
+	}
+	p.ExtendedADS = 0
+
 	// Unknown attachment IDs normalize safely back to factory defaults
 	bad := normalizeExtendedBuilds(map[string]WeaponBuild{
 		"acr": {Optic: "cheat999", Muzzle: "bad", Underbarrel: "bad", Magazine: "bad", Stock: "bad"},

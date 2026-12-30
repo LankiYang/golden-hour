@@ -3,7 +3,6 @@ package game
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -94,10 +93,11 @@ func cordonModes(mode ModeRegistration) []ModeRegistration {
 }
 
 func loadCordonMaps(root string, fieldOnly bool) ([]MapDefinition, ModeRegistration, error) {
-	return loadCordonAssets(os.DirFS(filepath.Join(root, ".local", "cordon", "assets")), os.DirFS(root), fieldOnly)
+	files := assetFS{os.DirFS(filepath.Join(root, ".local", "cordon", "assets"))}
+	return loadCordonAssets(files, assetFS{os.DirFS(root)}, fieldOnly)
 }
 
-func loadCordonAssets(files, rulesFS fs.FS, fieldOnly bool) ([]MapDefinition, ModeRegistration, error) {
+func loadCordonAssets(files, rulesFS AssetReader, fieldOnly bool) ([]MapDefinition, ModeRegistration, error) {
 	var maps []MapDefinition
 	var err error
 	if fieldOnly {
@@ -108,7 +108,7 @@ func loadCordonAssets(files, rulesFS fs.FS, fieldOnly bool) ([]MapDefinition, Mo
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}
-	data, err := fs.ReadFile(rulesFS, "docs/design/grayharbor/balance.json")
+	data, err := rulesFS.ReadFile("docs/design/grayharbor/balance.json")
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}
@@ -133,7 +133,7 @@ func loadCordonAssets(files, rulesFS fs.FS, fieldOnly bool) ([]MapDefinition, Mo
 	rules.Timing.SetupSeconds = 1.5
 	rules.Combat.PlayerHitGateSeconds = .34
 	rules.Timing.MissionDeadlineSeconds = 86400
-	poseData, err := fs.ReadFile(rulesFS, ".local/cordon/poses.json")
+	poseData, err := rulesFS.ReadFile(".local/cordon/poses.json")
 	if err != nil {
 		return nil, ModeRegistration{}, err
 	}

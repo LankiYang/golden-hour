@@ -521,18 +521,14 @@ export async function prepareZombies(context) {
       if (event.type !== 'zombie-hit' || !engine.roundStarted || engine.phase !== 'live') return;
       actors.hit(event);
     }, { signal: events.signal });
-    let gamepadHeld = false;
     engine.modeFrame = dt => {
       actors.update(dt);
       supplies?.update(state, dt);
       const playing = engine.gh.G.state === 'playing' && engine.phase === 'live';
       const time = performance.now() / 1000;
       hud.render(state, time, cue && cue.until > time ? cue : null);
-      const pad = globalThis.GHInput?.effective === 'gamepad' ? navigator.getGamepads?.()?.find(device => device?.connected) : null;
-      const pressed = !!pad?.buttons[4]?.pressed;
       const keyPressed = engine.input.down.has('KeyH') || engine.input.touchDown.has('KeyH');
-      if (playing && (keyPressed || (pressed && !gamepadHeld))) interact();
-      gamepadHeld = pressed;
+      if (playing && keyPressed) interact();
       const point = playing && (state?.relay?.point || mapData.anchors?.[state?.self?.point]?.[0]);
       const coords = Array.isArray(point) ? point : point ? [point.x, point.y, point.z] : null;
       if (!coords?.every(Number.isFinite)) {

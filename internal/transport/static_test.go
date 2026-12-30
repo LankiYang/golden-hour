@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -155,12 +156,32 @@ func TestSoloStaticCatalog(t *testing.T) {
 	const name = "assets/maps/catalog.json"
 	for _, field := range []bool{false, true} {
 		files := map[string][]byte{name: base}
+		var release struct {
+			Maps []struct{ ID, Version string }
+		}
+		if err := json.Unmarshal(base, &release); err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range release.Maps {
+			file := "maps/" + ref.ID + "/" + ref.Version + "/manifest.json"
+			files["assets/"+file], err = assets.Maps.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if field {
+			files["assets/maps/cordon-field/1/manifest.json"], err = os.ReadFile("../../content/cordon-field/1/manifest.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := loadSoloStatic("../..", files, field); err != nil {
 			t.Fatal(err)
 		}
 		var registry struct {
-			Maps     []struct{ ID string }
-			Training map[string]struct {
+			Maps      []struct{ ID string }
+			Manifests map[string]struct{ ID string }
+			Training  map[string]struct {
 				Maps  []string
 				Modes []struct {
 					ID     string
@@ -171,12 +192,20 @@ func TestSoloStaticCatalog(t *testing.T) {
 		if err := json.Unmarshal(files[name], &registry); err != nil {
 			t.Fatal(err)
 		}
+		for _, ref := range registry.Maps {
+			if registry.Manifests[ref.ID].ID != ref.ID {
+				t.Fatalf("missing training metadata for %s", ref.ID)
+			}
+		}
 		arena := registry.Training["arena"]
 		if !slices.Equal(arena.Maps, []string{"killhouse", "rust", "crash", "favela"}) ||
 			len(arena.Modes) != 1 || arena.Modes[0].ID != "tdm" || arena.Modes[0].Native {
 			t.Fatalf("field=%v: expected solo team simulation, got %+v", field, arena)
 		}
 		_, survival := registry.Training["survival"]
+		if (len(files["assets/training/field.bin"]) > 0) != field {
+			t.Fatalf("field=%v: inconsistent stadium data", field)
+		}
 		if survival != field || slices.ContainsFunc(registry.Maps, func(m struct{ ID string }) bool {
 			return m.ID == "cordon-field"
 		}) != field {

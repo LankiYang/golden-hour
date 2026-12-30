@@ -1,4 +1,4 @@
-import { buildSolo } from "./build-solo.mjs";
+import { buildFieldData, buildSolo } from "./build-solo.mjs";
 import { rendererWeapons } from "./weapon-source/balance.mjs";
 import { parseStartupPackHeader } from "../client/startup-pack.js";
 import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
@@ -30,6 +30,7 @@ const publicFiles = [
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
   "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-grenades.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
+  "client/solo-map.js", "client/classic-training.js", "client/action-policy.js", "client/session-equipment.js", "client/native-room.js", "client/weapon-rigs.js",
   "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
@@ -85,6 +86,7 @@ async function fieldAssets(root) {
   if (scene.id !== 'cordon-field' || scene.version !== '1' || scene.sceneAsset !== prefix + 'scene.glb')
     throw Error('Wrong cooperative map');
   assets.set(prefix + 'manifest.json', Buffer.from(JSON.stringify(scene)));
+  assets.set('assets/training/field.bin', await buildFieldData(root));
   const actors = await read('actors.json');
   const meta = JSON.parse(actors);
   assets.set(prefix + 'actors.json', actors);
@@ -164,6 +166,10 @@ export async function packageToy({
   if (field) registry.maps.push(solo.field);
   trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])));
   registry.training = solo.profiles;
+  registry.manifests = Object.fromEntries(await Promise.all(registry.maps.map(async ({ id, version }) => {
+    const name = 'assets/maps/' + id + '/' + version + '/manifest.json';
+    return [id, JSON.parse(extras.get(name) ?? await fs.readFile(path.join(root, name)))];
+  })));
   extras.set(catalog, Buffer.from(JSON.stringify(registry)));
   const bundle = await fs.readFile(path.join(root, "dist/game.js"));
   const pack = await fs.readFile(path.join(root, "assets/startup-pack.bin"));

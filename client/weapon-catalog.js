@@ -8,11 +8,14 @@ const m200Build = Object.freeze({ field: "m200Build", adapter: "m200Art" });
 const rpkBuild = Object.freeze({ field: "rpkBuild", adapter: "rpkArt" });
 const extendedBuild = Object.freeze({ field: "weaponBuilds", adapter: "rpkArt" });
 const standardBuild = Object.freeze({ ...extendedBuild, stockMovementOnly: true });
-const model = (file, installer = "custom", key = null) => Object.freeze({ file, installer, key });
+// Imported rifles reuse a native animation shell. A null shell means that the
+// native weapon itself receives replacement parts, retaining its own actions.
+const model = (file, { shell = "ar", action = "rifle", key = null } = {}) =>
+  Object.freeze({ file, shell, action, key });
 
 export const WEAPON_CATALOG = Object.freeze([
   Object.freeze({
-    wireId: 0, build: standardBuild, impulse: 7, model: model("hotel-carbine.glb", "carbine", "carbine"),
+    wireId: 0, build: standardBuild, impulse: 7, model: model("hotel-carbine.glb", { shell: null, action: "overlay", key: "carbine" }),
     id: "ar", short: "KR-7", name: "KR-7 CARBINE", label: "KR-7 突击步枪",
     slot: "primary", legacy: true, isNew: false, role: "rifle", killScale: 1, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),
@@ -36,7 +39,7 @@ export const WEAPON_CATALOG = Object.freeze([
     unlock: Object.freeze({ social: false, growth: null }),
   }),
   Object.freeze({
-    wireId: 4, impulse: 9, build: m200Build, model: model("m200.glb", "m200"),
+    wireId: 4, impulse: 9, build: m200Build, model: model("m200.glb", { action: "m200" }),
     id: "m200", short: "M200", name: "M200 INTERVENTION", label: "M200 狙击枪",
     slot: "primary", legacy: true, isNew: false, role: "precision", killScale: .6, camoChallenges: false,
     unlock: Object.freeze({ social: false, growth: null }),

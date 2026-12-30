@@ -52,9 +52,9 @@ registerMapScene("gltf", { prepareTrainingWorld, async prepare(context) {
 } });
 registerModeAdapter("teams", { async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
 registerModeAdapter("hardpoint", { async prepare(context) { return prepareHardpointHud(context); }, lobby: teamLobby });
-registerModeAdapter("defusal", { prepare: prepareDefusalHud, lobby: defusalLobby, roundHud: defusalRules });
+registerModeAdapter("defusal", { actions: ["interact"], prepare: prepareDefusalHud, lobby: defusalLobby, roundHud: defusalRules });
 registerModeAdapter('zombies', {
-  prepare: prepareZombies, lobby: zombieLobby, roundHud: cooperativeRules, cooperative: true, switchMap: true,
+  actions: ['interact'], prepare: prepareZombies, lobby: zombieLobby, roundHud: cooperativeRules, cooperative: true, switchMap: true,
   hint(id) {
     if (id === 'cordon-relay') return '3 分钟内依次守住 A、B、C。圈内有感染者时暂停上传，波间整备 3 秒。';
     if (id === 'cordon') return '1–4 人合作 · 尸潮随人数增强，清场后整备 5 秒。';
