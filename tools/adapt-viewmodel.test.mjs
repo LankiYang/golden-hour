@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { Group, Object3D, Vector3 } from 'three';
+import { configureRifleGrip } from '../client/first-person-grip.js';
+import { hydrateGrips } from '../client/startup-geometry.js';
 import { adaptViewmodel } from './adapt-viewmodel.mjs';
 
 // Exercise the actual shipped weapon builder with real Three transforms.
@@ -55,4 +57,70 @@ test('first-person hand shader omits wrist palm inflation and preserves native p
     source.includes('if(this.id==="pistol"){v+=E*(-.035*this.sprintF'),
     'pistol retains native one-handed upright sprint pose while rifles stay lowered',
   );
+});
+
+test('rifle grip stages upgrade the previous bundle and reject missing or duplicate builders', () => {
+  const previous = source.replaceAll(',configureGrip}', '}').replace('o.configureGrip?.(d),', '');
+  assert.notEqual(previous, source);
+  assert.equal(adaptViewmodel(previous), source);
+  assert.throws(() => adaptViewmodel(previous.replace('YJ(d),bO(d)', 'bO(d)')), /rifle grip stage/);
+  assert.throws(() => adaptViewmodel(previous + previous), /rifle grip stage/);
+});
+
+test('native rifle clips capture the configured grip once and return to it after release', () => {
+  const entry = source.indexOf('As0().catch(');
+  assert.ok(entry > 0);
+  // Keep the real rig, grip loader and animation compiler. Skip only the
+  // off-screen gun and grenade art, which requires browser canvas textures.
+  const sandbox = {
+    console, performance, AbortController, URL, URLSearchParams,
+    navigator: { userAgent: '' }, location: { search: '' },
+    localStorage: { getItem: () => null }, addEventListener() {},
+  };
+  sandbox.self = sandbox.window = sandbox;
+  const buildGun = vm.runInNewContext(source.slice(0, entry) + `
+    Z2 = () => new Ke;
+    P4 = () => ({});
+    GJ = QJ = o1 = () => ({ hard: new qs(1, 1, 1) });
+    return Ky;
+  })()`, sandbox);
+  const { grips } = JSON.parse(readFileSync(new URL('../assets/grips.json', import.meta.url)));
+  sandbox.GHBoot = {
+    hydrateGrips: (id, gun, vector, quat) => hydrateGrips(id, gun, grips, vector, quat),
+  };
+  const build = { optic: 'irons' };
+  let calls = 0;
+  function configureGrip(gun) {
+    calls++;
+    assert.ok(gun.hip.pos && gun.arms.L && gun.arms.R);
+    assert.equal(gun.clips, undefined);
+    configureRifleGrip(gun, 'rpk');
+  }
+  const rifle = buildGun('ar', { build, configureGrip });
+  const { arms, clips } = rifle;
+  rifle.resetPose();
+  assert.ok(arms.L.wrist.swing < .65, 'left wrist bends less than 38 degrees');
+  assert.ok(arms.rest.L.pos.y < 0, 'the palm comes up under the handguard');
+  assert.ok(arms.rest.R.pos.z > .20, 'right hand stays behind the receiver');
+  for (const side of ['L', 'R']) {
+    assert.ok(arms.rest[side].pos.equals(rifle.anchors['grip' + side].position));
+  }
+  const fingers = arms.rest.L.pose.slice();
+  for (const key of ['reload', 'reloadEmpty', 'inspect', 'draw', 'throw']) {
+    const clip = clips[key];
+    clip.apply(clip.duration / 2);
+    assert.ok(arms.clip.L.pos.distanceTo(arms.rest.L.pos) > .01, key + ' releases the grip');
+    clip.apply(clip.duration);
+    for (const side of ['L', 'R']) {
+      const hand = arms.clip[side], home = arms.rest[side];
+      assert.ok(hand.pos.distanceTo(home.pos) < 1e-6, key + ' returns both wrists');
+      assert.ok(hand.quat.angleTo(home.quat) < 1e-5, key + ' restores wrist orientation');
+    }
+    assert.deepEqual(arms.clip.L.pose, fingers, key + ' restores the fingers');
+  }
+  const stock = buildGun('ar', { build });
+  assert.ok(stock.arms.rest.L.pos.distanceTo(arms.rest.L.pos) > .04);
+  assert.notEqual(stock.arms.cfg, arms.cfg);
+  assert.equal(buildGun('ar', { detail: 'world', build, configureGrip }).arms, undefined);
+  assert.equal(calls, 1);
 });

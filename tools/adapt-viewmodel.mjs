@@ -64,7 +64,31 @@ function restoreNativeHandsAndPistolSprint(source) {
   return out;
 }
 
+// The rifle builder owns a fresh rig and hip transform here. Resolve the
+// per-model grip after either bake path and before bO snapshots animation keys.
+const gripStages = [
+  [
+    'function Ky(o,{detail:t="view",build:e=null,portal:s=!0}={}){let n=t==="view"?rt0[o]:lt0[o],i=n?n({build:e,detail:t,portal:s})',
+    'function Ky(o,{detail:t="view",build:e=null,portal:s=!0,configureGrip}={}){let n=t==="view"?rt0[o]:lt0[o],i=n?n({build:e,detail:t,portal:s,configureGrip})',
+  ],
+  [
+    'd.arms=new hf(d,KJ),d.hands={right:d.arms.R.root,left:d.arms.L.root},YJ(d),bO(d)',
+    'd.arms=new hf(d,KJ),d.hands={right:d.arms.R.root,left:d.arms.L.root},YJ(d),o.configureGrip?.(d),bO(d)',
+  ],
+];
+
+function configureRifleBuilder(source) {
+  for (const [before, after] of gripStages) {
+    const count = source.split(before).length - 1;
+    const applied = source.split(after).length - 1;
+    if (count + applied !== 1) throw Error('Expected one rifle grip stage: ' + before);
+    if (count) source = source.replace(before, after);
+  }
+  return source;
+}
+
 export function adaptViewmodel(source) {
+  source = configureRifleBuilder(source);
   if (source.includes(marker)) return restoreNativeHandsAndPistolSprint(source);
   const patches = [
     [

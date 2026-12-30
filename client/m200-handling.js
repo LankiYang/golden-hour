@@ -21,6 +21,10 @@ export function prepareM200Gun(gun) {
   const fire = gun.clips.fire;
   const reset = gun.resetPose;
   const boltHome = bolt?.position.clone();
+  const wrist = gun.arms?.clip?.R;
+  const rest = gun.arms?.rest?.R;
+  // Relax the trigger finger on release, then curl it over the bolt knob.
+  const closed = [39, 1, 68, 28, 47, 0, 74, 28, 55, -1, 70, 32, 61, -3, 66, 36, 28, 24, -85, 29, 18, 5];
   function resetBolt() {
     if (bolt) {
       bolt.position.copy(boltHome);
@@ -52,9 +56,20 @@ export function prepareM200Gun(gun) {
         bolt.rotation.z = .85 * lift;
       }
       grip.position.copy(gripHome);
-      grip.position.x += .039 * hand;
-      grip.position.y += .055 * hand + .018 * lift;
-      grip.position.z += .025 * hand + .075 * pull;
+      // The handle rotates around the bolt axis before it slides back. Lead
+      // with the knuckles to clear the stock on both transitions.
+      const reach = 4 * hand * (1 - hand);
+      grip.position.x += .051 * hand + .021 * lift + .052 * reach;
+      grip.position.y += .044 * hand + .058 * lift;
+      grip.position.z += .038 * hand + .075 * pull;
+      if (wrist && rest) {
+        wrist.pos.copy(grip.position);
+        wrist.life = 1 - hand;
+        for (let i = 0; i < closed.length; i++) {
+          const open = i < 16 && i % 4 !== 1 ? .48 : 1;
+          wrist.pose[i] = (rest.pose[i] + (closed[i] - rest.pose[i]) * hand) * (1 - reach * (1 - open));
+        }
+      }
     },
   };
 }

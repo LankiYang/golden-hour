@@ -3,10 +3,12 @@
 import { MODEL_WEAPONS, WEAPON_CATALOG } from './weapon-catalog.js';
 import { packedBuild, fetchAsset } from './packed-assets.js';
 import { installM200Handling, prepareM200Gun } from './m200-handling.js';
+import { configureRifleGrip } from './first-person-grip.js';
 const models = new URL('../assets/models/', import.meta.url);
 const nativeShell = new Set(['metal', 'poly', 'furn', 'hardware', 'marks']);
 
-function installCarbine(vm, scene) {
+function installCarbine(GH, scene) {
+  const { vm } = GH.debug;
   const parts = Object.fromEntries(['Frame', 'Magazine', 'Stock', 'Muzzle'].map(name => [name, scene.getObjectByName(name)]));
   if (Object.values(parts).some(part => !part)) throw Error('卡宾枪模型缺少外观部件。');
   function apply(gun) {
@@ -37,8 +39,12 @@ function installCarbine(vm, scene) {
     return gun;
   }
   const build = vm.ctx.buildGun.bind(vm.ctx);
-  vm.ctx.buildGun = (...args) => apply(build(...args));
-  for (const gun of Object.values(vm.guns)) apply(gun);
+  vm.ctx.buildGun = (id, options) => {
+    if (id !== 'ar' || options?.configureGrip) return build(id, options);
+    if (options?.detail !== 'view') return apply(build(id, options));
+    return apply(build(id, { ...options, configureGrip: gun => configureRifleGrip(gun, id, gun.build) }));
+  };
+  replaceCachedViews(GH, 'ar', null, apply);
 }
 
 const m200Slots = {
@@ -267,6 +273,14 @@ function studioRefresh(ctx) {
   };
 }
 
+// The animation shell is shared. Select the actual weapon and accessory
+// sockets before animation clips take copies of the resting hand transforms.
+function buildRifle(build, options, body, id, loadout, isViewModel) {
+  const shell = { ...options, build: body };
+  if (isViewModel) shell.configureGrip = gun => configureRifleGrip(gun, id, loadout);
+  return build('ar', shell);
+}
+
 function installM200(GH, { scene, scenes = [] }) {
   const { vm, ctx, m200Art } = GH.debug;
   const factory = scene.getObjectByName('M200_Intervention');
@@ -329,10 +343,10 @@ function installM200(GH, { scene, scenes = [] }) {
     gun.mounts?.underbarrel?.position.set(0, -0.017, -0.30);
     gun.anchors.eject?.set(0.037, 0.044, -0.02);
     gun.anchors.eye?.set(...sight.eye);
-    gun.anchors.gripR?.position.set(0.014, -0.044, 0.13);
-    // Keep the animated view rig intact. The world hand sits behind the model's legs.
-    gun.anchors.gripL?.position.set(...(isViewModel ? [-.023, -.022, -.26] : [-.028, -.011, -.177]));
-    gun.hip?.pos.set(0.1, -0.16, -0.32);
+    if (!isViewModel) {
+      gun.anchors.gripR?.position.set(.014, -.044, .13);
+      gun.anchors.gripL?.position.set(-.028, -.011, -.177);
+    }
     gun.adsDist = sight.adsDist;
     if (isViewModel) {
       gun.m200Portal = attachM200OcularPortal(GH, model, sight);
@@ -370,7 +384,8 @@ function installM200(GH, { scene, scenes = [] }) {
       const body = { optic: 'irons', muzzle: 'none', underbarrel: 'none', magazine: 'std', stock: 'std', camo: 'factory' };
       if (key === 'worldGun') return apply(build('ar', body), options ?? {}, false);
       const isViewModel = owner === vm.ctx && options?.detail === 'view';
-      return apply(build('ar', { ...options, build: body }), options?.build ?? m200Art?.build(id), isViewModel);
+      const loadout = options?.build ?? m200Art?.build(id);
+      return apply(buildRifle(build, options, body, id, loadout, isViewModel), loadout, isViewModel);
     };
   }
   patchBuilder(vm.ctx, 'buildGun');
@@ -396,7 +411,7 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .041,
     muzzleEnds: { none: -.977, rpkbrake: -.948, rpkquiet: -1.073 },
-    gripR: [.014, -.044, .125], gripL: [-.023, -.022, -.26], worldGripL: [-.024, 0, -.256], hip: [.08, -.14, -.39],
+    gripR: [.014, -.044, .125], gripL: [-.024, 0, -.256],
   },
   acr: {
     id: 'acr', label: 'ACR 6.8',
@@ -413,7 +428,7 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .050,
     muzzleEnds: { none: -.742, acrbrake: -.752, acrquiet: -.860 },
-    gripR: [.014, -.044, .125], gripL: [-.021, -.005, -.285], hip: [.085, -.135, -.36],
+    gripR: [.014, -.044, .125], gripL: [-.021, -.005, -.285],
   },
   vector: {
     id: 'vector', label: 'KRISS Vector .45',
@@ -429,7 +444,7 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .014,
     muzzleEnds: { none: -.412, veccomp: -.468, vecquiet: -.572 },
-    gripR: [.014, -.036, .120], gripL: [-.018, -.058, -.245], worldGripL: [-.027, -.037, -.162], hip: [.092, -.128, -.32],
+    gripR: [.014, -.036, .120], gripL: [-.027, -.037, -.162],
   },
   scar: {
     id: 'scar', label: 'FN SCAR-H',
@@ -446,7 +461,7 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .052,
     muzzleEnds: { none: -.752, scarbrake: -.760, scarquiet: -.878 },
-    gripR: [.014, -.044, .125], gripL: [-.022, -.004, -.295], hip: [.082, -.138, -.37],
+    gripR: [.014, -.044, .125], gripL: [-.022, -.004, -.295],
   },
   mk14: {
     id: 'mk14', label: 'Mk 14 EBR',
@@ -462,7 +477,7 @@ const CUSTOM_WEAPON_SPECS = {
     },
     muzzleY: .054,
     muzzleEnds: { none: -.798, mk14brake: -.808, mk14quiet: -.928 },
-    gripR: [.014, -.048, .125], gripL: [-.022, -.002, -.290], hip: [.080, -.140, -.38],
+    gripR: [.014, -.048, .125], gripL: [-.022, -.002, -.290],
   },
 };
 
@@ -668,9 +683,10 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
     gun.anchors.muzzle.set(0, spec.muzzleY, muzzleZ);
     gun.anchors.sight.set(...sight.line);
     gun.anchors.eye?.set(...sight.eye);
-    gun.anchors.gripR?.position.set(...spec.gripR);
-    gun.anchors.gripL?.position.set(...(isViewModel ? spec.gripL : spec.worldGripL ?? spec.gripL));
-    gun.hip?.pos.set(...spec.hip);
+    if (!isViewModel) {
+      gun.anchors.gripR?.position.set(...spec.gripR);
+      gun.anchors.gripL?.position.set(...spec.gripL);
+    }
     gun.adsDist = sight.adsDist;
     gun.customOpticPortal = isViewModel ? attachOpticPortal(GH.three, opticGroup, sight) : null;
     return gun;
@@ -682,7 +698,8 @@ function installCustomWeapon(GH, { scene, scenes = [] }, spec) {
       const body = spec.defaults;
       if (key === 'worldGun') return apply(build('ar', body), options ?? {}, false);
       const isViewModel = owner === vm.ctx && options?.detail === 'view';
-      return apply(build('ar', { ...options, build: body }), options?.build ?? rpkArt?.build(id), isViewModel);
+      const loadout = options?.build ?? rpkArt?.build(id);
+      return apply(buildRifle(build, options, body, id, loadout, isViewModel), loadout, isViewModel);
     };
   }
   patchBuilder(vm.ctx, 'buildGun');
@@ -709,7 +726,7 @@ export function installCombatModels(GH, injected = {}) {
     const key = model.key ?? id;
     try {
       const asset = await load(model.file);
-      if (model.installer === 'carbine') installCarbine(GH.debug.vm, asset.scene);
+      if (model.installer === 'carbine') installCarbine(GH, asset.scene);
       else if (model.installer === 'm200') installM200(GH, asset);
       else installCustomWeapon(GH, asset, CUSTOM_WEAPON_SPECS[id]);
       if (model.installer !== 'carbine') {

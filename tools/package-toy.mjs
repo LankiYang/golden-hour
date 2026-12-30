@@ -19,7 +19,7 @@ export const defaultApiOrigin = "";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
   "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js",
-  ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file), "client/combat-models.js", "client/operator-gloves.js", "client/operator-field-kit.js", "client/operator-motion.js", "client/m200-handling.js",
+  ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file), "client/combat-models.js", "client/first-person-grip.js", "client/operator-gloves.js", "client/operator-field-kit.js", "client/operator-motion.js", "client/m200-handling.js",
   "client/api-config.js", "client/audio-bake.js", "client/audio-bake-worker.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
   "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
   "client/maps/map-profiles.js",

@@ -99,3 +99,32 @@ test('M200 stages magnification smoothly and avoids ads_in foley spam while hold
   assert.equal(foley.length, 1, 'holding RMB across the bolt cycle should trigger ads_in exactly once upon re-scoping');
   assert.ok(arsenal.ads > .5, 'holding RMB smoothly re-enters ADS after chambering');
 });
+
+test('M200 bolt action moves the animated wrist and releases the knob without accumulating offsets', () => {
+  const root = new Group(), bolt = new Group(), gripR = new Group();
+  bolt.name = 'Bolt';
+  root.add(bolt);
+  const pos = gripR.position.set(.012, -.023, .204).clone();
+  const hand = { pos: pos.clone(), pose: new Float32Array(22), life: 1 };
+  const rest = { pos, pose: new Float32Array(22) };
+  const clip = { duration: .1, events: [], apply() {} };
+  const gun = {
+    root, anchors: { gripR }, arms: { rest: { R: rest }, clip: { R: hand } },
+    clips: { fire: clip, reload: clip, reloadEmpty: clip },
+    resetPose() { hand.pos.copy(rest.pos); hand.pose.set(rest.pose); },
+  };
+  prepareM200Gun(gun);
+  for (const t of [.23, .47, .47, .95, 1.25]) {
+    gun.clips.fire.apply(t, {});
+    assert.ok(hand.pos.equals(gripR.position));
+    if (t === .47) {
+      assert.ok(Math.abs(hand.pos.z - pos.z - .113) < 1e-6);
+      assert.ok(hand.pose[0] > 30);
+    }
+  }
+  assert.ok(hand.pos.equals(pos));
+  assert.deepEqual(hand.pose, rest.pose);
+  gun.clips.fire.apply(.5, {});
+  gun.resetPose();
+  assert.ok(hand.pos.equals(pos) && gripR.position.equals(pos));
+});
