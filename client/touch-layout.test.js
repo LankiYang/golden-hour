@@ -155,6 +155,47 @@ test("pointerMove accumulates high-polling getCoalescedEvents samples accurately
   assert.ok(Math.abs(input.touchMy - (-17)) < 1e-6);
 });
 
+test("solo rooms expose only the grenade control and release it when returning to multiplayer", () => {
+  const { controls: c, input, event, element } = harness();
+  const classes = new Set(["online-session"]);
+  const previous = globalThis.document;
+  globalThis.document = { hidden: false, body: { classList: { contains: key => classes.has(key), toggle() {} } } };
+  try {
+    Object.assign(c, { rotate: {}, root: {}, utility: {}, bind: () => true, applyLayout() {}, update: TouchControls.prototype.update });
+    c.gyro.sync = () => {};
+    c.gh.G = { state: "playing" };
+    c.gh.debug.ctx.match = { state: "live" };
+    c.gh.debug.player.alive = true;
+    for (const action of ["score", "pause", "inspect", "grenade", "upgrade", "dive"])
+      c.buttons.set(action, element(action));
+    c.buttons.get("pause").textContent = "暂停";
+    const grenade = c.buttons.get("grenade");
+    c.update();
+    assert.equal(grenade.hidden, true);
+    classes.add("solo-grenades");
+    c.update();
+    assert.equal(grenade.hidden, false);
+    assert.equal(c.buttons.get("upgrade").hidden, true);
+    assert.equal(c.buttons.get("dive").hidden, true);
+    c.pointerDown(event(grenade, 1, 620));
+    assert.ok(input.touchDown.has("KeyG"));
+    classes.delete("solo-grenades");
+    c.update();
+    assert.equal(grenade.hidden, true);
+    assert.equal(c.pointers.size, 0);
+    c.pointerDown(event(grenade, 2, 620));
+    c.tap("grenade");
+    assert.ok(!input.touchDown.has("KeyG") && !input.touchKeys.has("KeyG"));
+    classes.clear();
+    c.update();
+    assert.equal(grenade.hidden, false);
+    assert.equal(c.buttons.get("upgrade").hidden, false);
+    assert.equal(c.buttons.get("dive").hidden, false);
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
 test("touch layout editor renders 1:1 fullscreen canvas with dockable collapsible toolbar", () => {
   const settingsJs = readFileSync(new URL("./touch-settings.js", import.meta.url), "utf8");
   const touchCss = readFileSync(new URL("./touch-controls.css", import.meta.url), "utf8");

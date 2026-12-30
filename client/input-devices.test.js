@@ -74,6 +74,26 @@ test("standard pad movement, aim, fire, crouch, jump, melee and weapon switch re
   assert.equal(h.input.touchForward,0);
 });
 
+test("LB throws once in native and grenade-enabled solo training and stays available for defusal", () => {
+  for (const [classes, modeId, expected] of [
+    [[], "tdm", ["KeyG", "KeyX"]],
+    [["online-session", "solo-grenades"], "tdm", ["KeyG"]],
+    [["online-session"], "tdm", []],
+    [["online-session"], "defusal", ["KeyH"]],
+  ]) {
+    const { controller, button, input } = harness();
+    controller.doc = { body: { classList: { contains: name => classes.includes(name) }, dataset: { modeId } } };
+    controller.poll(0);
+    button(4, true);
+    button(13, true);
+    controller.poll(16);
+    assert.deepEqual([...input.touchDown], expected);
+    input.touchDown.clear();
+    controller.poll(32);
+    assert.equal(input.touchDown.size, 0);
+  }
+});
+
 test("stick deadzone rejects drift, and look speed stays consistent at 10/30/60/120 Hz", () => {
   assert.deepEqual(gamepadStick(.05,-.04,.18),{x:0,y:0});
   assert.deepEqual(gamepadStick(NaN,Infinity,.18),{x:0,y:0});

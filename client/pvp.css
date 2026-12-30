@@ -300,7 +300,7 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
 }
 
 body.online-session:not(.cordon-session) #fu,
-body.online-session #wfrag,
+body.online-session:not(.solo-grenades) #wfrag,
 body.online-session #k9-own,
 body.online-session #k9-foe,
 body.online-session #k9-edge,

@@ -168,7 +168,7 @@ export function applyCombatFeedback(scene, e) {
     feedback(() => scene.ctx.audio.hurt(0.4));
     feedback(() => scene.ctx.fx?.playerHurt?.(e.amount || 20));
   }
-  if (e.type === "damage" && samePlayer(e.attacker, scene.net.id)) {
+  if (e.type === "damage" && samePlayer(e.attacker, scene.net.id) && !samePlayer(e.id, scene.net.id)) {
     confirmedHit(scene.ctx.hud, e.head, false);
     if (e.weapon === "melee") {
       feedback(() => scene.ctx.audio.foley("melee_hit"));

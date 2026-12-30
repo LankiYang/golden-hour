@@ -438,7 +438,7 @@ function updateLoadout() {
     engine.loadoutKey = loadoutKey;
     engine.primary = engine.supportedPrimary(ctx.settings.primary);
     if (!inMatch()) {
-      ctx.arsenal.reset(engine.primary);
+      engine.resetArsenal(engine.primary);
       engine.applySpecs();
     }
     if (!inMatch()) command(loadout);

@@ -36,7 +36,13 @@ func NewSoloHub(files fs.FS, id, version string) (*Hub, error) {
 		} else if modes == nil {
 			base = "tdm"
 		}
-		catalog, err := NewCatalog(maps, registry.teamModes(), id, base)
+		modes := registry.teamModes()
+		for i := range modes {
+			if modes[i].Info.ID == "tdm" {
+				modes[i].New = func() ModeRuntime { return &soloTDM{} }
+			}
+		}
+		catalog, err := NewCatalog(maps, modes, id, base)
 		if err != nil {
 			return nil, err
 		}

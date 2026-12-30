@@ -94,6 +94,7 @@ GLB 内采用标准 PBR 材质。原自定义地面的标线和湿润颜色/粗�
 
 - `client/solo-session.js` 为本地对局创建独立的 `RoomSession`，复用 `RoomScene`、模式适配器、输入、快照和结算。退场时终止 Worker，释放模拟内存并恢复联机连接对象。
 - `client/solo-worker.js` 在首次进入对应模式时加载模拟器。每个 Worker 只解析选中的地图，按 60 Hz 运行 Go 逻辑。暂停时停止推进，恢复时丢弃暂停期间的时间。地图和视觉资源仍需首次下载。
+- `NewSoloHub` 为团队死斗注册 `soloTDM`，通过 `modeState.grenadesPerLife` 声明玩家每次出生的手雷数。新增 Worker 团队死斗地图自动沿用这套规则。客户端在投掷动画出手时只提交回合和方向，模拟器校验库存、计算碰撞和爆炸并结算伤害。阵亡后已投出的手雷继续飞行，下一次出生补足库存。联机和其他模式保留各自的装备规则。
 - `cmd/solo/main_js.go` 将浏览器输入转给 `internal/game`，通过本地消息传输事件与快照。单人局不创建远程房间，不发送联机成绩。正式 Toy 入口沿用已有账号授权策略。
 
 修改 Go 规则、运动场数据或单人支持的地图版本后，运行 `node tools/build-solo.mjs` 再重新编译本地服务。需要运动场时加上 `-cordon-field` 启动。构建需要本地运动场数据和 Go 工具链。执行 `node tools/package-toy.mjs --cordon-field` 会自动重建单人模拟器。配套的 `wasm_exec.js` 与 Go 版本必须一致。

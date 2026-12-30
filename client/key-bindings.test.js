@@ -24,6 +24,8 @@ test("default bindings are unique, preserve legacy alternatives and distinguish 
   assert.equal(b.byCode.get("WheelUp").code, "KeyE");
   assert.equal(b.byCode.get("Mouse2").code, "Mouse1");
   assert.equal(b.byCode.get("KeyH").id, "interact");
+  assert.equal(b.byCode.get("KeyG").code, "KeyG");
+  assert.equal(b.byCode.get("KeyQ").code, "KeyG");
 });
 
 test("conflicts never mutate bindings until explicitly replaced, then persist and reload without duplicates", () => {

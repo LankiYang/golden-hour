@@ -19,6 +19,7 @@ test('solo mode catalog matches the browser binary, team size and infected settl
     for (const mode of training.modes.filter(m => !m.native)) {
       const go = new Go();
       let ready, room, last, infected = false, ended = false;
+      const flights = [], stock = [];
       globalThis.postMessage = message => {
         if (message instanceof Uint8Array) {
           last = decodeSnapshot(message);
@@ -27,6 +28,8 @@ test('solo mode catalog matches the browser binary, team size and infected settl
         }
         const event = JSON.parse(message);
         if (event.type === 'failed' || event.type === 'error') throw Error(event.message);
+        if (event.type === 'grenade') flights.push(event);
+        if (event.type === 'grenade-stock') stock.push(event.remaining);
         if (event.type === 'ready') ready = event;
         if (event.type === 'room') room = event;
         if (event.type === 'round-end') ended = true;
@@ -54,6 +57,24 @@ test('solo mode catalog matches the browser binary, team size and infected settl
       assert.equal(room.modeName,mode.name);
       assert.equal(room.players.length,training.cooperative ? 1 : 10);
       send('command',{type:'scene-ready',round:room.round});
+      if (mode.id === 'tdm') {
+        // Exercise the shipped WASM and its actual room commands, not a
+        // mock HUD. The old worker silently lacked the training loadout.
+        assert.equal(room.modeState?.grenadesPerLife, 2, id);
+        const release = () => send('command',{type:'throw-grenade',round:room.round,pitch:-1.45});
+        release();
+        assert.equal(flights.length,0, 'countdown');
+        for (let i=0; i<360 && room.phase !== 'live'; i++) globalThis.soloStep();
+        assert.equal(room.phase,'live');
+        release();
+        assert.deepEqual(stock,[1]);
+        for (let i=0;i<138;i++) globalThis.soloStep();
+        assert.ok(flights.some(e=>e.bounce),id);
+        assert.ok(flights.every(e=>e.pos.every(Number.isFinite)),id);
+        assert.equal(flights.filter(e=>e.explode).length,1,id);
+      } else {
+        assert.equal(room.modeState?.grenadesPerLife,undefined);
+      }
       for (let i=0; i<600; i++) globalThis.soloStep();
       assert.equal(last.phase,'live');
       if (!training.cooperative) {
@@ -62,7 +83,7 @@ test('solo mode catalog matches the browser binary, team size and infected settl
         if (mode.id === 'tdm') {
           assert.equal(last.players.filter(p => p.bot).length, 9);
           for (const side of [0,1]) assert.equal(last.players.filter(p => p.team === side).length, 5);
-          // No controls or synthetic damage. Observe both teams scoring and
+          // No synthetic damage. Observe both teams scoring and
           // an actual respawn through the worker's decoded snapshots.
           const fought = () => last.scores.every(score => score > 0) &&
             last.players.some(p => p.bot && p.alive && p.deaths > 0);

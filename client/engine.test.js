@@ -204,6 +204,9 @@ test('authoritative damage restores native flesh/body feedback and keeps confirm
   calls.length = 0;
   engine.applyEvent({ ...event, point: [NaN, 0, 0], dir: [Infinity, 0, 0], attacker: 3 });
   assert.equal(calls.length, 0, 'invalid/unknown contacts cannot send NaNs into particles');
+  engine.applyEvent({ type: 'damage', id: 1, attacker: 1, weapon: 'frag', hp: 47 });
+  assert.equal(engine.player.health, 47);
+  assert.equal(calls.length, 0, 'self damage must not show a hit marker');
 });
 
 test('hit confirmation survives broken particles, audio and string-shaped player ids', () => {
@@ -836,7 +839,7 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
   resets.length = 0;
   const oldDocument = globalThis.document;
   globalThis.document = {
-    body: { dataset: {}, classList: { add() {}, remove() {} } },
+    body: { dataset: {}, classList: { add() {}, remove() {}, toggle() {} } },
     querySelector: () => ({ style: {} }),
   };
   try {
@@ -859,11 +862,14 @@ test('online hotel movement and remotes push dynamic props, and enter/round-star
 
     resets.length = 0;
     const pages = [];
+    const nativeThrow = engine.ctx.arsenal._throw = () => {};
     engine.ctx.hud.menus.go = page => pages.push(page);
     await engine.enter('ar');
     assert.deepEqual(resets, ['fx', 'glass', 'physics', 'resetWorld', 'loungeKill', 'glass'], 'entering online mode clears prior single-player destruction');
     assert.deepEqual(pages, ['online']);
+    assert.notEqual(engine.ctx.arsenal._throw, nativeThrow);
     engine.exit();
+    assert.equal(engine.ctx.arsenal._throw, nativeThrow);
     pages.length = 0;
     await engine.enter('ar', undefined, 'training');
     assert.deepEqual(pages, ['training'], 'local simulation must never open the network directory');
@@ -1028,4 +1034,54 @@ test('a refused primary after revival restores the locked seat without changing 
   assert.equal(ctx.settings.primary, 'acr');
   engine.applyEvent({...event, primary:'ar'});
   assert.equal(engine.primary, 'vector');
+});
+
+test("grenades follow mode and life across room snapshots, loadout changes and exit", () => {
+  const {engine,p,snapshot} = fixture();
+  const sent = [], cues = [];
+  engine.net.send = async command => sent.push(command);
+  engine.ctx.audio.foley = name => cues.push(name);
+  engine.ctx.settings.primary = 'ar';
+  engine.ctx.arsenal.reset = function() { this.grenades = 2; };
+  engine.ctx.hud.respawned = () => {};
+  engine.gh = {G:{state:'playing'}};
+  p.reset = () => {};
+  p.viewDir = new Vector3(0,.5,-Math.sqrt(.75));
+  const {arsenal} = engine.ctx;
+  const room = {round:4,players:[],mapId:'test',mapVersion:'1',phase:'live'};
+  const map = {mapId:'test',version:'1',colliders:[]};
+  engine.setRoom(room,map);
+  engine.resetArsenal('ar',true);
+  engine.throwGrenade();
+  assert.equal(arsenal.grenades,0);
+  assert.deepEqual(sent,[]);
+  engine.setRoom({...room,modeState:{grenadesPerLife:2}},map);
+  p.alive = false;
+  snapshot(0);
+  assert.equal(arsenal.grenades,2);
+  sent.length = 0;
+  engine.gh.G.state = 'paused';
+  engine.throwGrenade();
+  engine.gh.G.state = 'playing';
+  engine.throwGrenade();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].type,'throw-grenade');
+  assert.equal(sent[0].round,4);
+  assert.ok(Math.abs(sent[0].pitch-Math.PI/6)<1e-6);
+  assert.equal(arsenal.grenades,2, 'wait for stock confirmation');
+  for (const remaining of [1,1,7,-1]) engine.applyEvent({type:'grenade-stock',remaining});
+  engine.resetArsenal('ar');
+  snapshot(0);
+  assert.equal(arsenal.grenades,1,'changing weapon cannot refill');
+  engine.applyEvent({type:'grenade-stock',remaining:0});
+  engine.throwGrenade();
+  assert.equal(sent.length,1);
+  assert.deepEqual(cues,['grenade_throw','grenade_throw']);
+  p.alive = false;
+  snapshot(0);
+  assert.equal(arsenal.grenades,2);
+  engine.configureGrenades(0);
+  engine.resetArsenal('ar',true);
+  engine.applyEvent({type:'grenade-stock',remaining:2});
+  assert.equal(arsenal.grenades,0, 'unrelated room ignores late stock');
 });

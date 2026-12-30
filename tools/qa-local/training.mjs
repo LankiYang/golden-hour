@@ -59,11 +59,14 @@ async function play(map) {
   const result = await page.evaluate(() => {
     const { mapId, modeId, players, mapVersion } = qa.room;
     return { mapId, modeId, mapVersion, players, tick: qa.tick, scores: qa.scores, firstKill: qa.kill,
+      grenades: GH.debug.ctx.arsenal.grenades, grenadeHud: getComputedStyle(document.querySelector('#wfrag')).display,
       moved: qa.moved.map(team => team.size), triangles: GH.debug.gfx.renderer.info.render.triangles };
   });
   const { mapId, modeId, mapVersion, players, firstKill, triangles } = result;
   assert.equal(mapId, map);
   assert.equal(modeId, 'tdm');
+  assert.equal(result.grenades, 2);
+  assert.notEqual(result.grenadeHud, 'none');
   const workers = page.workers().map(worker => new URL(worker.url())).filter(url => url.pathname.endsWith('/solo-worker.js'));
   assert.equal(workers.length, 1);
   assert.equal(workers[0].searchParams.get('map'), map);
@@ -85,6 +88,7 @@ async function play(map) {
   });
   await page.waitForFunction(() => GH.debug.ctx.hud.menus.page === 'training' &&
     !document.body.classList.contains('online-session') && qa.net.worker === null);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('solo-grenades')), false);
   report.maps.push(result);
   console.log('verified solo TDM', map, result.moved, firstKill.weapon);
 }

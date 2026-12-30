@@ -29,7 +29,7 @@ const publicFiles = [
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
   "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
-  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
+  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-grenades.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
   "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
   "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
   "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",

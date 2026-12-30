@@ -21,6 +21,7 @@ import { applyCombatFeedback, feedbackRange, meleePropFeedback, shotFeedback } f
 import { rememberInput, replayMotion, smoothCorrection } from "./local-prediction.js";
 import { countdown, roundRules, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
 import { ONLINE_TIMING } from './session-timing.js';
+import { createGrenadeView } from "./solo-grenades.js";
 import { SnapshotStream } from "./snapshot-stream.js";
 import { createRemote, removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
 
@@ -70,6 +71,7 @@ export class Engine extends EventTarget {
     this.nativeScene?.reset?.(this.ctx, { menu: true });
   }
   resetMap(quiet = false) {
+    this.grenades?.reset();
     if (this.mapRuntime?.reset) this.mapRuntime.reset({ quiet });
     else this.ctx?.fx?.reset?.();
   }
@@ -154,6 +156,7 @@ export class Engine extends EventTarget {
       reload: ctx.arsenal.startReload,
       loadAmmo: ctx.arsenal._load,
       weaponEvents: ctx.arsenal._events,
+      throwGrenade: ctx.arsenal._throw,
       swap: ctx.arsenal.swap,
       lockChange: input.onLockChange,
       lock: input.lock,
@@ -178,7 +181,7 @@ export class Engine extends EventTarget {
         this.renderRemotes(dt);
         this.renderModeFrame(dt);
       }
-      this.original.hudUpdate.call(ctx.hud, dt, state);
+      this.original.hudUpdate.call(ctx.hud, dt, this.grenades?.hudState(state) ?? state);
       this.modeHud?.();
       if (ctx.hud.magRoll) {
         // Online ammo is already confirmed. Finish the native number roll
@@ -191,11 +194,11 @@ export class Engine extends EventTarget {
     };
     p.damage = () => {};
     ctx.settings.primary = primary;
-    ctx.arsenal.reset(primary);
+    this.resetArsenal(primary);
     // Unlock checks can replace a saved loadout during reset. Announce the
     // accepted primary before an automatic room creates its co-op seats.
     this.primary = ctx.settings.primary;
-    ctx.arsenal.grenades = 0;
+    ctx.arsenal._throw = () => this.throwGrenade();
     p.update = (dt, ars) => this.update(dt, ars);
     ctx.combat.fire = (actor, eye, dir, weapon, spread, muzzle) => {
       if (this.phase === "live" && p.alive) this.sendShot(dir, weapon.id);
@@ -258,6 +261,7 @@ export class Engine extends EventTarget {
     if (mapData && mapData.mapId === room.mapId && mapData.version === room.mapVersion) {
       const mapChanged = this.mapId !== mapData.mapId || this.mapVersion !== mapData.version;
       this.mapRuntime = sceneAdapter?.createRuntime?.(this) ?? null;
+      this.configureGrenades(room.modeState?.grenadesPerLife);
       this._propHit.body = null;
       const colliders = this.mapRuntime?.bindColliders?.(mapData.colliders) ?? mapData.colliders;
       const panes = (mapData.glass || []).map(glassCollider);
@@ -284,6 +288,29 @@ export class Engine extends EventTarget {
       setTeamPerspective(globalThis.document?.body, me.team);
     }
     pruneRemotes(this.remotes, this.roster, me?.team, this.sceneLayers);
+  }
+  // Equipment is a room rule, independent of the map and input device.
+  // No allowance is granted by the native arsenal's default reset.
+  configureGrenades(limit) {
+    this.grenades?.reset();
+    this.grenades = Number.isSafeInteger(limit) && limit > 0
+      ? { limit, ...createGrenadeView(this) } : null;
+    globalThis.document?.body?.classList.toggle("solo-grenades", !!this.grenades);
+  }
+  resetArsenal(primary, respawn = false) {
+    const { arsenal } = this.ctx;
+    const stock = this.grenades ? (respawn ? this.grenades.limit : arsenal.grenades) : 0;
+    arsenal.reset(primary);
+    arsenal.grenades = stock;
+  }
+  throwGrenade() {
+    // Native animation calls this at release. Wait for the worker's ordered
+    // stock confirmation and never run native hotel physics in a room.
+    if (!this.grenades || !this.active || !this.net.writer || this.phase !== "live" ||
+        this.gh.G.state !== "playing" || !this.player.alive || !this.ctx.arsenal.grenades) return;
+    const { x, y, z } = this.player.viewDir;
+    this.net.send({ type: "throw-grenade", round: this.room.round,
+      yaw: Math.atan2(-x, -z), pitch: Math.asin(clamp(y, -1, 1)) }).catch(() => {});
   }
   deploy() {
     if (!this.active) return;
@@ -584,6 +611,7 @@ export class Engine extends EventTarget {
     // Mode visuals and culling use the final camera, including a followed teammate.
     this.modeSpectate?.();
     this.modeFrame?.(dt);
+    this.grenades?.update(dt);
   }
   update(dt, ars) {
     const p = this.player;
@@ -722,10 +750,9 @@ export class Engine extends EventTarget {
       this.pending = [];
       this.error = { x: 0, y: 0, z: 0 };
       this.reloadRequest = null;
-      this.ctx.arsenal.reset(this.primary);
+      this.resetArsenal(this.primary, true);
       this.primary = this.supportedPrimary(this.ctx.settings.primary);
       this.applySpecs();
-      this.ctx.arsenal.grenades = 0;
       this.net.send(this.equipCommand(this.primary)).catch(() => {});
     }
     const before = this.predicted;
@@ -885,6 +912,18 @@ export class Engine extends EventTarget {
     this.applyEvent(e);
   }
   applyEvent(e) {
+    if (e.type === "grenade") {
+      if (this.phase === "live") this.grenades?.event(e);
+      return;
+    }
+    if (e.type === "grenade-stock") {
+      if (this.grenades && Number.isSafeInteger(e.remaining) && e.remaining >= 0 && e.remaining <= this.grenades.limit) {
+        const arsenal = this.ctx.arsenal;
+        if (e.remaining < arsenal.grenades) this.ctx.audio.foley("grenade_throw");
+        arsenal.grenades = e.remaining;
+      }
+      return;
+    }
     if (e.type === "reload-rejected") {
       if (this.reloadRequest && e.nonce === this.reloadRequest.nonce) this.finishReload(this.reloadRequest);
       return;
@@ -895,10 +934,9 @@ export class Engine extends EventTarget {
       const a = this.ctx.arsenal;
       if (a.slots[0]?.def.id !== e.requested || WEAPON_BY_ID[e.primary]?.slot !== "primary") return;
       this.reloadRequest = null;
-      a.reset(e.primary);
+      this.resetArsenal(e.primary);
       this.primary = a.slots[0].def.id;
       this.applySpecs();
-      a.grenades = 0;
       if (this.primary === e.primary && e.weapon !== e.primary)
         this.net.send(this.equipCommand(this.primary)).catch(() => {});
       return;
@@ -931,7 +969,7 @@ export class Engine extends EventTarget {
       const effectivePrimary = this.primary ? this.supportedPrimary(this.primary) : this.primary;
       if (this.primary && effectivePrimary !== this.primary) {
         this.primary = effectivePrimary;
-        this.ctx?.arsenal?.reset?.(this.primary);
+        if (this.ctx?.arsenal?.reset) this.resetArsenal(this.primary);
       }
       this.applySpecs();
     }
@@ -945,6 +983,7 @@ export class Engine extends EventTarget {
       this.reloadRequest = null;
     }
     if (e.type === "round-end") {
+      this.grenades?.reset();
       this.beginEnding();
     }
     if (e.type === "spawn" && e.id === this.net.id) {
@@ -965,6 +1004,7 @@ export class Engine extends EventTarget {
     if (!wasActive) return;
     this.impactSurfaces?.dispose();
     this.impactSurfaces = this.effectWorld = null;
+    this.configureGrenades(0);
     this._propHit.body = null;
     this.glass?.dispose();
     this.glass = null;
@@ -1011,6 +1051,7 @@ export class Engine extends EventTarget {
     c.arsenal.startReload = o.reload;
     c.arsenal._load = o.loadAmmo;
     c.arsenal._events = o.weaponEvents;
+    c.arsenal._throw = o.throwGrenade;
     c.arsenal.swap = o.swap;
     this.input.onLockChange = o.lockChange;
     this.input.lock = o.lock;

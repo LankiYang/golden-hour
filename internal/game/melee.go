@@ -112,6 +112,10 @@ func (h *Hub) damage(r *Room, victim, attacker *Player, amount float64, head boo
 	}
 	h.broadcast(r, event)
 	if victim.HP <= 0 {
+		// A self-inflicted death follows the mode's environmental-death rule.
+		if attacker == victim {
+			attacker = nil
+		}
 		h.killWithWeapon(r, victim, attacker, head, weapon)
 	}
 }
