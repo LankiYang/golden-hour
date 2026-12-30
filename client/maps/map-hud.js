@@ -1,3 +1,5 @@
+import { mapProfile } from './map-profiles.js';
+
 // The native HUD remains shared; only map data and labels change per room.
 // Flatten a static bounds tree in preorder. Each missed branch skips its
 // entire subtree without allocating a traversal stack per HUD query.
@@ -70,13 +72,54 @@ export function mapRaycast(colliders) {
   };
 }
 
+// Hills have no single floor plane. Project a regular navigation grid onto
+// the radar once at load time. Merge stacked walkways and keep thin walls
+// where adjacent cells lack a two-way connection.
+function drawWalkablePlan(canvas, map, nodes, step) {
+  const cells = new Map();
+  for (const { pos: [x, , z], links } of nodes) {
+    const key = x + ',' + z;
+    let cell = cells.get(key);
+    if (!cell) cells.set(key, cell = { x, z });
+    for (const link of links) {
+      const [nx, , nz] = nodes[link].pos;
+      if (nz === z && nx === x - step) cell.left = true;
+      if (nz === z && nx === x + step) cell.right = true;
+      if (nx === x && nz === z - step) cell.top = true;
+      if (nx === x && nz === z + step) cell.bottom = true;
+    }
+  }
+  const ctx = canvas.getContext('2d');
+  const scale = canvas.width / map.wm;
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(-map.minx - step / 2, -map.minz - step / 2);
+  ctx.fillStyle = 'rgba(210,235,244,.26)';
+  ctx.strokeStyle = 'rgba(242,249,252,.85)';
+  ctx.lineWidth = .19;
+  ctx.beginPath();
+  for (const { x, z } of cells.values()) ctx.rect(x, z, step, step);
+  ctx.fill();
+  ctx.beginPath();
+  for (const { x, z, left, right, top, bottom } of cells.values()) {
+    if (!left) { ctx.moveTo(x, z); ctx.lineTo(x, z + step); }
+    if (!right) { ctx.moveTo(x + step, z); ctx.lineTo(x + step, z + step); }
+    if (!top) { ctx.moveTo(x, z); ctx.lineTo(x + step, z); }
+    if (!bottom) { ctx.moveTo(x, z + step); ctx.lineTo(x + step, z + step); }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function prepareMapHud({ engine, mapData, room }) {
   const ctx = engine.ctx, hud = ctx.hud, map = hud?.map;
   if (!map?.cv || !map._plan || !hud.update || !hud.matchStart || !hud.board)
     throw Error('当前 HUD 不支持地图切换。');
   const saved = Object.fromEntries(['minx', 'minz', 'wm', 'hm', 'cv'].map(key => [key, map[key]]));
   const { minX, maxX, minZ, maxZ } = mapData.bounds;
-  const cols = mapData.colliders.map(box => ({
+  const { radarCell } = mapProfile(mapData.mapId, mapData.version);
+  const walkable = radarCell && mapData.nodes?.length;
+  const cols = walkable ? null : mapData.colliders.map(box => ({
     x0: box.min[0], y0: box.min[1], z0: box.min[2],
     x1: box.max[0], y1: box.max[1], z1: box.max[2], noRay: box.noRay,
   }));
@@ -88,9 +131,13 @@ export function prepareMapHud({ engine, mapData, room }) {
     canvas.style.width = `calc(var(--mpm) * ${map.wm})`;
     canvas.style.height = `calc(var(--mpm) * ${map.hm})`;
     canvas.style.opacity = level ? 0 : 1;
-    map._plan(canvas, { cols }, {}, 0, null);
+    if (!walkable) map._plan(canvas, { cols }, {}, 0, null);
     return canvas;
   });
+  if (walkable) {
+    drawWalkablePlan(canvases[0], map, mapData.nodes, radarCell);
+    for (const layer of canvases.slice(1)) layer.getContext('2d').drawImage(canvases[0], 0, 0);
+  }
   saved.cv.forEach((old, i) => old.replaceWith(canvases[i]));
   map.cv = canvases;
   map.reset(); map._lay = true;

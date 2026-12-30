@@ -1,0 +1,34 @@
+{
+  "source": "de_mw2_favela.bsp",
+  "sourceSHA256": "0a9f7e7c246a5f5663d4dc6856b1ed105e8fd92ad3273364fb25bdf33fdb0d03",
+  "bspVersion": 21,
+  "textures": {
+    "embedded": 42,
+    "procedural": 48
+  },
+  "props": {
+    "embedded": 144,
+    "triangles": 159542,
+    "procedural": 540,
+    "omitted": 16,
+    "unavailable": 226,
+    "replacedLadders": 5,
+    "coverBoxes": 345,
+    "checkedInstances": 684,
+    "adjustedInstances": 78,
+    "cables": 30
+  },
+  "physics": {
+    "brushBoxes": 4499,
+    "terrainBoxes": 4089,
+    "colliders": 8933,
+    "nodes": 5718,
+    "spawns": 64
+  },
+  "batches": 97,
+  "triangles": 253425,
+  "compressionErrors": {
+    "POSITION": 0.015625,
+    "NORMAL": 0.3741597506101482
+  }
+}

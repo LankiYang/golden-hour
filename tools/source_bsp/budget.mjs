@@ -11,6 +11,8 @@ const limits = {
     triangles: 66611, vertices: 126249, batches: 48, pixels: 7796736, slots: 91, blend: 18, shaders: 2 },
   rust:      { bytes: 4278164, geometryBytes: 7954156, casters: 31,
     triangles: 86259, vertices: 158109, batches: 39, pixels: 6720512, slots: 77, blend: 7, shaders: 0 },
+  favela:    { bytes: 12500000, geometryBytes: 22250000, casters: 81,
+    triangles: 255633, vertices: 575000, batches: 98, pixels: 17124352, slots: 195, blend: 16, shaders: 0 },
   crash:     { bytes: 10938472, geometryBytes: 26155236, casters: 87,
     triangles: 229706, vertices: 532648, batches: 93, pixels: 10446848, slots: 185, blend: 5, shaders: 0 },
 };

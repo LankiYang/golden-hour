@@ -5,13 +5,51 @@ from types import SimpleNamespace
 import numpy as np
 
 from bake import triangles
+from cables import cables
 from ladders import ladders
 from lighting import shade_faces, terrain_points
+from navigation import _Floor
+from physics import _convex_boxes
 from props import _replacement
 from support import fit_props
 
 
 class BakeTest(unittest.TestCase):
+    def test_sheared_road_meets_lower_slope_across_its_width(self):
+        # An 8 m uphill road that shifts sideways by 2.5 m. Its kerbs
+        # turn diagonally while the seam at z=0 remains level.
+        corners = np.array([(x + 2.5*end, y + 1.2*end, -8.*end)
+                            for end in (0, 1) for x in (-2.75, 2.75) for y in (-.85, 0)])
+        # Normals passed by the BSP loader are still in Source coordinates.
+        normals = np.array([[1., -.3125, 0], [0, 1., 0], [0, -.15, 1.]])
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        road = list(_convex_boxes(corners, np.vstack((normals, -normals)), False))
+        road.extend({'min': [-3., -2., .5*i], 'max': [3., -.175*i, .5*i+.5], 'noMove': False}
+                    for i in range(6))
+        floor = _Floor(road)
+        for x in (-2., 0., 2.):
+            start = (x, -.875, 2.9)
+            end = floor.walk(start, 0., -3.5, 70)
+            self.assertIsNotNone(end)
+            self.assertGreater(end[1], 0)
+            self.assertEqual(floor.walk(end, 0., 3.5, 70), start)
+
+    def test_wire_sags_between_real_supports_and_skips_missing_fittings(self):
+        # Two vertical posts and an unsupported lead. Coordinates in metres.
+        left = np.array([[0., 3., -1.], [0., 5., -1.], [0., 4., 1.]])
+        right = left + [10., 0., 0.]
+        rope = dict(classname='move_rope', origin='.08 4 0', NextKey='end', Width='0.05', Slack='1')
+        end = dict(classname='keyframe_rope', origin='9.95 4 0', targetname='end')
+        bsp = SimpleNamespace(entities=[rope, end], to_world=lambda p: p, unit=1.)
+        self.assertEqual(list(cables(bsp, [left], [])), [])
+        [(material, points, uv)] = list(cables(bsp, [left], [('wood', right, None)]))
+        self.assertEqual(material, 'gh/metal_dark')
+        self.assertEqual(points.shape[0], uv.shape[0])
+        self.assertLess(points[:, 0].min(), .025)
+        self.assertGreater(points[:, 0].max(), 9.975)
+        self.assertLess(points[:, 1].min(), 3.7)
+        self.assertTrue(np.isfinite(points).all())
+
     def test_displaced_lightmap_tracks_rotated_terrain(self):
         grid = np.array([[[10., 4., 1.], [10., 2., 3.]], [[12., 4., 5.], [12., 2., 7.]]])
         axes = np.array([[.5, 0., 0., -1.], [0., -.5, 0., 5.]])

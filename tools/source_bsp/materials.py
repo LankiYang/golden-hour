@@ -71,6 +71,36 @@ _BASE_ALIASES = {
     "models/crash/sign/me_sign_shakar": "gh/metal_yellow",
 }
 
+# This BSP carries several layers of a Source blend as material names only.
+# Resolve after following its include chain. A damaged cinder wall is masonry,
+# and 'blacktop' designates the roads that run through the two spawn areas.
+_FAVELA_ALIASES = {
+    "concrete/blacktop_ext_01": "gh/asphalt",
+    "concrete/blacktop_ext_01c": "gh/asphalt",
+    "concrete/blacktop_ext_03": "gh/asphalt",
+    "concrete/blend_blacktop_02": "gh/asphalt",
+    "dev/dev_waterbeneath2": "gh/water",
+    "liquids/shack_water": "gh/water",
+    "nature/mud_ext_01": "gh/dirt",
+    "nature/ground_grass03": "gh/grass",
+    "nature/blend_grass_grass_01": "gh/grass",
+    "concrete/cinderwall02_dirty": "gh/cinder",
+    "concrete/concretewall059e": "concrete/concretewall059d",
+    "concrete/concrete_floor_02_blue": "gh/floor_blue",
+    "cs_italy/hpe_plaster_blue_wall": "gh/plaster_blue",
+    "de_mirage/base/base_mid_ver1_diffuse": "gh/plaster_blue",
+    "de_mirage/plaster/de_mirage_plaster_blue1_diffuse": "gh/plaster_blue",
+    "plaster/plaster_ext_15": "gh/plaster_blue",
+    "plaster/plaster_ext_17": "gh/plaster_ocher",
+    "plaster/plaster_ext_19": "gh/plaster_red",
+    "cs_italy/plasterwall02a": "cs_italy/plasterwall01",
+    "metal/metalwall017a": "gh/siding_blue",
+    "metal/offroofa": "gh/roof",
+    "models/props_foliage/urban_trees_barks01_small": "models/props_foliage/urban_trees_barks01",
+    "models/props_junk/barrelfire": "gh/metal_rust",
+}
+
+
 # A small, shared set of surfaces for stock Source materials absent from the
 # uploads. Keep architectural accents distinct, and batch similar trims.
 _RULES = [
@@ -126,6 +156,7 @@ def _surface(name):
 class Materials:
     def __init__(self, bsp):
         self.pak = bsp.pak
+        self.favela = bsp.id == "favela"
         self.files = {entry.filename.lower().replace("\\", "/"): entry for entry in self.pak.infolist()}
         self.cache = {}
         self.aliases = {}
@@ -166,10 +197,25 @@ class Materials:
         if name in self.aliases:
             return self.cache[self.aliases[name]]
         base, mode = self._vmt(name)
+        if self.favela:
+            base = _FAVELA_ALIASES.get(base, base)
+            # The brush signs and pavement use a translucent VMT with solid
+            # pixels. Draw them with depth writes to avoid sorting artifacts.
+            if base in ("favela/sign_transport", "favela/sign_bar_favela",
+                        "favela/sign_icecream_favela", "favela/favela_brick_floor"):
+                mode = "OPAQUE"
+            if base == "graffiti/graffiti_throwup_11a":
+                mode = "BLEND"
         key = f"pak/{base}/{mode}"
-        if key not in self.cache and not base.startswith(("ads/", "decals/", "gh/")):
+        allowed_decal = self.favela and base in ("decals/brasilflag", "decals/plaster006a")
+        if key not in self.cache and (allowed_decal or not base.startswith(("ads/", "decals/", "gh/"))):
             image = _vtf(self._read(base + ".vtf", 8 << 20))
             if image is not None:
+                if self.favela and base == "graffiti/graffiti_throwup_11a":
+                    # Source DecalModulate stores neutral wall pixels at 50%
+                    # grey. Approximate its contrast with glTF alpha blending.
+                    values = [min(255, 2 * abs(i - 127)) for i in range(256)]
+                    image.putalpha(image.convert("L").point(values))
                 self.cache[key] = key, image.convert("RGB" if mode == "OPAQUE" else "RGBA"), mode
         if key not in self.cache:
             kind = _surface(base)

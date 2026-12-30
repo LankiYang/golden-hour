@@ -18,6 +18,7 @@ PALETTE = {
     "plaster": "d5c8aa", "plaster_red": "b06547", "plaster_blue": "8ea8a5",
     "plaster_ocher": "c09b67", "concrete": "a6a190", "floor": "9e9c94",
     "floor_warm": "b19f87", "sand": "d3b988", "asphalt": "696764", "dirt": "a9916c",
+    "grass": "777743", "floor_blue": "7e9299", "water": "4f706a",
     "glass": "7ca7b2", "rubber": "343432", "black": "232424", "white": "e1e0d7",
     "leaf": "697d43", "leaf_dark": "425530", "sandbag": "ad996f",
     "tarp": "6e827a", "cloth": "b3aa91", "hesco": "b7a886",
@@ -98,6 +99,20 @@ def texture(kind):
                 stain(np.minimum(_seam(x), _seam(y)) < .07, [114, 75, 42])
         if kind in ("plywood", "wood_dark", "bark"):
             rgb, shade = rgb.transpose(1, 0, 2), shade.T
+    elif kind == "water":
+        # Both banks of the storm drain share this opaque, static surface.
+        ripples = noise(8, 35) + .32 * noise(21, 91)
+        shade = 4 * large + 3 * medium + 2 * grain + 11 * relief(ripples)
+        stain(np.clip(.35 * (ripples - 1.48), 0, .65), (175, 199, 204))
+    elif kind == "grass":
+        # Small, wind-combed patches of straw on the grassy slope. Use the
+        # same footprint and texture cost as the existing 256px asphalt.
+        blades = noise(190, 62)
+        dry = .7 * large + .3 * medium + .24 * grain
+        stain(.65 * dry, (157, 137, 80))
+        stain(-dry * .55, (66, 81, 47))
+        shade = 9 * large + 8 * medium + 11 * small + 13 * grain
+        shade += 12 * relief(blades) + 16 * (blades > 1.25)
     elif kind in ("sand", "dirt", "asphalt"):
         # Gravel collects in shallow troughs. Give stones broad faces, a
         # chipped rim and a dark underside at two scales, not a speckle mask.
@@ -125,7 +140,7 @@ def texture(kind):
             shade += 14*chips + 6*grain + 9*grit
     elif kind in ("cinder", "brick", "stone", "tile", "concrete") or kind.startswith(("floor", "plaster")):
         layout = {"cinder": (5, 10), "brick": (7, 16), "stone": (4, 8),
-                  "tile": (6, 6), "floor": (2, 2), "floor_warm": (2, 2)}
+                  "tile": (6, 6), "floor": (2, 2), "floor_warm": (2, 2), "floor_blue": (2, 2)}
         if kind in layout:
             cols, rows = layout[kind]
             v = y * rows

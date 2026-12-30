@@ -27,7 +27,7 @@ async function files(directory, prefix = "") {
 async function checkTraining(base) {
   const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
   const catalog = await loadTrainingCatalog(async url => new Response(await fs.readFile(url)));
-  for (const id of ['killhouse', 'rust', 'crash']) {
+  for (const id of ['killhouse', 'rust', 'crash', 'favela']) {
     const map = catalog.maps.find(entry => entry.id === id);
     assert.deepEqual(map.training.modes, [{ id: 'tdm', name: '团队死斗', native: false }], id);
     assert.equal(map.training.defaultDifficulty, 'regular');
@@ -92,7 +92,7 @@ test("Toy package serves complete public resources below a versioned path with a
     }
   }
   for (const name of names) {
-    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|lobby-apron\.webp|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
+    assert.ok(/^(?:index\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|lobby-apron\.webp|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash|favela)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
   }
   assert.ok(names.includes('assets/first-light.mp3'));
@@ -127,12 +127,12 @@ test("Toy package serves complete public resources below a versioned path with a
     assert.deepEqual(await decode(name), await fs.readFile(path.join(root, name)));
   }
   const registry = await (await fetch(new URL('./assets/maps/catalog.json', pageURL))).json();
-  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment', 'terminal', 'nuketown', 'killhouse', 'rust', 'crash']);
+  assert.deepEqual(registry.maps.map(map => map.id), ['hotel', 'sublevel-07', 'shipment', 'terminal', 'nuketown', 'killhouse', 'rust', 'crash', 'favela']);
   assert.ok(!names.some(name => /^assets\/maps\/(?:port|dust2)\//.test(name)), 'unlisted maps must stay outside the package');
   assert.ok(names.includes('client/modes/defusal.js'));
   const displayNames = await Promise.all(registry.maps.map(async map =>
     (await (await fetch(new URL('./assets/maps/' + map.id + '/' + map.version + '/manifest.json', pageURL))).json()).name));
-  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场', '国际航站楼', '核弹小镇', '训练仓库', '锈蚀地带', '坠机之地']);
+  assert.deepEqual(displayNames, ['暮色酒店', '地下变电站', '装卸货场', '国际航站楼', '核弹小镇', '训练仓库', '锈蚀地带', '坠机之地', '贫民窟']);
   const prefix = `./assets/maps/sublevel-07/${registry.maps.find(ref => ref.id === 'sublevel-07').version}`;
   for (const { id, version } of registry.maps) {
     const manifest = await (await fetch(new URL('./assets/maps/' + id + '/' + version + '/manifest.json', pageURL))).json();

@@ -1,4 +1,4 @@
-"""Read the uncompressed Source VBSP 20/21 lumps used by the three TDM maps."""
+"""Read the uncompressed Source VBSP 20/21 lumps used by the TDM maps."""
 import io
 import re
 import struct
@@ -9,8 +9,8 @@ import numpy as np
 
 # Source inches, Z up, to metres, Y up. Keep a single transform for props,
 # brush geometry, spawns and the use of terrain vertices in collision baking.
-ORIGINS = {"killhouse": (0, 0, 0), "rust": (0, 0, 0), "crash": (-2250, 0, -384)}
-NAMES = {"de_killhouse": "killhouse", "dm_rust": "rust", "de_crash": "crash"}
+ORIGINS = {"killhouse": (0, 0, 0), "rust": (0, 0, 0), "crash": (-2250, 0, -384), "favela": (-448, -1504, -320)}
+NAMES = {"de_killhouse": "killhouse", "dm_rust": "rust", "de_crash": "crash", "de_mw2_favela": "favela"}
 FACE = struct.Struct("<HBBihhhh4Bif5iHHI")
 
 

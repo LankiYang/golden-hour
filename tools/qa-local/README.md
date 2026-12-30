@@ -43,7 +43,7 @@ node tools/qa-local/layouts.mjs
 
 需要渲染的脚本在独立浏览器上下文中预设低画质、50% 渲染分辨率并关闭抗锯齿，保持布局测试的视口尺寸。软件渲染下酒店场景首次加载可能超过 30 秒，建房最多等待 90 秒。双客户端多地图验收需要更长时间，`flows.mjs` 每完成一张地图会打印地图 ID。
 
-使用 `TDM_MAPS=killhouse,rust,crash node tools/qa-local/flows.mjs` 可在同一对客户端依次验证三张团队死斗地图，覆盖对局退出后的场景切换。两端都要观察到同一条人机击杀和计分消息，才会用控制接口提前结束回合。
+使用 `TDM_MAPS=killhouse,rust,crash,favela node tools/qa-local/flows.mjs` 可在同一对客户端依次验证四张团队死斗地图，覆盖对局退出后的场景切换。两端都要观察到同一条人机击杀和计分消息，才会用控制接口提前结束回合。
 
 软件 WebGL 的截图读回超时时可设置 `GH_QA_SKIP_SCREENSHOTS=1`，保留两端实战、渲染三角形、结算与退房断言。两端共用 CPU 导致渲染阻塞时可加 `GH_QA_SOFTWARE_GL=1`，缩小视口并在实战期间将每帧回调延后 800 毫秒。该选项仅用于验证流程，不能用来评估帧率、输入延迟或射击同步。
 
@@ -54,7 +54,7 @@ node tools/qa-local/layouts.mjs
 | `transports.mjs` | 运行浏览器实际网络模块，跳过 WebGL，检查协议、RPK 75 发弹鼓、命中、断线后原席位恢复与首枪确认 |
 | `shots.mjs` | 同房 WebTransport 与 WebRTC；主动丢弃部分快照并延迟部分开火发送；20 发对应 20 个权威伤害；换弹、重连后首枪确认 |
 | `flows.mjs` | 目录内全部 TDM 地图的模式过滤、房主开战、非房主拒绝、双客户端冷启动无酒店场景下载、入场激活与退房暂停、模型渲染与结算只记一次 |
-| `training.mjs` | 离线 Go Worker 的三图团队死斗，逐图检查 1 名玩家和 9 名人机、双方移动、首杀、计分、退出与 Worker 释放。支持 `SINGLE_MAP` 或 `TDM_MAPS` |
+| `training.mjs` | 离线 Go Worker 的四图团队死斗，逐图检查 1 名玩家和 9 名人机、双方移动、首杀、计分、退出与 Worker 释放。支持 `SINGLE_MAP` 或 `TDM_MAPS` |
 | `weapons.mjs` | 新账号配件锁、RPK 原厂 40 发及真实模型、按当前挑战目录达成弹鼓解锁条件、模拟云同步刷新、75 发弹鼓联机扣至 74、旧档 XP/战绩/配件权益迁移 |
 | `layouts.mjs` | 首页、大厅、房间、训练、设置、键鼠/触屏/手柄切换、触屏布局编辑、枪匠、排行榜、解锁、暂停与结算；320×480 至 1920×1080 共九尺寸 |
 

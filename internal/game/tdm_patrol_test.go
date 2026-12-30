@@ -42,7 +42,7 @@ func TestSourcePatrolLandings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"killhouse", "rust", "crash"} {
+	for _, id := range []string{"killhouse", "rust", "crash", "favela"} {
 		t.Run(id, func(t *testing.T) {
 			m, ok := h.Catalog.Map(id)
 			if !ok || len(m.lanes) != 3 {
@@ -87,7 +87,7 @@ func TestSourceLiveTeamDeathmatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"killhouse", "rust", "crash"} {
+	for _, id := range []string{"killhouse", "rust", "crash", "favela"} {
 		t.Run(id, func(t *testing.T) {
 			// One idle local player. No artificial damage, kills, score or deadline changes.
 			peer := &testPeer{}

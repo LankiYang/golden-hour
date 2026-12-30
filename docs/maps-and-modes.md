@@ -12,11 +12,12 @@
 | 训练仓库 `killhouse` | 1 | 团队死斗 | 团队死斗 | 3,815,792 |
 | 锈蚀地带 `rust` | 1 | 团队死斗 | 团队死斗 | 3,708,300 |
 | 坠机之地 `crash` | 1 | 团队死斗 | 团队死斗 | 10,003,804 |
+| 贫民窟 `favela` | 1 | 团队死斗 | 团队死斗 | 12,378,740 |
 | 运动场 `cordon-field` | 1 | 无尽尸潮、限时守点 | 无尽尸潮、限时守点 | 62,464,116 |
 
-前八张来自 `assets/maps/catalog.json`。运动场由 `NewFieldHub` 独立注册，服务端启动需加 `-cordon-field`。游戏模式 ID 分别为 `tdm`、`hardpoint`、`cordon` 和 `cordon-relay`。夜雨街区与北线变电站未发布。
+前九张来自 `assets/maps/catalog.json`。运动场由 `NewFieldHub` 独立注册，服务端启动需加 `-cordon-field`。游戏模式 ID 分别为 `tdm`、`hardpoint`、`cordon` 和 `cordon-relay`。夜雨街区与北线变电站未发布。
 
-三张导入地图的来源、资源缺失情况和梯子操作见 [Source 地图导入与验证](source-maps.md)。
+四张导入地图的来源、资源缺失情况和梯子操作见 [Source 地图导入与验证](source-maps.md)。
 
 港区货场不在目录和玩家打包清单内。团队竞技拒绝带包区的地图；新增地图不应被隐式加入全部模式。玩家界面隐藏内部资源版本号。来源与许可说明见对应版本的 `build.json` 与 `LICENSE.txt`。
 
@@ -89,7 +90,7 @@ GLB 内采用标准 PBR 材质。原自定义地面的标线和湿润颜色/粗�
 
 ## 单人训练与模式复用
 
-普通版和运动场版均读取[训练目录](../assets/training/catalog.json)。先选地图，再按地图显示可用模式和难度。训练仓库、锈蚀地带、坠机之地在 `arena` 组中共用联机的 Go 团队死斗模拟。这里的 `native: false` 表示启用 Go Worker。标为 `native: true` 的团队死斗继续使用原有 JavaScript 训练逻辑。运动场不提供团队死斗，使用单人感染者模式的三档难度。酒店和核弹小镇的热点争夺使用 1 名玩家、9 名人机和 180 分目标。
+普通版和运动场版均读取[训练目录](../assets/training/catalog.json)。先选地图，再按地图显示可用模式和难度。训练仓库、锈蚀地带、坠机之地、贫民窟在 `arena` 组中共用联机的 Go 团队死斗模拟。这里的 `native: false` 表示启用 Go Worker。标为 `native: true` 的团队死斗继续使用原有 JavaScript 训练逻辑。运动场不提供团队死斗，使用单人感染者模式的三档难度。酒店和核弹小镇的热点争夺使用 1 名玩家、9 名人机和 180 分目标。
 
 - `client/solo-session.js` 为本地对局创建独立的 `RoomSession`，复用 `RoomScene`、模式适配器、输入、快照和结算。退场时终止 Worker，释放模拟内存并恢复联机连接对象。
 - `client/solo-worker.js` 在首次进入对应模式时加载模拟器。每个 Worker 只解析选中的地图，按 60 Hz 运行 Go 逻辑。暂停时停止推进，恢复时丢弃暂停期间的时间。地图和视觉资源仍需首次下载。
@@ -173,6 +174,6 @@ GLTFLoader、BufferGeometryUtils 和 MeshoptDecoder 本地随包提供，各自�
 
 爆破人机保留原有难度、感知和瞄准规则，在此基础上选择包点、安放和拆除。只有目标变化才使缓存路线失效，到目标附近停止移动；不再每帧重算同一个目标的路线。复跑命令和验证边界见 [本地整合测试](../tools/qa-local/README.md)。
 
-TDM 跳过已占用和无支撑的位置，优先选择有掩护的本队出生点，兼顾敌方距离和队内间距。分路和复活机制见[三张团队死斗地图](source-maps.md#团队死斗规则)。新一轮先清除上一轮的存活占位，逐个重新出生，避免同队人机在倒计时堆叠到玩家镜头中。这项规则属于模式，不改变地图模型或人机交火参数。
+TDM 跳过已占用和无支撑的位置，优先选择有掩护的本队出生点，兼顾敌方距离和队内间距。分路和复活机制见[四张团队死斗地图](source-maps.md#团队死斗规则)。新一轮先清除上一轮的存活占位，逐个重新出生，避免同队人机在倒计时堆叠到玩家镜头中。这项规则属于模式，不改变地图模型或人机交火参数。
 
 SUBLEVEL 07 来源于 [fable52-fps-repro 的 04 FPS 演示](https://github.com/wquguru/fable52-fps-repro/tree/main/demos/04-fps)，保留 MIT 许可和作者声明，详见 `docs/third-party/fable52-fps-repro-MIT.txt`。

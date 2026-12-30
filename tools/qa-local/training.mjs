@@ -5,7 +5,7 @@ import { waitForMenu, configureGraphics, readRoomDiagnostics } from './browser.m
 
 const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 const base = 'http://127.0.0.1:18095';
-const maps = (process.env.SINGLE_MAP || process.env.TDM_MAPS || 'killhouse,rust,crash').split(',').map(id => id.trim());
+const maps = (process.env.SINGLE_MAP || process.env.TDM_MAPS || 'killhouse,rust,crash,favela').split(',').map(id => id.trim());
 const report = { maps: [], errors: [] };
 const browser = await chromium.launch({
   headless: true, executablePath: process.env.GH_CHROME_PATH || undefined,

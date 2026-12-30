@@ -1,4 +1,4 @@
-// Offline import of the three user-supplied team deathmatch maps.
+// Offline import of the user-supplied team deathmatch maps.
 import { checkBudget } from './source_bsp/budget.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,10 +18,41 @@ const version = '1';
 const maps = {
   killhouse: { name: '训练仓库', radius: 44, fogColor: 'c6a579', fogDensity: .009 },
   rust: { name: '锈蚀地带', radius: 47, fogColor: 'd9bf95', fogDensity: .009 },
+  favela: { name: '贫民窟', radius: 91, fogColor: 'adc4c6', fogDensity: .0088,
+    credits: 'Favela community map by Virtuel. Special thanks to Skill (from maps/de_mw2_favela.txt).' },
   crash: { name: '坠机之地', radius: 84, fogColor: 'dfc79d', fogDensity: .0075 },
 };
 
 installCanvasEnvironment();
+
+// Distant, hazy mountain ridges behind the playable rooftops. Bake the
+// silhouette into the existing sky canvas, keeping a continuous longitude seam.
+function coastalHorizon(canvas) {
+  const { width, height } = canvas;
+  const ctx = canvas.getContext('2d');
+  const haze = ctx.createLinearGradient(0, 0, 0, height / 2);
+  haze.addColorStop(0, 'rgba(109, 156, 169, .28)');
+  haze.addColorStop(.78, 'rgba(178, 205, 204, .39)');
+  haze.addColorStop(1, 'rgba(204, 217, 210, .77)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 0, width, height);
+  for (const [phase, baseline, tint] of [[0, .443, '#b1c5c6'], [1.7, .476, '#9bafb2']]) {
+    const slope = ctx.createLinearGradient(0, height*.39, 0, height*.54);
+    slope.addColorStop(0, tint);
+    slope.addColorStop(1, '#c2cbc6');
+    ctx.fillStyle = slope;
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    for (let x = 0; x <= width; x++) {
+      const a = 2*Math.PI*x/width + phase;
+      const ridge = .022*Math.sin(5*a) + .012*Math.sin(12*a) + .008*Math.cos(27*a)
+        + .003*Math.sin(69*a) + .0018*Math.cos(173*a);
+      ctx.lineTo(x, height*(baseline + ridge));
+    }
+    ctx.lineTo(width, height);
+    ctx.fill();
+  }
+}
 
 function lightScene(scene, { radius }, halos, sun) {
   const indoors = scene.name === 'killhouse';
@@ -42,6 +73,7 @@ function lightScene(scene, { radius }, halos, sun) {
     shadowCamera: { left: -radius, right: radius, top: radius, bottom: -radius, near: 20, far: 305 },
   };
   const panorama = nuketownDaySky(sun);
+  if (scene.name === 'favela') coastalHorizon(panorama);
   if (scene.name === 'rust' || indoors) {
     const ctx = panorama.getContext('2d');
     ctx.fillStyle = indoors ? 'rgba(239, 221, 186, .61)' : 'rgba(176, 159, 124, .39)';
@@ -176,6 +208,7 @@ async function exportMap(input, dir) {
   await write('build.json', JSON.stringify({ ...stats, compressionErrors: errors }, null, 2) + '\n');
   await write('LICENSE.txt', [
     'Map source supplied by the project owner: ' + stats.source + '.',
+    ...(maps[id].credits ? [maps[id].credits] : []),
     'Original map and embedded asset rights remain with their respective owners.',
     'No redistribution license was supplied. Verify permissions before publication.',
     'Converted for Golden Hour with substitute materials and props for missing dependencies.',

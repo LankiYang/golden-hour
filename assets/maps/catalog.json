@@ -147,6 +147,11 @@
       "id": "crash",
       "version": "1",
       "modes": ["tdm"]
+    },
+    {
+      "id": "favela",
+      "version": "1",
+      "modes": ["tdm"]
     }
   ]
 }

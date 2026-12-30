@@ -5,5 +5,7 @@
   { "map": "crash", "start": [-29.507, 6.4972, 38.1645], "yaw": 90, "landing": 9.9568 },
   { "map": "crash", "start": [-2.964, 7.719, -32.1945], "yaw": 90, "landing": 15.0342 },
   { "map": "crash", "start": [31.7373, 3.2417, -8.9584], "yaw": 0, "landing": 8.128 },
-  { "map": "crash", "start": [27.8257, 2.3373, 14.816], "yaw": 0, "landing": 6.703 }
+  { "map": "crash", "start": [27.8257, 2.3373, 14.816], "yaw": 0, "landing": 6.703 },
+  { "map": "favela", "start": [-12.37, 3.9878, 48.9839], "yaw": -90, "landing": 7.3406 },
+  { "map": "favela", "start": [-17.8435, 4.4704, 22.10], "yaw": 0, "landing": 9.4488 }
 ]

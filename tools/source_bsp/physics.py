@@ -88,8 +88,24 @@ def _convex_boxes(pts, planes, clip):
     x, z = pts[:, :1], pts[:, 2:]
     u, v = x*c-z*s, x*s+z*c
     best = np.argmin(np.ptp(u, 0)*np.ptp(v, 0))
-    pts[:, 0], pts[:, 2] = u[:, best], v[:, best]
     yaw = float(angles[best])
+    # Sheared road slabs can have oblique kerbs but level, axis-aligned
+    # seams. If the minimum-area frame skews a seam by a player's width,
+    # its tread can project deep into the next slope (Favela's west road).
+    # Slice along the actual incline to keep their shared landing level.
+    if yaw and len(planes) == 6 and len(pts) == 8:
+        nx, ny, up = planes[np.argmax(planes[:, 2]), :3]
+        if .7 < up < 1 and min(abs(nx), abs(ny)) < 1e-5:
+            axis = 0 if abs(nx) > abs(ny) else 2
+            ends = np.unique(pts[:, axis])
+            if len(ends) == 2:
+                width = np.ptp(pts[pts[:, axis] == ends[0], 2-axis])
+                rise = np.ptp(ends) * math.hypot(nx, ny) / up
+                if width * abs(s[best]) > .64 and rise > .42:
+                    for a, b in _sections(pts, axis, min(48, math.ceil(rise/.19))):
+                        yield _box(a, b, clip=clip)
+                    return
+    pts[:, 0], pts[:, 2] = u[:, best], v[:, best]
     lo, hi = pts.min(0), pts.max(0)
     size = hi-lo
     # Split a ramp in the direction that best tracks its profile. Small

@@ -6,6 +6,8 @@ from zlib import crc32
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from surfaces import texture
+
 _OVERLAY = struct.Struct("<ihH64i4f12f3f3f")
 _SIGNS = {
     "bombsite_a_spray": "letter_a",
@@ -15,6 +17,14 @@ _SIGNS = {
     "bombsite_letter_b": "plain_b",
     "bombsite_x": "cross",
     "vertigo_sign_accessladder": "ladder",
+}
+
+
+# Keep the original UV extents and orientation of these embedded overlays.
+_FAVELA_OVERLAYS = {
+    "favela/graff_favela01", "favela/sign_favela_billboard",
+    "favela/sign_sorvetes_favela", "graffiti/graffiti_throwup_11a",
+    "decals/brasilflag", "decals/plaster006a",
 }
 
 
@@ -62,6 +72,15 @@ def overlays(bsp):
     for entry in _OVERLAY.iter_unpack(bsp.lump(45)):
         name = bsp.materials[bsp.texinfo[entry[1]][17]]
         kind = _kind(name)
+        if bsp.id == "favela":
+            if name in _FAVELA_OVERLAYS:
+                kind = name
+            elif name == "decals/bombsite_letter_a":
+                kind = "plain_a"
+            elif name == "concrete/roadcrosswalk_overlay_2":
+                kind = "crosswalk"
+            elif name.startswith("decals/hpe_plaster_decal_decay_brick_"):
+                kind = "exposed_brick"
         if not kind:
             continue
         count = entry[2] & 0x3fff
@@ -87,8 +106,11 @@ def overlays(bsp):
         for face in entry[3:3 + count]:
             xyz = bsp.polygon(face)
             relative = xyz - origin
-            # Several overlays reference coplanar partitions AND distant walls.
-            if len(xyz) < 3 or np.max(np.abs(relative @ normal)) > 6:
+            # Some graffiti origins sit well off an angled facade. A single
+            # explicitly targeted wall supplies its own depth through xyz.
+            # Keep the distance check for overlays spanning multiple walls.
+            single_wall = count == 1 and kind in _FAVELA_OVERLAYS
+            if len(xyz) < 3 or (not single_wall and np.max(np.abs(relative @ normal)) > 6):
                 continue
             local = (relative @ np.stack([u, v], axis=1) - start) / (end - start)
             poly = _clip(np.column_stack((xyz, local)))
@@ -161,7 +183,22 @@ def decal_texture(kind):
     x, y = (x + .5) / width, (y + .5) / height
     grain = rng.standard_normal(x.shape, dtype="f")
     wear = noise(16) * .55 + noise(56) * .7 + grain * .6
-    if kind in ("grime", "skirting"):
+    if kind == "crosswalk":
+        # Two road overlays face each other at the bus stop, each with four
+        # bars and a clear border so they meet without overlapping.
+        color = (235, 231, 213)
+        bars = (np.abs((x * 5 + .5) % 1 - .5) < .26) & (np.abs(x - .5) < .39)
+        alpha = np.clip(205 + wear * 45 + noise(21) * 27, 0, 246)
+        alpha *= bars & (np.abs(y - .5) < .32) & (wear > -1.56)
+    elif kind == "exposed_brick":
+        # Keep the masonry visible through ragged, pale-edged plaster chips.
+        bricks, _ = texture("brick")
+        radius = np.hypot((x - .5) * 2.9, (y - .51) * 3.25)
+        edge = radius + .12 * noise(6) + .052 * noise(17) + .027 * wear
+        image = Image.blend(bricks, Image.new("RGB", bricks.size, (191, 179, 154)), .53)
+        image.putalpha(Image.fromarray(np.clip((1 - edge) * 2400, 0, 255).astype("uint8")))
+        return image
+    elif kind in ("grime", "skirting"):
         color = (52, 40, 27)
         if kind == "skirting":
             edge = y ** 2

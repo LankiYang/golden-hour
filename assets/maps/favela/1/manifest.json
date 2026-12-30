@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "favela",
+  "name": "贫民窟",
+  "version": "1",
+  "clientScene": "gltf",
+  "sceneAsset": "assets/maps/favela/1/scene.glb",
+  "sceneBytes": 12378740,
+  "sceneSHA256": "7e6383ca1a021d1add4ab116756ada9d4fce5e7a705fc3efdfbe153d302e3017",
+  "worldAsset": "world.json",
+  "gameplayAsset": "gameplay.json",
+  "environment": {
+    "background": "adc4c6",
+    "fogColor": "adc4c6",
+    "fogDensity": 0.0088
+  }
+}

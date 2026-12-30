@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from bsp import BSP
+from cables import cables
 from lighting import LightAtlas, contact_shadows, SUN
 from ladders import ladders
 from support import fit_props
@@ -117,10 +118,14 @@ def write_scene(bsp, out, props, instances, boxes):
         add("gh/dirt", ground, ground[:, [0, 2]]/7, np.full((6, 3), .67), np.full((6, 2), .0015))
     brushes = [part[:, :3] for batch in groups.values() for part in batch]
     support = fit_props(brushes, instances)
+    if bsp.id == 'favela':
+        wires = list(cables(bsp, brushes, props))
+        support['cables'] = len(wires)
+        props.extend(wires)
     world, gameplay, physics = build_physics(bsp, boxes)
     props.extend(ladders(bsp, world, brushes))
     for kind, xyz, uv in overlays(bsp):
-        add("paint/" + kind, xyz, uv, np.ones_like(xyz), np.full((len(xyz), 2), .0015))
+        add(kind if "/" in kind else "paint/" + kind, xyz, uv, np.ones_like(xyz), np.full((len(xyz), 2), .0015))
     for name, xyz, uv in props:
         tint = .53 if bsp.id == "killhouse" else .87
         add(name, xyz, uv, np.full_like(xyz, tint, dtype=float), np.full((len(xyz), 2), .0015))

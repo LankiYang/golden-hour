@@ -20,6 +20,7 @@ func TestSourceTeamDeathmatchMaps(t *testing.T) {
 		{"killhouse", [2]int{10, 10}},
 		{"rust", [2]int{16, 16}},
 		{"crash", [2]int{12, 14}},
+		{"favela", [2]int{32, 32}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			if !h.Catalog.Supports(tc.id, "tdm") || h.Catalog.Supports(tc.id, "hardpoint") || h.Catalog.Supports(tc.id, "defusal") {

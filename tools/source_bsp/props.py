@@ -1,4 +1,4 @@
-"""Static scene dressing and gameplay cover for the three Source arenas.
+"""Static scene dressing and gameplay cover for the Source arenas.
 
 The game installs that supplied many prop meshes are absent from the archives.
 Resolve installed-in-map meshes first, then use local, procedural stand-ins.
@@ -12,6 +12,7 @@ import numpy as np
 
 from mdl import decode_model
 import crash
+import favela_props
 
 
 def _placements(bsp):
@@ -159,6 +160,12 @@ def build_props(bsp, instances=None):
             # Source rooftop fittings referenced an absent plinth.
             if name in ("antennaclusters01a", "antenna01a", "vent_large_blower002"):
                 origin[2] -= {"antennaclusters01a": 58, "antenna01a": 28, "vent_large_blower002": 25}[name]
+        if bsp.id == "favela":
+            if name.endswith("_glass") or name == "dust_aid_crate_tethers_74":
+                # These components are already on the assembled vehicles and crates.
+                stats["omitted"] += 1
+                continue
+            favela_props.offset(name, origin)
         identity = path, tuple(round(v, 2) for v in pose)
         # Ignore the remote miniature skybox, objective markers and duplicates.
         if (bsp.id == "crash" and (origin[0] > 1536 or origin[2] < -448)
@@ -172,6 +179,8 @@ def build_props(bsp, instances=None):
         if key not in cache:
             if path in files:
                 cache[key] = _embedded(bsp.pak, files, path, skin, name)
+                if bsp.id == "favela":
+                    favela_props.cover(cache[key], name)
             else:
                 cache[key] = _replacement(name, skin, tint, bsp.id)
         obj = cache[key]
@@ -179,6 +188,10 @@ def build_props(bsp, instances=None):
             stats["unavailable"] += 1
             continue
         rotation = _rotation(pose[3:])
+        # These Source cars point along local X. Rotate the replacement
+        # before applying road pitch/roll, for both wheels and collision.
+        if bsp.id == "favela" and path not in files and name.startswith(("cara_82", "cara_84", "car002", "car003")):
+            rotation = rotation @ _rotation((0, -90, 0))
         if bsp.id == "crash":
             obj, shift = crash.fit(obj, name, origin, rotation)
             if obj is None:
@@ -202,7 +215,7 @@ def build_props(bsp, instances=None):
 def _vehicle(m, name, arena):
     truck = name.startswith("flatnose")
     pickup = name.startswith("pickup")
-    floor = -72 if truck else 0 if pickup else -23
+    floor = -72 if truck else 0 if pickup or name.startswith("cara_") else -23
     paint = ("metal_olive", "metal_blue", "metal_rust", "metal_white")[sum(map(ord, name)) % 4]
     if arena == "killhouse":
         paint = "metal_olive"
@@ -227,7 +240,8 @@ def _vehicle(m, name, arena):
     for end in (-1, 1):
         box("metal_dark", 0, end*length/2, 13, (width, 5, 6))
         box("steel", 0, end*(length/2+2), 13, (width-6, 2, 3))
-        box("white", 0, end*(length/2+4), 13, (16, 1, 6))
+        plate = 3.25 if arena == "favela" else 4
+        box("white", 0, end*(length/2+plate), 13, (16, 1, 6))
     for f in (.28, .52):
         box("metal_dark", 0, y-d/2+13.5*f, belt+h*f, (width*.8, 1.2, 1.2))
     for side in (-1, 1):
@@ -443,7 +457,28 @@ def _furniture(m, name):
 
 def _replacement(name, skin, tint=(255, 255, 255), arena=None):
     m = Model()
-    if name == "cargo_container01":
+    if arena == "favela" and favela_props.replacement(m, name):
+        m.batch()
+        return m
+    if name == "tree_palm_dust01" and arena == "favela":
+        _foliage(m, "palm_tree_head_skybox")
+        for _, v, _ in m.meshes:
+            v[:, 2] += 354
+        m.tube("bark", (0, 0, 157), 13, 408, top=9)
+        m.tube("bark", (0, 0, 351), 14, 24, top=18)
+    elif name == "dust_aid_crate_56":
+        _crate(m, (56, 56, 56))
+    elif name == "static_crate_40":
+        _crate(m, (40, 40, 40))
+    elif name == "furniturecouch001a":
+        _furniture(m, "sofa")
+    elif name == "dumpster_2":
+        _bin(m, True, arena)
+    elif name.startswith("cara_"):
+        _vehicle(m, name, arena)
+    elif name == "police_pickup_truck":
+        _vehicle(m, "pickup", arena)
+    elif name == "cargo_container01":
         _container(m, "metal_red" if tint[0] > tint[1] else "metal_olive")
     elif name.startswith(("trashdumpster", "trashbin")):
         _bin(m, "dumpster" in name, arena)
@@ -498,11 +533,11 @@ def _foliage(m, name):
                          [previous, previous + swept, tip + swept*.72, tip])
                 previous = tip
     else:
-        tree = name.startswith("tree_")
+        tree = name.startswith(("tree_", "mall_tree_"))
         base = 155 if tree else 0
         if tree:
             m.tube("bark", (0, 0, 89), 10, 180, top=6)
-        width = int(name.rsplit("_", 1)[1]) if name.startswith("urban_bush") else 54
+        width = int(name.rsplit("_", 1)[1]) if name.startswith("urban_bush_") else 54
         scale = 4 if tree else 1.5 if name == "bushgreenbig" else .9
         for i in range(max(18, width // 3)):
             a = i * 2.4
@@ -514,7 +549,7 @@ def _foliage(m, name):
 
 def _fittings(m, name):
     if "fence" in name:
-        if "_fence" in name:
+        if "_fence" in name and name[-1] in "abcde":
             w = 32 * 2 ** ("abcde".index(name[-1]))
             h = 184 if name.startswith("exterior") else 124
         else:

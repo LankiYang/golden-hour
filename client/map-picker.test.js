@@ -28,7 +28,7 @@ test('long map lists reveal selection and direct menu focus without stealing foc
       scrollIntoView(options) { shown = this; assert.equal(options.block, 'nearest'); },
     }),
   };
-  const maps = ['hotel', 'sublevel-07', 'shipment', 'terminal', 'nuketown', 'killhouse', 'rust', 'crash', 'cordon-field']
+  const maps = ['hotel', 'sublevel-07', 'shipment', 'terminal', 'nuketown', 'killhouse', 'rust', 'crash', 'favela', 'cordon-field']
     .map(id => ({ id, name: id }));
   const picker = new MapPicker(root, 'training-map');
   picker.setMaps(maps, 'hotel');
@@ -39,13 +39,13 @@ test('long map lists reveal selection and direct menu focus without stealing foc
   assert.equal(document.activeElement, shown);
   picker.move(document.activeElement, 1);
   assert.equal(shown.dataset.map, 'hotel');
-  root.children[7].focus({ preventScroll: true });
-  assert.equal(shown.dataset.map, 'crash');
+  root.children[8].focus({ preventScroll: true });
+  assert.equal(shown.dataset.map, 'favela');
   assert.equal(picker.value, 'hotel');
   picker.select('rust');
   assert.equal(shown.dataset.map, 'rust');
-  assert.equal(document.activeElement.dataset.map, 'crash');
-  picker.setMaps(maps.slice(0, 8), 'hotel');
+  assert.equal(document.activeElement.dataset.map, 'favela');
+  picker.setMaps(maps.slice(0, -1), 'hotel');
   assert.equal(document.activeElement, root.children[6]);
   assert.equal(shown, document.activeElement);
   shown = null;

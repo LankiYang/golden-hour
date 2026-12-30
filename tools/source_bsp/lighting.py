@@ -92,7 +92,8 @@ class LightAtlas:
 
 
 # Keep the shadow direction consistent with the one exported directional light.
-SUN = {"killhouse": [-40, 140, 53], "rust": [35, 111, 144], "crash": [-109, 132, -72]}
+SUN = {"killhouse": [-40, 140, 53], "rust": [35, 111, 144], "crash": [-109, 132, -72],
+       "favela": [60, 132, 118]}
 
 
 def sun_direction(name):

@@ -79,7 +79,7 @@ func TestSourceTeamsDeployAndReplaceEliminatedBot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"killhouse", "rust", "crash"} {
+	for _, id := range []string{"killhouse", "rust", "crash", "favela"} {
 		t.Run(id, func(t *testing.T) {
 			b, err := h.Join(Hello{Create: true, MapID: id, ModeID: "tdm"}, &benchPeer{})
 			if err != nil {

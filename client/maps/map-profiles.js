@@ -10,6 +10,7 @@ const profiles = new Map([
   ['killhouse', { title: 'Killhouse · 室内训练场', new: true }],
   ['rust', { title: 'Rust · 沙地高塔', new: true }],
   ['crash', { title: 'Crash · 街巷与残骸', new: true }],
+  ['favela', { title: 'Favela · 山坡街巷与屋顶', new: true, radarCell: 1 }],
   ['dust2', { title: '爆破模式 · A / B', new: true, trimBatches: true }],
   ['cordon-field', {
     title: '球场看台 · 医疗营地', new: true, shortName: true, actorSet: 'cordon',

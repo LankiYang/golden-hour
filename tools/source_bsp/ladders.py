@@ -35,7 +35,7 @@ def ladders(bsp, world, brushes):
             continue
         lo, hi = np.array(c["min"]), np.array(c["max"])
         axis = 0 if hi[0]-lo[0] < hi[2]-lo[2] else 2
-        outward = 1 if bsp.id == "crash" else -1
+        outward = 1 if bsp.id == "crash" or (bsp.id == "favela" and axis == 2) else -1
         center = (lo + hi)/2
         center[axis] = (hi if outward > 0 else lo)[axis] - outward*.022
         width = max(.56, hi[2-axis]-lo[2-axis]) / bsp.unit

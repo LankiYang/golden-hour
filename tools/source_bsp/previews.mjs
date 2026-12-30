@@ -11,6 +11,7 @@ if (compare && !process.argv[3]) throw Error('Supply the previous project root a
 const cameras = {
   killhouse: [[0, 13.9, -38.9], [0, -2, -5], 75],
   rust: [[-18.2, 2.13, 21.85], [-7, 1.5, 17.35], 61],
+  favela: [[-44, 6, 39], [-34, 3.9, 19], 65],
   crash: [[-18, 8, 3], [-5, 5.8, -3], 60],
 };
 const browser = await chromium.launch({ executablePath: process.env.GH_CHROME_PATH, args: ['--enable-unsafe-swiftshader'] });
@@ -112,7 +113,11 @@ async function preview(id) {
   await page.close();
 }
 try {
-  for (const id of Object.keys(cameras)) await preview(id);
+  const ids = process.argv.slice(compare ? 4 : 2);
+  for (const id of ids.length ? ids : Object.keys(cameras)) {
+    if (!Object.hasOwn(cameras, id)) throw Error('Unknown BSP map: ' + id);
+    await preview(id);
+  }
 } finally {
   await browser.close();
 }

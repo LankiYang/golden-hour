@@ -172,7 +172,7 @@ func TestSoloStaticCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		arena := registry.Training["arena"]
-		if !slices.Equal(arena.Maps, []string{"killhouse", "rust", "crash"}) ||
+		if !slices.Equal(arena.Maps, []string{"killhouse", "rust", "crash", "favela"}) ||
 			len(arena.Modes) != 1 || arena.Modes[0].ID != "tdm" || arena.Modes[0].Native {
 			t.Fatalf("field=%v: expected solo team simulation, got %+v", field, arena)
 		}
