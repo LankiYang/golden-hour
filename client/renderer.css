@@ -26,3 +26,5 @@ progress { height:4px; width:190px; accent-color:var(--accent); }
 @media (pointer:coarse),(max-width:680px) { footer.panel { display:none; } }
 @media (max-width:460px) { .mark { display:none; } header { padding:7px 9px; } aside button { width:32px; } #maps { max-width:30vw; } #quality { margin:0; } }
 @media (max-width:350px) { :root { --edge:8px; } small { letter-spacing:.08em; } }
+#training { top:calc(max(var(--edge),env(safe-area-inset-top)) + 76px); left:max(var(--edge),env(safe-area-inset-left)); padding:8px 14px; color:var(--accent); text-decoration:none; font-weight:650; }
+#training:hover { background:#19272e; }

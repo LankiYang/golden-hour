@@ -19,6 +19,10 @@ test("shipped startup-pack.bin matches dist/game.js and decodes all pre-baked su
   assert.equal(header.source, bundleHash);
 
   const pack = await decodeStartupPack(ab, bundleHash);
+  const partial = await decodeStartupPack(ab, bundleHash, { armsOnly: true });
+  assert.deepEqual(partial.arms, pack.arms);
+  for (const key of ["operators", "actorTextures", "weaponMats", "camos", "fx", "k9", "arGeo", "minimap"])
+    assert.equal(partial[key], null, key);
   assert.equal(pack.operators.length, 2);
   for (const op of pack.operators) {
     assert.ok(op.attributes.position.data.length > 80000);

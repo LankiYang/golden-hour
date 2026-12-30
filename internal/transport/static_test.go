@@ -52,6 +52,11 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
 	}
+	training := get("/training.html", "", "")
+	if training.Code != 200 || !strings.Contains(training.Body.String(), "/assets/"+assets.version+"/client/training.js") ||
+		strings.Contains(training.Body.String(), "dist/game.js") || strings.Contains(training.Body.String(), "bootstrap.js") {
+		t.Fatal("independent training must use its own versioned entry")
+	}
 	viewer := get("/renderer.html", "", "")
 	prefix := "/assets/" + assets.version + "/client/"
 	if viewer.Code != 200 || viewer.Header().Get("Cache-Control") != "no-cache" ||
@@ -119,14 +124,14 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 			t.Fatalf("texture not served as an immutable image: %s: %v", name, asset.Header())
 		}
 	}
-	for _, name := range []string{"hotel-carbine.glb", "m200.glb", "rpk.glb", "acr.glb", "vector.glb", "scar.glb", "mk14.glb"} {
+	for _, name := range []string{"hotel-operator.glb", "hotel-carbine.glb", "m200.glb", "rpk.glb", "acr.glb", "vector.glb", "scar.glb", "mk14.glb"} {
 		asset := get("/assets/"+assets.version+"/assets/models/"+name, "", "")
 		if asset.Code != 200 || !strings.HasPrefix(asset.Body.String(), "glTF") || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
 			t.Fatalf("missing versioned game model %s: %d", name, asset.Code)
 		}
 	}
-	if asset := get("/assets/"+assets.version+"/assets/models/hotel-operator.glb", "", ""); asset.Code != 404 {
-		t.Fatalf("retired operator overlay is still public: %d", asset.Code)
+	if asset := get("/assets/"+assets.version+"/assets/models/private.glb", "", ""); asset.Code != 404 {
+		t.Fatalf("unexpected model is public: %d", asset.Code)
 	}
 	var registry struct {
 		Maps     []struct{ ID, Version string }

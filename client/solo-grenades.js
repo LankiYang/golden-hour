@@ -25,6 +25,15 @@ function explosion({ ctx, world, player }, point) {
 }
 
 export function createGrenadeView(engine) {
+  const { gfx, buildGrenade, audio } = engine.ctx;
+  return createGrenadeFlights({
+    gfx, buildGrenade: () => buildGrenade.call(engine.ctx), sceneLayers: engine.sceneLayers,
+    onExplosion: point => explosion(engine, point),
+    onBounce: point => audio.grenadeBounce(point),
+  });
+}
+
+export function createGrenadeFlights({ gfx, buildGrenade, sceneLayers, onExplosion, onBounce }) {
   const flights = new Map();
   const hudBodies = [];
   let hudPhysics;
@@ -50,7 +59,7 @@ export function createGrenadeView(engine) {
 
   function remove({ model }) {
     // buildGrenade clones an existing model. Geometry and materials are shared.
-    engine.sceneLayers?.forget(model);
+    sceneLayers?.forget(model);
     model.removeFromParent();
     hudBodies.length = 0;
     hudPhysics = null;
@@ -59,23 +68,22 @@ export function createGrenadeView(engine) {
   function event({ type, id, pos, bounce, explode }) {
     if (type !== 'grenade' || !Number.isSafeInteger(id) ||
         !Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite)) return;
-    const { ctx } = engine;
     let flight = flights.get(id);
     if (explode) {
       if (flight) {
         remove(flight);
         flights.delete(id);
       }
-      explosion(engine, engine.player.eye.clone().fromArray(pos));
+      onExplosion(gfx.camera.position.clone().fromArray(pos));
       return;
     }
     if (!flight) {
-      const model = ctx.buildGrenade();
+      const model = buildGrenade();
       model.position.fromArray(pos);
       model.visible = true;
-      fitGrenade(model, ctx.gfx);
-      ctx.gfx.scene.add(model);
-      engine.sceneLayers?.share(model);
+      fitGrenade(model, gfx);
+      gfx.scene.add(model);
+      sceneLayers?.share(model);
       flight = {
         model, start: model.position.clone(), end: model.position.clone(), elapsed: 0,
         marker: { type: 'nade', x: [0, 0, 0] },
@@ -85,7 +93,7 @@ export function createGrenadeView(engine) {
     if (bounce) {
       // Hit the actual point of contact before interpolating the rebound.
       flight.model.position.fromArray(pos);
-      ctx.audio.grenadeBounce(flight.model.position.clone());
+      onBounce(flight.model.position.clone());
     }
     flight.start.copy(flight.model.position);
     flight.end.fromArray(pos);
@@ -99,7 +107,7 @@ export function createGrenadeView(engine) {
       model.position.lerpVectors(start, end, flight.elapsed / sampleTime);
       model.rotation.x += dt * 9;
       model.rotation.z += dt * 6;
-      fitGrenade(model, engine.ctx.gfx);
+      fitGrenade(model, gfx);
     }
   }
 

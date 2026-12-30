@@ -427,27 +427,16 @@ export function mountMapGlass(glass, scene, defs, { envMap = null, envMapIntensi
   };
 }
 
-export class OnlineGlass {
-  constructor(native, THREE) {
-    this.native = native; this.THREE = THREE; this.states = new Map();
-    this.round = -1; this.revision = -1; this.defs = []; this.boxes = [];
-    this.nativeIndex = new Map();
-    if (!native) return;
-    this.original = Object.fromEntries(['hit', 'shatter', 'bodyHit', 'blast'].map(key => [key, native[key]]));
-    this.visible = [native.intact?.visible, native.shards?.visible];
-    // Props/ragdolls may touch glass locally, but cannot change a room's state.
-    native.hit = native.shatter = native.blast = () => {};
-    native.bodyHit = pane => !!(pane.gone || pane.col.off);
-    native.reset();
+// Both renderers consume the same ordered, reliable room snapshots and
+// incremental pane updates. They own only resetRendering() and render().
+export class GlassState {
+  constructor() {
+    this.states = new Map();
+    this.round = -1; this.revision = -1;
   }
   begin(round) {
     this.round = round; this.revision = -1; this.states.clear();
     this.resetRendering();
-  }
-  resetRendering() {
-    this.native?.reset();
-    for (const box of this.boxes) box.noMove = false;
-    for (const pane of rotatedPanes.values()) pane.reset();
   }
   receive(e, audible = false) {
     if (e.type === 'room') {
@@ -462,6 +451,42 @@ export class OnlineGlass {
     } else if (e.type === 'glass' && e.round === this.round && e.revision > this.revision) {
       this.revision = e.revision; this.accept(e.pane, audible, e);
     }
+  }
+  accept(state, audible, impact) {
+    if (!state || !Number.isInteger(state.id) || state.id < 0 || state.id >= 512 || typeof state.broken !== 'boolean') return;
+    const old = this.states.get(state.id);
+    this.states.set(state.id, state);
+    if (old?.broken === state.broken && old?.mask === state.mask) return;
+    this.render(state, audible, impact);
+  }
+}
+
+export function decodeGlassMask(def, state) {
+  try {
+    const mask = Uint8Array.from(atob(state.mask), c => c.charCodeAt(0));
+    if (mask.length === Math.ceil(def.nx * def.ny / 8)) return mask;
+  } catch {}
+  return null;
+}
+
+export class OnlineGlass extends GlassState {
+  constructor(native, THREE) {
+    super();
+    this.native = native; this.THREE = THREE;
+    this.defs = []; this.boxes = [];
+    this.nativeIndex = new Map();
+    if (!native) return;
+    this.original = Object.fromEntries(['hit', 'shatter', 'bodyHit', 'blast'].map(key => [key, native[key]]));
+    this.visible = [native.intact?.visible, native.shards?.visible];
+    // Props/ragdolls may touch glass locally, but cannot change a room's state.
+    native.hit = native.shatter = native.blast = () => {};
+    native.bodyHit = pane => !!(pane.gone || pane.col.off);
+    native.reset();
+  }
+  resetRendering() {
+    this.native?.reset();
+    for (const box of this.boxes) box.noMove = false;
+    for (const pane of rotatedPanes.values()) pane.reset();
   }
   attach(room, defs, boxes) {
     this.receive(room); this.defs = defs; this.boxes = boxes;
@@ -479,21 +504,11 @@ export class OnlineGlass {
     }
     for (const state of this.states.values()) this.render(state, false);
   }
-  accept(state, audible, impact) {
-    if (!state || !Number.isInteger(state.id) || state.id < 0 || state.id >= 512 || typeof state.broken !== 'boolean') return;
-    const old = this.states.get(state.id);
-    this.states.set(state.id, state);
-    if (old?.broken === state.broken && old?.mask === state.mask) return;
-    this.render(state, audible, impact);
-  }
   render(state, audible, impact = {}) {
     const def = this.defs[state.id], box = this.boxes[state.id];
     if (!def || !box) return;
-    let mask;
-    if (!state.broken) {
-      try { mask = Uint8Array.from(atob(state.mask), c => c.charCodeAt(0)); } catch { return; }
-      if (mask.length !== Math.ceil(def.nx * def.ny / 8)) return;
-    }
+    const mask = state.broken ? null : decodeGlassMask(def, state);
+    if (!state.broken && !mask) return;
     box.noMove = state.broken;
     const local = rotatedPanes.get(state.id);
     if (local) {

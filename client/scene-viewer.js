@@ -1,8 +1,6 @@
 import { mountMapScene } from './maps/map-scene.js';
-import { bindThree } from './three-runtime.js';
-import { createWebGLContext } from './webgl-context.js';
-
-export const qualityLevels = ['low', 'medium', 'high', 'ultra'];
+import { createRenderSurface, qualityLevels } from './render-surface.js';
+export { qualityLevels };
 
 export function validCamera(pose) {
   return Array.isArray(pose) && pose.length === 6 && pose.every(Number.isFinite) &&
@@ -12,27 +10,14 @@ export function validCamera(pose) {
 
 // One context across scene changes. A static camera uses no idle RAF or draws.
 export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr, onStatus, onProgress }) {
-  bindThree(THREE);
-  const context = createWebGLContext(canvas, 'webgl2', { alpha: false, depth: true, antialias: quality !== 'low' });
-  if (!context) throw Error('无法创建 WebGL 2 上下文，请开启硬件加速后重试。');
-  const renderer = new THREE.WebGLRenderer({ canvas, context });
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(65, 1, .06, 2500);
-  camera.rotation.order = 'YXZ';
-  const gfx = { renderer, scene, camera, quality };
+  const { gfx, resize: resizeSurface, configure } = createRenderSurface({ THREE, canvas, quality, policy, dpr });
+  const { renderer, scene, camera } = gfx;
   const events = new AbortController();
   const { signal } = events;
   const keys = new Set();
   const pointers = new Map();
   const movement = new THREE.Vector3();
   let world, loading, home, request = null, last = 0, frames = 0, lost = false;
-  function configure() {
-    renderer.info.autoReset = false;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-  }
-  configure();
-
   function render(dt = 0) {
     if (signal.aborted || lost || !world) return;
     renderer.info.reset();
@@ -68,12 +53,7 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
     last = 0;
   }
   function resize() {
-    const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
-    const budget = policy?.mobile ? policy.renderPixelBudget : 3840 * 2160;
-    const ratio = Math.min(dpr || devicePixelRatio, 2, Math.sqrt(budget / (width * height)));
-    renderer.setDrawingBufferSize(width, height, ratio);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    resizeSurface();
     invalidate();
   }
   function setCamera(pose) {

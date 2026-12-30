@@ -33,7 +33,7 @@ type staticFiles struct {
 // never on a simulation tick or an asset request. Tests and sources stay private.
 func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles, error) {
 	files := map[string][]byte{}
-	for _, name := range []string{"index.html", "renderer.html", "i18n-zh.js", "dist/game.js"} {
+	for _, name := range []string{"index.html", "renderer.html", "training.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			return nil, err
@@ -66,7 +66,7 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		return nil, err
 	}
 	publicAssets := []string{
-		"first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp", "lobby-apron.webp",
+		"models/hotel-operator.glb", "first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp", "lobby-apron.webp",
 	}
 	for _, model := range game.WeaponModelFiles() {
 		publicAssets = append(publicAssets, "models/"+model)
@@ -177,7 +177,9 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		html = strings.ReplaceAll(html, prefix, "/assets/"+s.version+"/"+strings.TrimPrefix(prefix, "./"))
 	}
 	files["index.html"] = []byte(html)
-	files["renderer.html"] = bytes.ReplaceAll(files["renderer.html"], []byte("./client/"), []byte("/assets/"+s.version+"/client/"))
+	for _, page := range []string{"renderer.html", "training.html"} {
+		files[page] = bytes.ReplaceAll(files[page], []byte("./client/"), []byte("/assets/"+s.version+"/client/"))
+	}
 	for _, name := range names {
 		data := files[name]
 		var compressed bytes.Buffer

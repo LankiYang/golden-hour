@@ -1,7 +1,7 @@
 import { loadStandaloneThree } from './three-runtime.js';
 import { createSceneViewer, validCamera, qualityLevels } from './scene-viewer.js';
 import { startupPolicy } from './performance-policy.js';
-import { loadMapRegistry, readMapManifest, readJSON } from './maps/map-registry.js';
+import { loadMapRegistry, readMapManifest, readJSON, mapCamera } from './maps/map-registry.js';
 
 const query = new URL(location.href).searchParams;
 const select = document.querySelector('#maps');
@@ -31,12 +31,12 @@ async function initialCamera(map, specified) {
     if (!validCamera(pose)) throw Error('相机参数无效。');
     return pose;
   }
-  if (map.id === 'favela') return [-43.146, 5.886, 38.575, -.5352285652578589, -.088414353887435, 64.845];
+  const camera = mapCamera(map);
+  if (camera) return camera;
   // Other maps use a real spawn, with no world collision or navigation download.
   const url = new URL('../assets/maps/' + map.id + '/' + map.version + '/gameplay.json', import.meta.url);
   const { spawns } = await readJSON(url, AbortSignal.timeout(8000), fetch);
-  const { pos: [x, y, z], yaw } = spawns[0];
-  return [x, y + 1.65, z, yaw, 0, 70];
+  return mapCamera(map, spawns);
 }
 
 async function main() {
@@ -45,6 +45,8 @@ async function main() {
   const signal = AbortSignal.timeout(12000);
   const catalog = loadMapRegistry(signal).then(async registry => {
     const all = await Promise.all(registry.maps.map(ref => readMapManifest(registry, ref, signal)));
+    const team = new Set(registry.maps.filter(ref => ref.modes?.includes('tdm')).map(ref => ref.id));
+    for (const map of all) map.team = team.has(map.id);
     return all.filter(map => map.clientScene === 'gltf');
   });
   const [THREE, maps] = await Promise.all([loadStandaloneThree(), catalog]);
@@ -62,10 +64,16 @@ async function main() {
   window.addEventListener('pageshow', event => { if (event.persisted) viewer.render(); });
   document.querySelector('#reset').onclick = viewer.reset;
   const preset = document.querySelector('#quality');
+  const training = document.querySelector('#training');
+  function linkTraining() {
+    training.hidden = !maps.find(m => m.id === select.value)?.team;
+    training.href = './training.html?map=' + select.value + '&quality=' + preset.value;
+  }
   preset.value = quality;
   preset.onchange = () => {
     viewer.setQuality(preset.value);
     preset.blur();
+    linkTraining();
     const url = new URL(location.href);
     url.searchParams.set('quality', preset.value);
     history.replaceState(null, '', url);
@@ -77,6 +85,7 @@ async function main() {
     document.title = selected.name + ' · Golden Hour';
     if (!viewer.stats().lost) status('');
     preset.disabled = select.disabled = false;
+    linkTraining();
   }
   select.onchange = async () => {
     const selected = maps.find(m => m.id === select.value);

@@ -38,3 +38,15 @@ export async function readMapManifest(registry, { id, version }, signal, fetcher
     throw Error('地图配置无效。');
   return manifest;
 }
+
+// Consistent entry shot for free camera and pre-match. The training worker
+// already carries spawn data, while the viewer can skip the collision file.
+export function mapCamera(map, spawns) {
+  if (map.id === 'favela') return [-43.146, 5.886, 38.575, -.5352285652578589, -.088414353887435, 64.845];
+  if (!spawns?.length) return null;
+  const { pos, yaw = 0 } = spawns[0];
+  // gameplay.json stores arrays. PublicMap sends a Go Vec in the worker.
+  const [x, y, z] = Array.isArray(pos) ? pos : [pos?.X, pos?.Y, pos?.Z];
+  if (![x, y, z, yaw].every(Number.isFinite)) throw Error('无效的出生点。');
+  return [x, y + 1.65, z, yaw, 0, 70];
+}

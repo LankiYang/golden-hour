@@ -87,12 +87,23 @@ export function parseStartupPackHeader(buffer, expectedSource) {
   return { header, dataStart };
 }
 
-export async function decodeStartupPack(buffer, expectedSource, { textureLimit = 0 } = {}) {
-  const { header, dataStart } = parseStartupPackHeader(buffer, expectedSource);
-  const decodedChunks = new Array(header.chunks.length);
+export async function decodeStartupPack(buffer, expectedSource, { textureLimit = 0, armsOnly = false } = {}) {
+  const { header: pack, dataStart } = parseStartupPackHeader(buffer, expectedSource);
+  // Independent matches need the gloves and sleeves only. Skip decoding the
+  // lobby, camo catalog, native actors, effects and hotel minimap.
+  const header = armsOnly ? { source: pack.source, arms: pack.arms } : pack;
+  const decodedChunks = new Array(pack.chunks.length);
+  const wanted = new Set();
+  function collect(ref) {
+    if (!ref || typeof ref !== 'object') return;
+    if (Number.isInteger(ref.chunk)) wanted.add(ref.chunk);
+    else for (const value of Object.values(ref)) collect(value);
+  }
+  if (armsOnly) collect(header.arms);
 
   await Promise.all(
-    header.chunks.map(async (chunk, idx) => {
+    pack.chunks.map(async (chunk, idx) => {
+      if (armsOnly && !wanted.has(idx)) return;
       const slice = new Uint8Array(buffer, dataStart + chunk.offset, chunk.byteLength);
       if (chunk.encoding === "webp") {
         decodedChunks[idx] = await decodeWebPImage(slice, {

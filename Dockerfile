@@ -13,7 +13,7 @@ COPY assets/models ./assets/models
 RUN node --input-type=module -e 'import { cpSync } from "node:fs"; \
     import { mapPublicFiles } from "./tools/map-bundles.mjs"; \
     import { MODEL_WEAPONS } from "./client/weapon-catalog.js"; \
-    const files = await mapPublicFiles("."); \
+    const files = await mapPublicFiles("."); files.push("assets/models/hotel-operator.glb"); \
     for (const { model } of MODEL_WEAPONS) files.push("assets/models/" + model.file); \
     for (const file of files) cpSync(file, "release/" + file);'
 RUN mkdir -p release/.local && mv .local/cordon release/.local/cordon
@@ -32,7 +32,7 @@ RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /server ./cmd/server
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 COPY --from=build /server /server
-COPY --chown=65532:65532 index.html renderer.html i18n-zh.js ./
+COPY --chown=65532:65532 index.html renderer.html training.html i18n-zh.js ./
 COPY --chown=65532:65532 dist/game.js ./dist/
 COPY --chown=65532:65532 client ./client
 COPY --chown=65532:65532 assets/first-light.mp3 assets/armoury.json assets/grips.json assets/operators.bin \

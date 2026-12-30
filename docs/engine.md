@@ -16,12 +16,13 @@
 
 服务端启动时读入目录，检查默认组合、模式 ID、出生点和目标位置。`/api/catalog` 与入房校验共用同一份兼容关系。浏览器用适配器筛选可展示的内容。地图和规则配置随 Go 构建生效，修改后要重新构建并重启服务。
 
-## 两个渲染入口
+## 渲染入口
 
 - 对战和训练从 `index.html` 启动。[bootstrap.js](../client/bootstrap.js) 定位宿主，注册宿主已有的 Three.js，等待原生对象就绪，再调用 `startGame(runtime)`。[native-runtime.js](../client/native-runtime.js) 负责解析宿主调试表。引擎、输入、模式和装备接收当前会话的依赖。加接口时在适配层明确传递字段或操作，保持模拟可独立测试。
-- 地图漫游从 `/renderer.html?map=favela` 启动。它独立创建 WebGL 2 上下文，按发布目录列出 glTF 地图，不启动旧包、大厅、音频、物理、网络或训练 Worker。酒店仍走原生场景。角色、武器动画、HUD 和完整对战继续由正式入口提供。
+- 地图漫游从 `/renderer.html?map=favela` 启动。它独立创建 WebGL 2 上下文，按发布目录列出 glTF 地图，不启动旧包、大厅、音频、物理、网络或训练 Worker。酒店仍走原生场景。可从支持团队死斗的地图跳转至独立训练。
+- 单人团队死斗从 `/training.html?map=favela&quality=high` 启动。独立入口复用 Go WASM 单人模拟、地图、角色和握持资源，不加载 `dist/game.js`。详见[阶段交接](standalone-training.md)。
 
-两条路径都经 [three-runtime.js](../client/three-runtime.js) 注册同版本 Three.js r180。只有独立页请求单独的浏览器构建。GLTFLoader 与渲染器共用构造函数和资源编号。修改 Three 版本时先确认宿主版本，再从锁定依赖运行 `npm run vendor-map-loader`。
+三个入口都经 [three-runtime.js](../client/three-runtime.js) 注册同版本 Three.js r180。只有独立页请求单独的浏览器构建。GLTFLoader 与渲染器共用构造函数和资源编号。修改 Three 版本时先确认宿主版本，再从锁定依赖运行 `npm run vendor-map-loader`。
 
 [map-scene.js](../client/maps/map-scene.js) 共用下载校验、解码、材质、天空、阴影和资源释放。正式对战由 [gltf-scene.js](../client/maps/gltf-scene.js) 额外负责场景切换、可破坏玻璃和宿主状态恢复。独立端由 [scene-viewer.js](../client/scene-viewer.js) 管理相机、帧调度和上下文恢复。只有无动画、无水面的独立场景可以在相机静止时停绘。对战保留角色和动态阴影的更新节奏。
 

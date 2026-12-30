@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#11171a">
+  <title>单人训练 · Golden Hour</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./client/training.css">
+  <link rel="modulepreload" href="./client/vendor/three-module-180.js">
+  <link rel="modulepreload" href="./client/vendor/three-core-180.js">
+  <script type="module" src="./client/training.js"></script>
+</head>
+<body>
+  <canvas tabindex="-1" aria-label="第一人称团队死斗"></canvas>
+  <div id="hud" hidden>
+    <div id="wound"></div>
+    <div class="score"><b id="our">0</b><div><time id="time">08:00</time><small id="goal"></small></div><b id="their">0</b></div>
+    <div id="feed"></div>
+    <div id="reticle"><i></i><i></i><i></i><i></i></div>
+    <div id="hit"></div>
+    <div id="notice" role="status"></div>
+    <div id="respawn" hidden>等待重新部署</div>
+    <div class="health"><small>生命值</small><strong id="health">100</strong><div><i></i></div></div>
+    <div class="ammo"><div><span id="weapon"></span><small><kbd>G</kbd> 手雷 <b id="frags">2</b></small></div>
+      <strong id="ammo"></strong><span id="reserve"></span>
+    </div>
+    <div id="reload" hidden>更换弹匣<div><i></i></div></div>
+    <div id="tip" hidden>按住左键射击 · 右键拖动瞄准</div>
+    <button id="pause" type="button" aria-label="暂停"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2h3v12H3zM10 2h3v12h-3z"/></svg></button>
+    <div id="touch" hidden>
+      <div id="move"><i></i></div>
+      <button data-key="fire">开火</button><button data-key="ads">瞄准</button><button data-key="reload">换弹</button>
+      <button data-key="jump">跳</button><button data-key="grenade">雷</button><button data-key="crouch">蹲</button>
+    </div>
+  </div>
+  <main>
+    <header>
+      <div class="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M3 18a13 13 0 0 1 26 0M1 19h30M6 24h20M12 29h8" stroke="currentColor" stroke-width="2.6"/>
+        <path d="M8 15a8.3 8.3 0 0 1 16 0Z" fill="currentColor"/>
+      </svg> GOLDEN HOUR <span>单人训练</span></div>
+      <nav><button id="sound" aria-pressed="true">音效开启</button><a id="viewer" href="./renderer.html">场景漫游 ↗</a></nav>
+    </header>
+    <section>
+      <small class="eyebrow" id="tag">TEAM DEATHMATCH　 /　 5 V 5</small>
+      <h1>团队死斗</h1>
+      <p id="rule">与四名队友并肩作战，率先达到目标分数的队伍获胜。</p>
+      <div class="settings">
+        <label>地图<select id="map" disabled></select></label>
+        <label>人机难度<select id="difficulty"><option value="recruit">新兵</option><option value="regular" selected>普通</option><option value="hardened">老兵</option><option value="veteran">精英</option></select></label>
+        <label>画质<select id="quality"><option value="low">低</option><option value="medium">中</option><option value="high" selected>高</option><option value="ultra">极高</option></select></label>
+      </div>
+      <div class="actions">
+        <button id="start" disabled><span>正在准备</span><svg viewBox="0 0 26 22" fill="none"><path d="M1 11h22M14 2l9 9-9 9" stroke="currentColor" stroke-width="2.5"/></svg></button>
+        <button id="exit" hidden>退出对战</button>
+      </div>
+      <div id="loading" role="status"><i></i><output>初始化渲染器</output></div>
+    </section>
+    <footer><span><kbd>W A S D</kbd> 移动</span><span><kbd>左键</kbd> 射击</span><span><kbd>右键</kbd> 瞄准</span><span><kbd>R</kbd> 换弹</span><span><kbd>G</kbd> 手雷</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>C</kbd> 蹲伏</span><span><kbd>Shift</kbd> 冲刺</span><span><kbd>Esc</kbd> 暂停</span></footer>
+    <div class="touch-guide">左手移动 · 右手滑动转向 · 横屏体验更佳</div>
+  </main>
+</body>
+</html>
