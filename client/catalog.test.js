@@ -16,6 +16,34 @@ test("catalog validates registered map and mode IDs against their defaults", () 
   assert.throws(() => validateCatalog({ ...catalog, maps: [{ ...catalog.maps[0], modes: [] }] }), /不完整/);
 });
 
+test("catalog revision survives loading and rejects malformed values without changing legacy catalogs", async () => {
+  const current = { ...catalog, catalogRevision: "fedcba9876543210" };
+  const loaded = await loadCatalog("https://api.test", "https://toy.test/play", async () => ({ ok: true, json: async () => current }));
+  assert.deepEqual(loaded, current);
+  for (const catalogRevision of ["", "1234", "FEDCBA9876543210", null, [current.catalogRevision]]) {
+    assert.throws(() => validateCatalog({ ...catalog, catalogRevision }), /目录无效/);
+  }
+});
+
+test("map data revisions are optional, but only 16 lowercase hex digits may enter a request", async () => {
+  const revised = dataRevision => ({ ...catalog, maps: [{ ...catalog.maps[0], dataRevision }] });
+  const revision = "0123456789abcdef";
+  assert.deepEqual(validateCatalog(revised(revision)), revised(revision));
+  const requests = [];
+  const fetcher = async url => { requests.push(url.href); return { ok: false, status: 409 }; };
+  const load = rev => loadMapData("https://api.test", "https://toy.test/play", "dust2", "17", fetcher, rev);
+  for (const invalid of ["", null, [revision], revision.toUpperCase(), revision.slice(1), revision + "0", "v1&floor=9"]) {
+    assert.throws(() => validateCatalog(revised(invalid)), /不完整/);
+    await assert.rejects(load(invalid), /地址无效/);
+  }
+  await assert.rejects(load(revision), { status: 409 });
+  await assert.rejects(load(), { status: 409 });
+  assert.deepEqual(requests, [
+    "https://api.test/api/maps/dust2?v=17&rev=0123456789abcdef&floor=2",
+    "https://api.test/api/maps/dust2?v=17&floor=2",
+  ]);
+});
+
 test("catalog loads only from the HTML-approved API origin without credentials", async () => {
   let request;
   const result = await loadCatalog("https://api.test", "https://toy.test/play", async (...args) => {

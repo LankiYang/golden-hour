@@ -27,3 +27,45 @@ test('static batch trimming respects transformed meshes and restores indices bet
     assert.deepEqual(g.drawRange, { start: 0, count: Infinity });
   }
 });
+
+test('restoring a WebGL context preserves shared map batches, skeletons and shader texture sources', async () => {
+  const { releaseLostContext, shaderTextures } = await import('./scene-disposer.js');
+  const g = new T.BoxGeometry();
+  const coords = Array.from(g.index.array);
+  g.setIndex(Array(128).fill(coords).flat());
+  g.clearGroups();
+  let closes = 0;
+  const map = new T.Texture({ close() { closes++; } });
+  const custom = new T.Texture({ close() { closes++; } });
+  const m = new T.MeshStandardMaterial({ map });
+  m[shaderTextures] = [map, custom];
+  const scene = new T.Scene(), mesh = new T.Mesh(g, m);
+  scene.add(mesh, new T.Mesh(g, m));
+  mesh.skeleton = new T.Skeleton([]);
+  mesh.skeleton.computeBoneTexture();
+  const bone = mesh.skeleton.boneTexture;
+  const environment = new T.WebGLRenderTarget(32, 32);
+  scene.environment = environment.texture;
+  trimStaticBatch(mesh, T, true);
+  const draw = mesh.onBeforeRender;
+  assert.notEqual(draw, T.Object3D.prototype.onBeforeRender);
+  const camera = new T.PerspectiveCamera();
+  mesh.onBeforeRender(null, null, camera);
+  mesh.onAfterRender();
+  const counts = new Map();
+  for (const obj of [g, m, bone, map, custom, environment]) {
+    counts.set(obj, 0);
+    obj.addEventListener('dispose', () => counts.set(obj, counts.get(obj) + 1));
+  }
+  for (let i = 1; i <= 2; i++) {
+    releaseLostContext(scene);
+    assert.deepEqual([...counts.values()], [i, i, i, i, i, i]);
+    assert.equal(mesh.onBeforeRender, draw);
+    assert.equal(mesh.skeleton.boneTexture, bone);
+    assert.equal(closes, 0);
+    mesh.onBeforeRender(null, null, camera);
+    mesh.onAfterRender();
+  }
+  g.dispose();
+  assert.equal(mesh.onBeforeRender, T.Object3D.prototype.onBeforeRender);
+});

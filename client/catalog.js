@@ -2,17 +2,22 @@ import { validSceneDescriptor } from './maps/map-registry.js';
 export { validSceneDescriptor };
 import { mapProfile } from './maps/map-profiles.js';
 import { apiOrigin } from "./api-config.js";
-import { validGlass, glassCollider } from './glass.js';
+import { validGlass, glassCollider } from './glass-state.js';
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+function validRevision(value) {
+  return value === undefined || (typeof value === "string" && /^[0-9a-f]{16}$/.test(value));
+}
+
 function validateCatalog(value) {
   if (!value || !ID.test(value.defaultMap || "") || !ID.test(value.defaultMode || "") ||
-      !Array.isArray(value.maps) || !Array.isArray(value.modes))
+      !validRevision(value.catalogRevision) || !Array.isArray(value.maps) || !Array.isArray(value.modes))
     throw Error("服务器地图与模式目录无效。");
   const maps = value.maps.filter((map) => map && ID.test(map.id || "") &&
-    typeof map.name === "string" && map.name && VERSION.test(map.version || '') && validSceneDescriptor(map) &&
+    typeof map.name === "string" && map.name && VERSION.test(map.version || '') &&
+    validRevision(map.dataRevision) && validSceneDescriptor(map) &&
     typeof map.clientScene === "string" && ID.test(map.clientScene) && Array.isArray(map.modes) &&
     map.modes.length > 0 && map.modes.every((modeId) => ID.test(modeId)));
   const modes = value.modes.filter((mode) => mode && ID.test(mode.id || "") &&
@@ -25,7 +30,9 @@ function validateCatalog(value) {
       !maps.some((map) => map.id === value.defaultMap && map.modes.includes(value.defaultMode)) ||
       !modes.some((mode) => mode.id === value.defaultMode))
     throw Error("服务器地图与模式目录不完整。");
-  return { defaultMap: value.defaultMap, defaultMode: value.defaultMode, maps, modes };
+  const catalog = { defaultMap: value.defaultMap, defaultMode: value.defaultMode, maps, modes };
+  if (value.catalogRevision !== undefined) catalog.catalogRevision = value.catalogRevision;
+  return catalog;
 }
 
 export async function loadCatalog(origin, pageURL, fetcher = globalThis.fetch) {
@@ -64,16 +71,18 @@ export function validateMapData(value, mapId, version) {
   return { ...value, bounds };
 }
 
-export async function loadMapData(origin, pageURL, mapId, version, fetcher = globalThis.fetch) {
+export async function loadMapData(origin, pageURL, mapId, version, fetcher = globalThis.fetch, dataRevision) {
   const approved = apiOrigin(origin, pageURL);
-  if (typeof fetcher !== "function" || !ID.test(mapId || "") || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(version || ""))
+  if (typeof fetcher !== "function" || !ID.test(mapId || "") || !VERSION.test(version || "") || !validRevision(dataRevision))
     throw Error("地图资源地址无效。");
   const url = new URL(`/api/maps/${mapId}`, approved);
   url.searchParams.set("v", version);
+  if (dataRevision) url.searchParams.set("rev", dataRevision);
   // Local v17 keeps its scene URL, but its collision overlay can be rebuilt.
   const { floorRevision } = mapProfile(mapId, version);
   if (floorRevision) url.searchParams.set("floor", floorRevision);
   const response = await fetcher(url, { credentials: "omit", cache: "force-cache", signal: AbortSignal.timeout(8000) });
+  if (response.status === 409) throw Object.assign(Error("地图数据已更新，请刷新大厅。"), { status: 409 });
   if (!response.ok) throw Error("地图碰撞数据暂不可用。");
   return validateMapData(await response.json(), mapId, version);
 }

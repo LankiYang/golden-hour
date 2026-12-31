@@ -1,46 +1,7 @@
+import { playerShotDistance, visitPellets } from './shot-pattern.js';
 import { createGrenadeFlights } from './solo-grenades.js';
-
-// Short, non-musical transients. Render the envelopes once on the first
-// gesture and share the buffers across shots and rounds.
-export function createEffectsAudio() {
-  let context, output;
-  const buffers = {};
-  function transient(duration, damping, tail) {
-    const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * duration), context.sampleRate);
-    const data = buffer.getChannelData(0);
-    let low = 0;
-    for (let i = 0; i < data.length; i++) {
-      const t = i / data.length, noise = Math.random() * 2 - 1;
-      low += (noise - low) * damping;
-      data[i] = (low * tail + noise * Math.exp(-45 * t)) * (1 - t) ** 4;
-    }
-    return buffer;
-  }
-  function enable(on) {
-    if (!globalThis.AudioContext || (!context && !on)) return;
-    if (!context) {
-      context = new AudioContext();
-      output = context.createGain();
-      output.connect(context.destination);
-      buffers.shot = transient(.36, .082, 3);
-      buffers.blast = transient(1.7, .022, 6);
-      buffers.click = transient(.086, .72, .7);
-      buffers.step = transient(.18, .087, 2);
-    }
-    output.gain.value = on ? .65 : 0;
-    if (on) void context.resume().catch(() => {});
-  }
-  function play(key, level, rate = 1) {
-    if (!context || !output.gain.value || context.state !== 'running' || level < .008) return;
-    const source = context.createBufferSource(), volume = context.createGain();
-    source.buffer = buffers[key];
-    source.playbackRate.value = rate * (.96 + .08 * Math.random());
-    volume.gain.value = level;
-    source.connect(volume).connect(output);
-    source.start();
-  }
-  return { enable, play, dispose() { void context?.close(); } };
-}
+import { createCombatSounds } from './training-audio.js';
+export { createEffectsAudio } from './training-audio.js';
 
 // One bounded dynamic buffer for all shots, ricochets and blast sparks.
 // No scene nodes, materials or GPU allocations per bullet.
@@ -87,9 +48,36 @@ function createSparks(T, scene) {
   return { emit, update, dispose() { lines.removeFromParent(); geometry.dispose(); lines.material.dispose(); } };
 }
 
+// Resolve the same pose as the actor view once per discharge. Reuse the
+// compact list across pellets and never interpolate across a new life.
+function sampleTargets(targets, e, me, state) {
+  const frame = state?.snapshots;
+  // In co-op every human is friendly. Infected hits use separate host
+  // poses and cannot be inferred from the player roster.
+  if (!frame || state.zombies) return 0;
+  const { a, b, t } = frame;
+  const team = e.local ? me.team : b.byId.get(Number(e.id))?.team;
+  if (team == null) return 0;
+  let count = 0;
+  for (const row of b.players) {
+    const self = row.id === me.id;
+    const p = self ? me : row;
+    if (p.team === team || !p.alive || !p.connected || p.protected) continue;
+    const prev = self ? null : a.byId.get(p.id);
+    const from = prev?.connected && prev.alive && prev.team === p.team && prev.deaths === p.deaths ? prev : p;
+    const target = targets[count++] ??= {};
+    target.x = from.x + (p.x - from.x) * t;
+    target.y = from.y + (p.y - from.y) * t;
+    target.z = from.z + (p.z - from.z) * t;
+    target.height = p.sliding ? .95 : p.crouch ? 1.2 : 1.8;
+  }
+  return count;
+}
+
 export function createTrainingFx({ THREE: T, gfx, world, audio }) {
   const { scene, camera } = gfx;
   const sparks = createSparks(T, scene);
+  const targets = [];
   const point = new T.Vector3(), dir = new T.Vector3(), up = new T.Vector3(0, .7, 0);
   const shell = new T.Mesh(new T.SphereGeometry(.031, 10, 7), new T.MeshStandardMaterial({ color: 0x647244 }));
   const cap = new T.Mesh(new T.BoxGeometry(.024, .016, .047), new T.MeshStandardMaterial({ color: 0x343730 }));
@@ -101,36 +89,67 @@ export function createTrainingFx({ THREE: T, gfx, world, audio }) {
   }));
   flash.visible = false;
   scene.add(flash);
-  let blast = 0, step = 0;
-  const volume = p => 1 / (1 + .19 * p.distanceTo(camera.position));
+  let blast = 0;
+  const sounds = createCombatSounds(audio);
   const flights = createGrenadeFlights({
     gfx, buildGrenade: () => shell.clone(),
-    onBounce: p => audio.play('click', .46 * volume(p), .62),
+    onBounce: sounds.bounce,
     onExplosion(p) {
-      audio.play('blast', Math.min(.88, 2 * volume(p)));
+      sounds.explosion(p);
       sparks.emit(p, 88, 10, up);
       flash.position.copy(p);
       blast = .23;
     },
   });
-  function event(e, me) {
+  function event(e, me, preset, state) {
+    sounds.event(e, me, preset, state);
     if (e.type === 'grenade') return flights.event(e);
     if (!me) return;
     if (e.type === 'shot' && (e.local || e.id !== me.id)) {
-      point.set(e.x, e.y, e.z);
       dir.set(e.dx, e.dy, e.dz);
-      audio.play('shot', e.local ? .46 : .47 * volume(point), e.local ? 1 : .82);
-      const wall = world.raycast(point, dir, 100, { ignoreInside: true });
-      if (wall) {
+      const range = e.local && e.range > 0 ? e.range : 100;
+      const pellets = e.local ? e.pellets : 1;
+      const count = sampleTargets(targets, e, me, state);
+      visitPellets(dir, pellets, e.spread, (x, y, z) => {
+        point.set(e.x, e.y, e.z);
+        dir.set(x, y, z);
+        const wall = world.raycast(point, dir, range, { ignoreInside: true });
+        if (!wall) return;
+        for (let i = 0; i < count; i++) {
+          const target = targets[i];
+          if (playerShotDistance(point, dir, wall.distance, target, target.height) < wall.distance) return;
+        }
         point.addScaledVector(dir, wall.distance - .01);
-        if (camera.position.distanceToSquared(point) < 48 ** 2) sparks.emit(point, 6, 2, wall.normal);
-      }
+        if (camera.position.distanceToSquared(point) < 48 ** 2)
+          sparks.emit(point, pellets > 1 ? 2 : 6, 2, wall.normal);
+      });
     }
-    if (e.type === 'damage' && e.attacker === me.id) audio.play('click', .5, 1.6);
-    if ((e.type === 'reload' && e.id === me.id) || e.type === 'grenade-stock') audio.play('click', .36, .7);
-    if (e.type === 'melee' && e.local) audio.play('step', .45);
   }
-  function update(dt, me, speed) {
+  let spot;
+  function updateLaser(active) {
+    if (spot) spot.visible = false;
+    if (!active) return;
+    // Project from under the barrel toward a point 15 m down the centre
+    // line. Only draw at a world contact. Limit apparent size near a wall.
+    point.set(.028, -.035, 0).applyQuaternion(camera.quaternion).add(camera.position);
+    dir.set(-.028, .035, -15).normalize().applyQuaternion(camera.quaternion);
+    const hit = world.raycast(point, dir, 46, { ignoreInside: true, skipWater: true });
+    if (!hit || hit.distance < .09) return;
+    if (!spot) {
+      spot = new T.Mesh(new T.CircleGeometry(1, 12),
+        new T.MeshBasicMaterial({ color: 0xff291c, depthWrite: false, toneMapped: false }));
+      spot.name = 'laser-contact';
+      scene.add(spot);
+    }
+    spot.visible = true;
+    spot.position.copy(point).addScaledVector(dir, hit.distance - .008);
+    spot.quaternion.copy(camera.quaternion);
+    const pixel = 2 * hit.distance * Math.tan(camera.fov * Math.PI / 360) / gfx.renderer.domElement.clientHeight;
+    spot.scale.setScalar(Math.min(.035, 2.2 * pixel));
+  }
+  function update(dt, me, speed, laser, state) {
+    sounds.update(dt, me, speed, state);
+    updateLaser(laser && me.alive);
     flights.update(dt);
     sparks.update(dt);
     flash.visible = blast > 0;
@@ -139,15 +158,12 @@ export function createTrainingFx({ THREE: T, gfx, world, audio }) {
       flash.material.opacity = blast * 3.7;
       blast -= dt;
     }
-    if (me.alive && me.ground && speed > .1 && !me.sliding) {
-      step += speed * dt * 3;
-      if (step >= 1) { step %= 1; audio.play('step', me.crouch ? .06 : .15, .88); }
-    }
   }
   function dispose() {
     flights.reset();
     sparks.dispose();
     flash.removeFromParent();
+    if (spot) { spot.removeFromParent(); spot.geometry.dispose(); spot.material.dispose(); }
     for (const mesh of [shell, cap, flash]) { mesh.geometry.dispose(); mesh.material.dispose(); }
   }
   return { update, event, dispose };

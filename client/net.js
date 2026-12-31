@@ -3,24 +3,14 @@ import { RTCTransport } from "./webrtc.js";
 import { SocketTransport } from "./socket-transport.js";
 import { socketURL } from "./api-config.js";
 import { WEAPON_IDS as WEAPONS, WEAPON_PROTOCOL_LIMITS } from "./weapon-catalog.js";
+import { decodeSnapshot } from "./snapshot-codec.js";
 
-const PHASES = ["lobby", "countdown", "live", "over"];
+export { decodeSnapshot };
 export { WEAPONS };
 const INPUT_BYTES = 25;
 const INPUT_MAGIC = 0x4748;
 const MAX_RELIABLE_COMMANDS = 128;
 const MAX_RELIABLE_BYTES = 65536;
-const MOTION_FIELDS = ["x", "y", "z", "vx", "vy", "vz", "yaw", "pitch"];
-const COUNTER_FIELDS = [
-  "hp",
-  "ammo",
-  "reserve",
-  "kills",
-  "deaths",
-  "score",
-  "respawn",
-  "reload",
-];
 
 async function deadline(operation, timeout, message, signal) {
   if (signal?.aborted) throw Error("连接已取消。");
@@ -59,106 +49,7 @@ export function encodeInput(input, bytes = new Uint8Array(INPUT_BYTES)) {
   view.setUint8(24, input.buttons || 0);
   return bytes;
 }
-// Kind 5 keeps the header and omits zero bytes in groups of eight.
-// No preceding snapshot, ACK round trip or mutable baseline is needed.
-function expandSnapshot(bytes, size) {
-  if (bytes.length >= size) return null;
-  const raw = new Uint8Array(size);
-  raw.set(bytes.subarray(0, 24));
-  raw[3] = 4;
-  let j = 24;
-  for (let i = 24; i < size;) {
-    if (j >= bytes.length) return null;
-    let mask = bytes[j++];
-    for (let k = 0; k < 8 && i < size; k++, i++, mask >>= 1) {
-      if (mask & 1) {
-        if (j >= bytes.length || bytes[j] === 0) return null;
-        raw[i] = bytes[j++];
-      }
-    }
-    if (mask) return null;
-  }
-  return j === bytes.length ? raw : null;
-}
 
-export function decodeSnapshot(bytes) {
-  if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
-  if (bytes.byteLength < 24) return null;
-  let v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const kind = v.getUint8(3);
-  if (
-    v.getUint16(0, true) !== 0x4748 ||
-    v.getUint8(2) !== 1 ||
-    (kind !== 2 && kind !== 4 && kind !== 5)
-  )
-    return null;
-  const count = v.getUint8(13);
-  const zombieCount = v.getUint8(23);
-  const playerEnd = 24 + 64 * count;
-  const zombieEnd = playerEnd + 14 * zombieCount;
-  const hasShotAcks = kind !== 2;
-  if (count > 10 || zombieCount > 22 || (zombieCount && (count > 4 || v.getUint8(12) !== 2)) ||
-      v.getUint8(12) > 3) return null;
-  const size = zombieEnd + (hasShotAcks ? 4 * count : 0);
-  if (kind === 5) {
-    bytes = expandSnapshot(bytes, size);
-    if (!bytes) return null;
-    v = new DataView(bytes.buffer);
-  } else if (bytes.byteLength !== size) return null;
-  const out = {
-    tick: v.getUint32(4, true),
-    time: v.getUint32(8, true),
-    phase: PHASES[v.getUint8(12)],
-    scores: [v.getUint16(14, true), v.getUint16(16, true)],
-    remaining: v.getUint32(18, true),
-    winner: v.getInt8(22),
-    players: [],
-  };
-  for (let i = 0; i < count; i++) {
-    const o = 24 + i * 64,
-      flags = v.getUint8(o + 57);
-    const p = { id: v.getUint32(o, true), ack: v.getUint32(o + 4, true) };
-    for (let j = 0; j < MOTION_FIELDS.length; j++) {
-      const key = MOTION_FIELDS[j];
-      p[key] = v.getFloat32(o + 8 + j * 4, true);
-      if (!Number.isFinite(p[key])) return null;
-    }
-    for (let j = 0; j < COUNTER_FIELDS.length; j++)
-      p[COUNTER_FIELDS[j]] = v.getUint16(o + 40 + j * 2, true);
-    p.team = v.getUint8(o + 56);
-    p.alive = !!(flags & 1);
-    p.crouch = !!(flags & 2);
-    p.ground = !!(flags & 4);
-    p.connected = !!(flags & 8);
-    p.protected = !!(flags & 16);
-    p.jumpHeld = !!(flags & 32);
-    p.bot = !!(flags & 64);
-    p.sliding = !!(flags & 128);
-    p.weapon = WEAPONS[v.getUint8(o + 58)];
-    p.slideCooldown = v.getUint8(o + 59) / 100;
-    p.cooldown = v.getUint16(o + 60, true);
-    p.slideTime = v.getUint16(o + 62, true) / 1000;
-    if (hasShotAcks) p.shotAck = v.getUint32(zombieEnd + 4 * i, true);
-    if (p.team > 1 || !p.weapon) return null;
-    out.players.push(p);
-  }
-  if (zombieCount) {
-    out.zombies = [];
-    const ids = new Set();
-    for (let i = 0; i < zombieCount; i++) {
-      const o = playerEnd + i * 14;
-      const id = v.getUint32(o, true), kind = v.getUint8(o + 12), flags = v.getUint8(o + 13);
-      if (id < 0x80000000 || ids.has(id) || kind > 2 || flags > 3) return null;
-      ids.add(id);
-      out.zombies.push({
-        id, kind, x: v.getInt16(o + 4, true) / 100, y: v.getInt16(o + 6, true) / 100,
-        z: v.getInt16(o + 8, true) / 100, yaw: v.getInt16(o + 10, true) * Math.PI / 32767,
-        moving: !!(flags & 1), attacking: !!(flags & 2),
-      });
-    }
-  }
-  return out;
-}
 export function decodeCosmeticEvent(bytes) {
   if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
   if (bytes.byteLength !== 36) return null;

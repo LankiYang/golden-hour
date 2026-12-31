@@ -1,3 +1,4 @@
+import { drawWalkablePlan } from './radar-plan.js';
 import { mapProfile } from './map-profiles.js';
 
 // The native HUD remains shared; only map data and labels change per room.
@@ -70,45 +71,6 @@ export function mapRaycast(colliders) {
     }
     return hit ? { dist: nearest } : false;
   };
-}
-
-// Hills have no single floor plane. Project a regular navigation grid onto
-// the radar once at load time. Merge stacked walkways and keep thin walls
-// where adjacent cells lack a two-way connection.
-function drawWalkablePlan(canvas, map, nodes, step) {
-  const cells = new Map();
-  for (const { pos: [x, , z], links } of nodes) {
-    const key = x + ',' + z;
-    let cell = cells.get(key);
-    if (!cell) cells.set(key, cell = { x, z });
-    for (const link of links) {
-      const [nx, , nz] = nodes[link].pos;
-      if (nz === z && nx === x - step) cell.left = true;
-      if (nz === z && nx === x + step) cell.right = true;
-      if (nx === x && nz === z - step) cell.top = true;
-      if (nx === x && nz === z + step) cell.bottom = true;
-    }
-  }
-  const ctx = canvas.getContext('2d');
-  const scale = canvas.width / map.wm;
-  ctx.save();
-  ctx.scale(scale, scale);
-  ctx.translate(-map.minx - step / 2, -map.minz - step / 2);
-  ctx.fillStyle = 'rgba(210,235,244,.26)';
-  ctx.strokeStyle = 'rgba(242,249,252,.85)';
-  ctx.lineWidth = .19;
-  ctx.beginPath();
-  for (const { x, z } of cells.values()) ctx.rect(x, z, step, step);
-  ctx.fill();
-  ctx.beginPath();
-  for (const { x, z, left, right, top, bottom } of cells.values()) {
-    if (!left) { ctx.moveTo(x, z); ctx.lineTo(x, z + step); }
-    if (!right) { ctx.moveTo(x + step, z); ctx.lineTo(x + step, z + step); }
-    if (!top) { ctx.moveTo(x, z); ctx.lineTo(x + step, z); }
-    if (!bottom) { ctx.moveTo(x, z + step); ctx.lineTo(x + step, z + step); }
-  }
-  ctx.stroke();
-  ctx.restore();
 }
 
 export function prepareMapHud({ engine, mapData, room }) {

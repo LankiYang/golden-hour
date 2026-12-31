@@ -18,6 +18,10 @@ var weaponSlots = func() map[string]int {
 	return slots
 }()
 
+func isPrimarySlot(slot int) bool {
+	return slot >= 0 && slot < numWeapons && slot != weaponSlots["pistol"]
+}
+
 // Bind server-owned definitions by ID, independently of declaration order.
 func registerWeapons(definitions []Weapon) []Weapon {
 	if len(definitions) != numWeapons {

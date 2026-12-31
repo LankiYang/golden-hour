@@ -124,25 +124,54 @@ function thenarUniform(arms, [contact, contour]) {
   };
 }
 
-// Run once between the native grip solver (or its baked equivalent) and clip
-// compilation. Solved grips and IK defaults can be shared by unrelated builds.
-export function configureRifleGrip(gun, id, build = {}) {
-  const profile = profiles[id];
-  if (!profile) return;
-  const { grips, arms, hip } = gun;
-  // Native accessory grips already follow the carbine's procedural mounts.
-  if (profile.factoryOnly && (build.stock !== 'std' || build.camo !== 'factory' ||
-      (build.underbarrel !== 'none' && build.underbarrel !== 'laser'))) return;
-  const left = profile.mounts?.[build.underbarrel] ?? profile.left;
+function supportGrip({ grips, arms }, left) {
   if (left.thenar) arms.L.material.userData.thenar = thenarUniform(arms, left.thenar);
   const hand = atWrist(grips.support, left.wrist);
   const quat = grips.support.quat.clone().fromArray(left.rotation).normalize();
   const n = hand.pos.clone().set(0, 0, 1).applyQuaternion(quat);
   // Slide off the bottom of a vertical grip before moving to the magazine.
   if (left.vertical) n.set(0, 1, -.035).normalize();
-  const calibrated = {
-    ...grips, support: { ...hand, quat, n, nk: left.vertical ? 1.9 : 1, pose: new Float32Array(left.fingers) },
-  };
+  return { ...hand, quat, n, nk: left.vertical ? 1.9 : 1, pose: new Float32Array(left.fingers) };
+}
+
+// Run once between the native grip solver (or its baked equivalent) and clip
+// compilation. Solved grips and IK defaults can be shared by unrelated builds.
+export function configureRifleGrip(gun, id, build = {}) {
+  const profile = profiles[id];
+  if (!profile) return;
+  // Native accessory grips already follow the carbine's procedural mounts.
+  if (profile.factoryOnly && (build.stock !== 'std' || build.camo !== 'factory' ||
+      (build.underbarrel !== 'none' && build.underbarrel !== 'laser'))) return;
+  fitRifle(gun, id, build);
+}
+
+// The training scene has only the baked factory wrists. Its carbine and
+// VESPER handles use the same diameter as the imported vertical foregrips.
+const trainingMounts = {
+  ar: { vgrip: vertical(-28, -270), angled: { ...support.acrangled, wrist: [-28, -48, -194] } },
+  smg: { vgrip: vertical(-43, -237) },
+  rpk: { rpkfold: { ...support.acrangled, wrist: [-28, -60, -201] } },
+};
+
+export function configureTrainingGrip(gun, id) {
+  const { build } = gun;
+  const mount = trainingMounts[id]?.[build.underbarrel];
+  if (!profiles[id]) {
+    if (mount) gun.grips.support = supportGrip(gun, mount);
+    return;
+  }
+  fitRifle(gun, id, build, mount);
+  if (id === 'ar' && (build.magazine === 'ext' || build.magazine === 'fast')) {
+    const [y, z] = build.magazine === 'ext' ? [-232, -175] : [-205, -164];
+    gun.grips.magPush = atWrist(gun.grips.magPush, [-17, y - 25, z + 46]);
+  }
+}
+
+function fitRifle(gun, id, build, mount) {
+  const profile = profiles[id];
+  const left = mount ?? profile.mounts?.[build.underbarrel] ?? profile.left;
+  const { grips, arms, hip } = gun;
+  const calibrated = { ...grips, support: supportGrip(gun, left) };
   if (profile.right) {
     for (const name of ['fire', 'trigger', 'press', 'magRel', 'thumbSel']) {
       calibrated[name] = atWrist(grips[name], profile.right);

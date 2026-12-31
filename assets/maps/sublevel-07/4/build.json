@@ -7,7 +7,7 @@
   "sourceHashes": {
     "tools/map-source/sublevel-07.js": "b3d4328949cee4a7c76b9698f44744a1cf515636048467d3d88b80e163e739e7",
     "tools/bake-map.mjs": "39a5b50591cf0c05a83b0f3dcf265272b29fef54ebd4494f0e3793bf48490554",
-    "tools/map-source/sublevel-07-tdm.mjs": "35a818a10807b66a4852bb8b32f0f67da85ec41a50561cc87f4431db96a75ac5"
+    "tools/map-source/sublevel-07-tdm.mjs": "48437ffb6cc63331a5d71731a37cedb7e59f12ad74796e6815d8d79d503758f1"
   },
   "threeRevision": "180",
   "colliders": 89,
@@ -128,8 +128,8 @@
       "sha256": "1b6c2b2385d1ffa5a23912afc6cc4dd704b21e532ff4bac4db79fd5c794c7b80"
     },
     "gameplay.json": {
-      "bytes": 2240,
-      "sha256": "4203711f566457b15d8eaf4015ca509efd018345010fc0ad5a360227cb69a6f8"
+      "bytes": 2356,
+      "sha256": "6a82e2de778734b4c6c222caaffbadeae33f2e3ceccae6a8939a58282c1a85a2"
     }
   },
   "compression": {

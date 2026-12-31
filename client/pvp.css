@@ -256,7 +256,8 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   gap: 2.4rem;
 }
 .online-squad .tbl .rw.online-member {
-  grid-template-columns: 2.6rem 1fr 9rem;
+  grid-template-columns: 2.6rem minmax(0, 1fr) max-content;
+  column-gap: 0.8rem;
   height: 7.8rem;
   padding: 0 0.9rem;
   font-size: var(--f2);
@@ -275,6 +276,7 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
   letter-spacing: 0.12em;
 }
 .online-member span:last-child {
+  white-space: nowrap;
   font-size: var(--f1);
   color: var(--or2);
 }
@@ -294,6 +296,21 @@ body:has(#match-loading:not([hidden])) :is(#touch-controls, .touch-controls) { v
 #pg-online :is(.nv, .btn):disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* These buttons also display team membership and availability. Keep their
+   text and hover explanation legible while native disabled blocks activation. */
+#pg-online.on .online-team-actions .btn:disabled {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  color: #c0bdba;
+  background: rgb(255 255 255 / 4%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 17%);
+}
+#pg-online.on .online-team-actions .btn:disabled[aria-current="true"] {
+  color: var(--or2);
+  background: rgb(255 138 42 / 9%);
+  box-shadow: inset 0 -2px var(--or);
 }
 #pg-pause .vnav:has([data-act="online"]:not([hidden])) .nv:not(.primary) {
   height: 4.8rem;
@@ -978,6 +995,10 @@ body.gh-spectating :is(#vitals,#weapon,#dmg,#cross,#touch-stick,#touch-controls 
   }
 }
 
+/* A late join can be waiting a frame before a teammate's camera is ready.
+   Keep the native wave status and spectator controls, without the start splash. */
+body.cordon-session #hud.is-dead :is(#intro,#count,#hint),
+body.cordon-session.gh-spectating :is(#intro,#count) { display: none !important; }
 body.cordon-session #score { visibility: visible; }
 body.cordon-session #score .nm { display: block; white-space: nowrap; letter-spacing: .1em; }
 body.cordon-session #slim { white-space: nowrap; letter-spacing: .07em; opacity: .97; }
@@ -989,3 +1010,21 @@ body.cordon-session .coop-marker { border: 0; background: none; font-weight: 700
   body.cordon-session #score :is(#embA,#embB) { display:none; }
   body.cordon-session #score .n { font-size: 2.8rem; min-width: 3rem; }
 }
+
+/* The practice renderer borrows #c. Only the input surface and gameplay
+   indicators sit above it. Native pause, report and loading pages stay intact. */
+#training-layer, #training-input, #training-layer .training-overlay {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+#training-layer { z-index: 100; }
+#training-input { cursor: none; outline: none; }
+#training-layer .training-overlay { pointer-events: none; }
+#training-layer[hidden] { display: none; }
+/* Do not layer the legacy fullscreen and resume buttons over the new HUD. */
+body:has(#training-layer) .touch-utility { display: none !important; }
+#pg-end .e-col:has(> .training-report-note) > :not(.training-report-note) { display: none !important; }
+.training-report-note { font-size: var(--f3); line-height: 1.7; color: #e6e9eb; }
+.training-report-note .sech { color: var(--or2); }

@@ -348,6 +348,25 @@ func TestCordonReservePickup(t *testing.T) {
 	if len(z.cordon.supplies) != 1 {
 		t.Fatal("full reserve consumed pickup")
 	}
+	// A crate left beneath a player at the cap is still eligible after
+	// reloading. Keep the reload cost distinct from the next pickup tick.
+	score := p.Score
+	w := p.weapon(p.Weapon)
+	p.Ammo[p.Weapon] = w.Mag - 1
+	p.finishReloadStep(w)
+	if p.Ammo[p.Weapon] != w.Mag || p.Reserve[p.Weapon] != cordonReserveMax-1 || p.Score != score {
+		t.Fatal("one round must move from reserve to magazine before collection")
+	}
+	z.collectCordon(room)
+	if len(z.cordon.supplies) != 0 || p.Reserve[p.Weapon] != cordonReserveMax || p.Score != score+25 {
+		t.Fatal("reload did not allow one capped pickup")
+	}
+	p.Ammo[p.Weapon]--
+	p.finishReloadStep(w)
+	z.collectCordon(room)
+	if p.Reserve[p.Weapon] != cordonReserveMax-1 || p.Score != score+25 {
+		t.Fatal("consumed pickup was awarded twice")
+	}
 }
 
 func TestParallelStadiumRooms(t *testing.T) {

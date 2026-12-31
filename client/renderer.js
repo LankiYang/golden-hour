@@ -1,7 +1,8 @@
 import { loadStandaloneThree } from './three-runtime.js';
 import { createSceneViewer, validCamera, qualityLevels } from './scene-viewer.js';
 import { startupPolicy } from './performance-policy.js';
-import { loadMapRegistry, readMapManifest, readJSON, mapCamera } from './maps/map-registry.js';
+import { readJSON, mapCamera } from './maps/map-registry.js';
+import { standaloneMaps, defaultScene } from './maps/standalone.js';
 
 const query = new URL(location.href).searchParams;
 const select = document.querySelector('#maps');
@@ -43,14 +44,9 @@ async function main() {
   const policy = startupPolicy({ coarse: matchMedia('(pointer:coarse)').matches, userAgent: navigator.userAgent,
     platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints, devicePixelRatio });
   const signal = AbortSignal.timeout(12000);
-  const catalog = loadMapRegistry(signal).then(async registry => {
-    const all = await Promise.all(registry.maps.map(ref => readMapManifest(registry, ref, signal)));
-    const team = new Set(registry.maps.filter(ref => ref.modes?.includes('tdm')).map(ref => ref.id));
-    for (const map of all) map.team = team.has(map.id);
-    return all.filter(map => map.clientScene === 'gltf');
-  });
-  const [THREE, maps] = await Promise.all([loadStandaloneThree(), catalog]);
-  const map = maps.find(m => m.id === (query.get('map') || 'favela'));
+  const [THREE, maps] = await Promise.all([loadStandaloneThree(), standaloneMaps(signal)]);
+  const requested = query.get('map');
+  const map = requested ? maps.find(m => m.id === requested) : defaultScene(maps);
   if (!map) throw Error('当前版本不支持该独立场景。');
   select.replaceChildren(...maps.map(m => new Option(m.name, m.id)));
   select.value = map.id;
@@ -66,7 +62,7 @@ async function main() {
   const preset = document.querySelector('#quality');
   const training = document.querySelector('#training');
   function linkTraining() {
-    training.hidden = !maps.find(m => m.id === select.value)?.team;
+    training.hidden = !maps.find(m => m.id === select.value)?.canTrain;
     training.href = './training.html?map=' + select.value + '&quality=' + preset.value;
   }
   preset.value = quality;

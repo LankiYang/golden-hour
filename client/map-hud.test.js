@@ -57,10 +57,15 @@ test('HUD spatial index matches individual box hits without reordering the map',
   }
 });
 
-test('the hillside radar covers both spawn elevations and keeps obstacles dark', async () => {
+for (const [mapId, version, step] of [['favela', '1', 1], ['terminal', '4', 2.5], ['crash', '1', 1]]) {
+  test(`${mapId} radar covers lower and upper routes on both HUD layers`, () =>
+    checkWalkablePlan(mapId, version, step));
+}
+
+async function checkWalkablePlan(mapId, version, step) {
   const { readFile } = await import('node:fs/promises');
   const { createCanvas } = await import('@napi-rs/canvas');
-  const load = async file => JSON.parse(await readFile(new URL('../assets/maps/favela/1/' + file, import.meta.url)));
+  const load = async file => JSON.parse(await readFile(new URL(`../assets/maps/${mapId}/${version}/${file}`, import.meta.url)));
   const data = await load('world.json');
   const { spawns } = await load('gameplay.json');
   const old = {
@@ -73,20 +78,23 @@ test('the hillside radar covers both spawn elevations and keeps obstacles dark',
   const hud = { map, update() {}, matchStart() {}, board() {}, e: { intro: { querySelector: () => null } } };
   const dispose = prepareMapHud({
     engine: { ctx: { hud, world: {} } }, room: {},
-    mapData: { ...data, mapId: 'favela', version: '1' },
+    mapData: { ...data, mapId, version },
   });
   const occupied = new Set(data.nodes.map(({ pos: [x, , z] }) => x + ',' + z));
-  const { pos: [x, , z] } = data.nodes.find(({ pos: [x, , z] }) => !occupied.has((x + 1) + ',' + z));
+  const { pos: [x, , z] } = data.nodes.find(({ pos: [x, , z] }) => !occupied.has((x + step) + ',' + z));
+  const elevations = spawns.map(({ pos }) => pos[1]);
+  assert.ok(Math.max(...elevations) - Math.min(...elevations) > 3);
   for (const canvas of map.cv) {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     const alpha = (px, pz) => {
       const index = Math.floor((pz - map.minz) * 14) * canvas.width + Math.floor((px - map.minx) * 14);
       return pixels[index * 4 + 3];
     };
-    for (const { pos } of spawns) assert.ok(alpha(pos[0], pos[2]) > 0);
-    assert.ok(alpha(x + .5, z) > alpha(x, z));
-    assert.equal(alpha(x + 1, z), 0);
+    for (const { pos } of spawns) assert.ok(alpha(pos[0], pos[2]) > 0, `missing spawn at ${pos}`);
+    for (const { pos } of data.nodes) assert.ok(alpha(pos[0], pos[2]) > 0, `missing path at ${pos}`);
+    assert.ok(alpha(x + step / 2, z) > alpha(x, z));
+    assert.equal(alpha(x + step, z), 0);
   }
   dispose();
   assert.deepEqual(map.cv, [old, old]);
-});
+}

@@ -102,6 +102,39 @@ func TestExpandedSublevelRoutesPortalsAndSpawnSightlines(t *testing.T) {
 	}
 }
 
+func TestExpandedSublevelSpawnExits(t *testing.T) {
+	definition, ok := DefaultCatalog(Hotel()).Map("sublevel-07")
+	if !ok || len(definition.Spawns) != 16 {
+		t.Fatal("expected eight base spawns per team")
+	}
+	w := definition.World
+	var opening, reserve [2]int
+	for _, s := range definition.Spawns {
+		m := Motion{Pos: s.feet(), Ground: true}
+		forward := newAimFrame(s.Yaw, 0).forward
+		minSight := 12.
+		if s.Role == "reserve" {
+			minSight = 5
+			reserve[s.Team]++
+		} else {
+			opening[s.Team]++
+		}
+		if sight := w.Ray(m.combatEye(), forward, 20); sight < minSight {
+			t.Errorf("spawn %v faces an obstacle %.2fm away", s.Pos, sight)
+		}
+		// A clear sightline can still clip the cabinet with the player's body.
+		for range TickRate {
+			w.Move(&m, Input{Forward: 1, Yaw: s.Yaw})
+		}
+		if d := m.Pos.Sub(s.Pos).Dot(forward); d < 4 {
+			t.Errorf("spawn %v advanced only %.2fm in one second", s.Pos, d)
+		}
+	}
+	if opening != [2]int{6, 6} || reserve != [2]int{2, 2} {
+		t.Fatalf("unexpected deployment slots %v or covered reserves %v", opening, reserve)
+	}
+}
+
 func TestExpandedSublevelHostStartsTenDistinctPlayers(t *testing.T) {
 	h := NewHub(Hotel())
 	b, err := h.Join(Hello{Create: true, MapID: "sublevel-07", ModeID: "tdm"}, &testPeer{})
@@ -117,6 +150,9 @@ func TestExpandedSublevelHostStartsTenDistinctPlayers(t *testing.T) {
 		t.Fatal("host cannot start")
 	}
 	for _, a := range r.Players {
+		if d := r.Map.World.Ray(a.Motion.combatEye(), newAimFrame(a.Yaw, 0).forward, 20); d < 12 {
+			t.Errorf("initial deployment faces a wall after %.2fm at %v", d, a.Motion.Pos)
+		}
 		for _, other := range r.Players {
 			if a.ID == other.ID {
 				continue

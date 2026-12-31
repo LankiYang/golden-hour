@@ -1,3 +1,4 @@
+import { shaderTextures } from './scene-disposer.js';
 // Rig layout is part of the packed arm mesh. Slots 0/1 are wrist and palm,
 // 2–16 are three bones per digit, 17–19 are wrist, forearm and elbow.
 // All lengths below are in metres. Pose channels are authored in degrees.
@@ -139,6 +140,7 @@ if(armColor.g < .5) {
 
 function createArmMaterial(T, textures, uniforms) {
   const material = new T.MeshStandardMaterial({ normalMap: textures.seams.value });
+  material[shaderTextures] = Object.values(textures).map(uniform => uniform.value);
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, textures, uniforms);
     shader.vertexShader = jointShader + shader.vertexShader
@@ -301,12 +303,19 @@ function createHand(T, source, attributes, index, textures, side) {
   } };
 }
 
+// Both equipped weapons have their own arm poses, but the decoded arm
+// pack and immutable texture handles belong to the same training scene.
+const armTextures = new WeakMap();
 export function createViewArms(T, source) {
   const attributes = {};
   for (const [key, attr] of Object.entries(source.geometry.attributes))
     attributes[key] = new T.BufferAttribute(attr.data, attr.itemSize, attr.normalized);
   const index = new T.BufferAttribute(source.geometry.index, 1);
-  const textures = createTextures(T, source);
+  const lease = armTextures.get(source) ?? { textures: createTextures(T, source), refs: 0 };
+  armTextures.set(source, lease);
+  lease.refs++;
+  const { textures } = lease;
+  let disposed = false;
   const L = createHand(T, source, attributes, index, textures, -1);
   const R = createHand(T, source, attributes, index, textures, 1);
   const cfg = { shoulderL: new T.Vector3(-.215, -.335, .115), shoulderR: new T.Vector3(.215, -.335, .115),
@@ -317,7 +326,12 @@ export function createViewArms(T, source) {
     L.pose(this.clip.L, this.cfg, matrix, inverse);
     R.pose(this.clip.R, this.cfg, matrix, inverse);
   }, dispose() {
+    if (disposed) return;
+    disposed = true;
     L.dispose(); R.dispose();
-    for (const uniform of Object.values(textures)) uniform.value.dispose();
+    if (--lease.refs === 0) {
+      armTextures.delete(source);
+      for (const uniform of Object.values(textures)) uniform.value.dispose();
+    }
   } };
 }

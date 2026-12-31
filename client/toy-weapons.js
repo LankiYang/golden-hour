@@ -49,6 +49,14 @@ function campaignVideosOf(campaign) {
   return [{ bvid: campaign.bvid, aid: campaign.aid }];
 }
 
+// A failed cloud sync can leave the same signed-in identity intact. Conversely
+// the host can revoke a session without passing through "authorizing".
+function verificationOwner(account) {
+  if (!account.state.authenticated || account.state.status === "authorizing") return null;
+  if ("onlineIdentityKey" in account) return account.onlineIdentityKey;
+  return account.identityKey ?? account.state.uid ?? account;
+}
+
 // Grants come only from a fresh official SDK response in the current session.
 // Saved booleans, clicked links and cloud loadouts never grant weapon access.
 export class ToyWeaponAccess extends EventTarget {
@@ -58,39 +66,46 @@ export class ToyWeaponAccess extends EventTarget {
       ? Object.freeze({ status: "unlocked", unlocked: true, following: true, liked: true, coined: true, favorited: true, author: true, message: `本地开发模式已放行关注三连校验${TWO_STEP_COUNT_LABEL ? `（${TWO_STEP_COUNT_LABEL}仍需成长解锁）` : ""}。` })
       : Object.freeze({ status: "idle", unlocked: false, message: IDLE_MESSAGE });
     if (this._localDev) return;
-    let previous = account.state.status;
+    this.owner = verificationOwner(account);
     account.addEventListener("change", () => {
       const status = account.state.status;
-      if (status === "authorizing" && previous !== status) {
+      const owner = verificationOwner(account);
+      if (this.owner !== owner) {
+        this.owner = owner;
         this.generation++; this.request = null;
-        this.change({ status: "idle", unlocked: false, following: false, liked: false, coined: false, favorited: false, author: false, message: "正在切换 Toy 身份…" });
+        this.change({ status: "idle", unlocked: false, following: false, liked: false, coined: false, favorited: false, author: false,
+          message: status === "authorizing" ? "正在切换 Toy 身份…" : owner ? IDLE_MESSAGE : "请重新同步 B站身份后校验解锁条件。" });
       }
-      previous = status;
-      if (status === "ready" && this.state.status === "idle") void this.check();
+      if (owner && status === "ready" && this.state.status === "idle") void this.check();
     });
     if (account.state.status === "ready") void this.check();
   }
   change(patch) { this.state = Object.freeze({ ...this.state, ...patch }); this.dispatchEvent(new Event("change")); }
-  canUse(weapon) { return NO_SOCIAL_WEAPONS.has(weapon) || (SOCIAL_WEAPONS.has(weapon) && this.state.unlocked); }
+  canUse(weapon) {
+    return NO_SOCIAL_WEAPONS.has(weapon) || (SOCIAL_WEAPONS.has(weapon) && this.state.unlocked &&
+      (this._localDev || this.owner === verificationOwner(this.account)));
+  }
   check({ refresh = false } = {}) {
     if (this.request) return this.request;
     if (!refresh && !["idle", "login", "unavailable"].includes(this.state.status)) return Promise.resolve(this.state);
-    if (!this.account.state.authenticated || !this.account.sdk) {
+    if (!this.owner || this.owner !== verificationOwner(this.account) || !this.account.sdk) {
       this.change({ status: "login", unlocked: false, message: `请先在正式 B站 Toy 页面同步 B站身份，再校验解锁条件。${BASE_WEAPON_NOTE}可直接使用。` });
       return Promise.resolve(this.state);
     }
     const token = this.generation, sdk = this.account.sdk;
+    const current = () => token === this.generation && this.owner === verificationOwner(this.account);
     const targets = campaignVideosOf(this.campaign);
     this.change({ status: "checking", message: "正在通过 Toy 校验关注与视频三连状态…" });
     const operation = (async () => {
       try {
         const supported = await Promise.all([sdk.isSupport("getAuthorRelation"), sdk.isSupport("getVideoUserActions")]);
+        if (!current()) return this.state;
         if (supported.some(value => value !== true)) throw Error("unsupported");
         const [relation, videos] = await Promise.all([
           sdk.getAuthorRelation(),
           sdk.getVideoUserActions({ videos: targets.map(video => ({ bvid: video.bvid })) }),
         ]);
-        if (token !== this.generation) return this.state;
+        if (!current()) return this.state;
         if (relation?.status !== "ok" || typeof relation.data?.isFollowing !== "boolean") throw Error(relation?.status || "unavailable");
         const author = relation.data.isAuthor === true;
         const validItems = ["ok", "partial"].includes(videos?.status)
@@ -117,7 +132,7 @@ export class ToyWeaponAccess extends EventTarget {
               ? UNLOCKED_MESSAGE
               : "完成下方条件后，返回点击「重新校验」。仅打开页面不会解锁。" });
       } catch (error) {
-        if (token !== this.generation) return this.state;
+        if (!current()) return this.state;
         const status = String(error?.message || error?.type || "");
         this.change({ status: "unavailable", unlocked: false, message: status.includes("unsupported")
           ? `当前容器不支持互动状态校验，请在 B站 App 或桌面正式 Toy 页面重试。${BASE_WEAPON_NOTE}仍可使用。`

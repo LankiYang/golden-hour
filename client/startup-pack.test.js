@@ -21,6 +21,13 @@ test("shipped startup-pack.bin matches dist/game.js and decodes all pre-baked su
   const pack = await decodeStartupPack(ab, bundleHash);
   const partial = await decodeStartupPack(ab, bundleHash, { armsOnly: true });
   assert.deepEqual(partial.arms, pack.arms);
+  const noise = partial.arms.sleeve.noise.data;
+  assert.ok(pack.arms.sleeve.noise.data.buffer === ab, "full pack keeps its shared raw storage");
+  assert.equal(noise.buffer.byteLength, noise.byteLength, "the sleeve texture owns only its 16 KiB chunk");
+  for (const ref of [...Object.values(partial.arms.atlas), partial.arms.sleeve.weave]) {
+    if (ref.image._rawWebp)
+      assert.equal(ref.image.bytes.buffer.byteLength, ref.image.bytes.byteLength, "fallback retains only this WebP");
+  }
   for (const key of ["operators", "actorTextures", "weaponMats", "camos", "fx", "k9", "arGeo", "minimap"])
     assert.equal(partial[key], null, key);
   assert.equal(pack.operators.length, 2);
@@ -73,6 +80,28 @@ test("shipped startup-pack.bin matches dist/game.js and decodes all pre-baked su
     (data, itemSize, normalized) => ({ array: data, itemSize, normalized }),
   );
   assert.ok(geo.hasBox && geo.hasSphere && geo.index.array.length >= 95922);
+});
+
+test("arms-only raw chunks preserve typed offsets when the source buffer is released", async () => {
+  const header = new TextEncoder().encode(JSON.stringify({
+    schema: 1,
+    chunks: [{ encoding: "raw", offset: 0, byteLength: 8 }],
+    arms: { geometry: {
+      attributes: { joints: { chunk: 0, byteOffset: 1, type: "Uint16Array", length: 2, itemSize: 2 } },
+      index: { chunk: 0, byteOffset: 4, type: "Uint32Array", length: 1 },
+    } },
+  }));
+  const start = 8 + Math.ceil(header.length / 8) * 8;
+  const buffer = new ArrayBuffer(start + 8);
+  const view = new DataView(buffer);
+  view.setUint32(0, 0x50534847, true);
+  view.setUint32(4, header.length, true);
+  new Uint8Array(buffer, 8).set(header);
+  new Uint8Array(buffer, start).set([0, 1, 2, 3, 4, 5, 6, 7]);
+  const { arms } = await decodeStartupPack(buffer, null, { armsOnly: true });
+  structuredClone(buffer, { transfer: [buffer] });
+  assert.deepEqual(arms.geometry.attributes.joints.data, new Uint16Array([0x0201, 0x0403]));
+  assert.deepEqual(arms.geometry.index, new Uint32Array([0x07060504]));
 });
 
 test("grips.json includes complete pistol grips (including lazy grips + need()) and armoury.json includes m200 & rpk icons", () => {

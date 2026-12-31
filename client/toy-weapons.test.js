@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ToyAccount } from "./toy-account.js";
 import { ToyWeaponAccess, WEAPON_CAMPAIGN } from "./toy-weapons.js";
 
 function setup(flags = {}, { items = null, autoReady = false } = {}) {
@@ -67,6 +68,76 @@ test("account replacement revokes access immediately and discards the old in-fli
   account.state = { authenticated: false, status: "authorizing" }; account.dispatchEvent(new Event("change"));
   resolve({ status: "ok", data: { isFollowing: true, isAuthor: false } });
   await operation; assert.equal(access.canUse("smg"), false);
+});
+
+test("account verification during sync revokes grants on replacement or logout but preserves a transient sync failure", async () => {
+  for (const replacement of ["bob", null]) {
+    const { account: { sdk } } = setup();
+    let profile = "alice";
+    Object.assign(sdk, {
+      async isSupport(method) { return method !== "submitScore"; },
+      async getCloudStorage() { return {}; },
+      async getUserProfile() {
+        if (!profile) throw { type: "not_logged_in" };
+        if (profile instanceof Error) throw profile;
+        return { toyOpenId: profile, nickname: "QA" };
+      },
+    });
+    const account = new ToyAccount({ sdk, storage: null });
+    const access = new ToyWeaponAccess(account);
+    await account.authorize();
+    await access.check();
+    assert.equal(access.canUse("smg"), true);
+    await account.record("online", 1);
+    profile = Error("temporary failure");
+    await account.flush();
+    assert.equal(account.state.sync, "error");
+    assert.equal(account.onlineIdentityKey, "alice");
+    assert.equal(access.canUse("smg"), true);
+    profile = replacement;
+    await account.flush();
+    assert.equal(account.state.authenticated, false);
+    assert.equal(access.canUse("smg"), false);
+    assert.equal(access.canUse("ar"), true);
+    for (const key of ["unlocked", "author", "following", "liked", "coined", "favorited"])
+      assert.equal(access.state[key], false);
+  }
+});
+
+test("a direct owner replacement starts a fresh verification and late responses cannot restore old grants", async () => {
+  const { account, access, item, calls } = setup();
+  const change = uid => {
+    account.state = { status: uid ? "ready" : "error", authenticated: !!uid, uid };
+    account.dispatchEvent(new Event("change"));
+  };
+  change("alice");
+  await access.check();
+  assert.equal(access.canUse("smg"), true);
+  account.state = { ...account.state, status: "error", sync: "error" };
+  account.dispatchEvent(new Event("change"));
+  assert.equal(access.canUse("smg"), true);
+  change("alice");
+  assert.equal(calls.checks, 1);
+  let finish;
+  const read = account.sdk.getAuthorRelation;
+  account.sdk.getAuthorRelation = () => new Promise(resolve => { finish = resolve; });
+  const previous = access.check({ refresh: true });
+  await new Promise(resolve => setImmediate(resolve));
+  account.sdk.getAuthorRelation = read;
+  item.liked = false;
+  change("bob");
+  assert.equal(access.canUse("smg"), false);
+  await access.check();
+  assert.equal(calls.checks, 2);
+  assert.equal(access.state.status, "locked");
+  change(null);
+  change("alice"); // Even the same ID cannot revive a request from a prior login.
+  await access.check();
+  assert.equal(calls.checks, 3);
+  finish({ status: "ok", data: { isFollowing: false, isAuthor: true } });
+  await previous;
+  assert.equal(access.state.status, "locked");
+  assert.equal(access.canUse("smg"), false);
 });
 
 test("only the official creator flag enables the self-interaction exception", async () => {

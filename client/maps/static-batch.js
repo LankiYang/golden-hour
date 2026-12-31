@@ -125,7 +125,13 @@ export function trimStaticBatch(mesh, THREE, compact = false) {
 
   // A caller can keep the detached root for inspection. Do not let its hooks
   // retain the scratch index array and all per-block bounds after disposal.
-  function release() {
+  function release(event) {
+    // Context loss invalidates the GPU index copy, not these CPU bounds.
+    if (event.gpuOnly) {
+      finish();
+      uploaded = false;
+      return;
+    }
     g.removeEventListener('dispose', release);
     finish();
     if (mesh.onBeforeRender === draw) delete mesh.onBeforeRender;

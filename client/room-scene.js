@@ -24,41 +24,42 @@ export function queueSceneMount(engine, signal, prepare) {
 
 export function mapLoader(origin, pageURL) {
   const cache = new Map();
-  return (id, version, signal) => {
-    const key = id + "@" + version;
-    if (cache.has(key)) return cache.get(key);
+  return (id, version, signal, dataRevision, reload = false) => {
+    signal.throwIfAborted();
+    const key = [id, version, dataRevision].join("@");
+    if (!reload && cache.has(key)) return cache.get(key);
     const fetcher = (url, options) => fetch(url, {
-      ...options, signal: AbortSignal.any ? AbortSignal.any([signal, options.signal]) : options.signal,
+      ...options, cache: reload ? "reload" : options.cache,
+      signal: AbortSignal.any ? AbortSignal.any([signal, options.signal]) : options.signal,
     });
-    return loadMapData(origin, pageURL, id, version, fetcher).then(data => {
+    return loadMapData(origin, pageURL, id, version, fetcher, dataRevision).then(data => {
       signal.throwIfAborted();
-      if (cache.size >= 4) cache.delete(cache.keys().next().value);
+      if (!cache.has(key) && cache.size >= 4) cache.delete(cache.keys().next().value);
       cache.set(key, data);
       return data;
     });
   };
 }
 
-function resolveAdapters(catalog, room, data) {
+function resolveAdapters(catalog, room) {
   const map = catalog.maps.find(m => m.id === room.mapId && m.version === room.mapVersion && m.clientScene === room.clientScene);
   const mode = catalog.modes.find(m => m.id === room.modeId && m.clientAdapter === room.modeAdapter);
   if (!map || !mode || !map.modes.includes(mode.id)) return null;
-  if (data.clientScene !== map.clientScene || data.sceneAsset !== map.sceneAsset || data.sceneSHA256 !== map.sceneSHA256)
-    return null;
   const scene = mapSceneAdapter(map.clientScene), adapter = modeAdapter(mode.clientAdapter);
-  return scene && adapter ? { map, scene, adapter } : null;
+  return scene && adapter ? { map, mode, scene, adapter } : null;
 }
 
 // One scene owner per client. Repeated room broadcasts replace the roster,
 // never the pending mount, completion handler or scene-ready acknowledgement.
 export class RoomScene {
-  constructor({ engine, net, loading, getMap, catalog, onReady, onError }) {
-    Object.assign(this, { engine, net, loading, getMap, catalog, onReady, onError });
+  constructor({ engine, net, loading, getMap, catalog, preparePresentation, onReady, onError }) {
+    Object.assign(this, { engine, net, loading, getMap, catalog, preparePresentation, onReady, onError });
     this.content = new RoomContent();
     this.reset();
   }
   cancel() {
     this.content.reset();
+    this.refreshedCatalog = null;
     this.request = null;
     this.baseline();
   }
@@ -69,17 +70,66 @@ export class RoomScene {
     this.room = null;
     this.ready = false;
   }
-  baseline() {
+  baseline(awaitingRoom = null) {
+    this.awaitingRoom = awaitingRoom;
     this.latest = null;
     this.deployment = null;
   }
+  fail(request, error) {
+    if (this.request !== request) return;
+    this.reset();
+    this.onError(error);
+  }
+  async refreshForJoin(revision, signal) {
+    const catalog = await this.catalog({ force: true });
+    signal.throwIfAborted();
+    if (catalog.catalogRevision !== revision) throw Error("服务器地图与模式目录版本不匹配，请刷新大厅。");
+    this.refreshedCatalog = catalog;
+    return catalog;
+  }
+  async loadContent(room, signal) {
+    // The initial selection, room descriptors and map data share one refresh.
+    const refreshed = this.refreshedCatalog;
+    this.refreshedCatalog = null;
+    const expectedRevision = this.net?.config?.catalogRevision;
+    let staleMap;
+    for (const lastAttempt of refreshed ? [true] : [false, true]) {
+      signal.throwIfAborted();
+      const catalog = refreshed ?? await this.catalog({ force: lastAttempt });
+      signal.throwIfAborted();
+      if (expectedRevision !== undefined && catalog.catalogRevision !== expectedRevision) continue;
+      const adapters = resolveAdapters(catalog, room);
+      if (!adapters) continue;
+      const { map } = adapters;
+      // A legacy server can replace its scene without changing the map URL.
+      const reload = !!staleMap && staleMap.dataRevision === map.dataRevision;
+      let data;
+      try {
+        data = await this.getMap(map.id, map.version, signal, map.dataRevision, reload);
+      } catch (error) {
+        if (lastAttempt || error?.status !== 409) throw error;
+        continue;
+      }
+      signal.throwIfAborted();
+      if (data.clientScene === map.clientScene && data.sceneAsset === map.sceneAsset && data.sceneSHA256 === map.sceneSHA256)
+        return { data, adapters };
+      staleMap = map;
+    }
+    throw Error("房间地图、碰撞数据或模式版本不匹配，请刷新大厅。");
+  }
   update(room) {
+    this.awaitingRoom = null;
     const key = JSON.stringify([room.room, room.mapId, room.mapVersion, room.clientScene, room.modeId, room.modeAdapter]);
     if (this.content.key === key) {
       this.room = room;
       if (this.ready) {
-        this.engine.setRoom(room, undefined, modeAdapter(room.modeAdapter));
-        this.finish();
+        // A reused scene still prepares a new round. Its synchronous errors
+        // need the same cleanup as failures during the initial async mount.
+        const request = this.request;
+        try {
+          this.engine.setRoom(room, undefined, modeAdapter(room.modeAdapter));
+          this.sync();
+        } catch (error) { this.fail(request, error); }
       }
       return;
     }
@@ -88,15 +138,8 @@ export class RoomScene {
     const request = this.request = this.content.prepare(key, async signal => {
       signal.throwIfAborted();
       this.loading.update(10, "正在读取地图配置");
-      const data = await this.getMap(room.mapId, room.mapVersion, signal);
+      const { data, adapters } = await this.loadContent(room, signal);
       signal.throwIfAborted();
-      let adapters = resolveAdapters(await this.catalog(), room, data);
-      if (!adapters) {
-        signal.throwIfAborted();
-        adapters = resolveAdapters(await this.catalog({ force: true }), room, data);
-      }
-      signal.throwIfAborted();
-      if (!adapters) throw Error("房间地图、碰撞数据或模式版本不匹配，请刷新大厅。");
 
       await queueSceneMount(this.engine, signal, async () => {
         const context = { engine: this.engine, room: this.room, map: adapters.map, mapData: data, signal,
@@ -107,10 +150,26 @@ export class RoomScene {
         const cleanup = () => { while (disposers.length) disposeAdapter(disposers.pop()); };
         this.cleanup = cleanup;
         try {
+          // A full scene owner never installs either of the native layers.
+          // Keep the same content checks, cancellation and deployment gate.
+          if (this.engine.prepareScene) {
+            disposers.push(await this.engine.prepareScene({ ...context, mode: adapters.mode,
+              onPresented: () => {
+                if (signal.aborted || !this.ready) return;
+                this.finish();
+                this.onReady();
+              } }));
+            signal.throwIfAborted();
+            return;
+          }
           disposers.push(await adapters.scene.prepare(context));
           signal.throwIfAborted();
           disposers.push(await adapters.adapter.prepare(context));
           signal.throwIfAborted();
+          if (this.preparePresentation) {
+            disposers.push(await this.preparePresentation({ ...context, mode: adapters.adapter, scene: adapters.scene }));
+            signal.throwIfAborted();
+          }
         } catch (error) {
           if (this.cleanup === cleanup) this.cleanup = null;
           cleanup();
@@ -122,32 +181,34 @@ export class RoomScene {
       this.engine.setRoom(this.room, data, adapters.adapter, adapters.scene);
       this.ready = true;
       this.loading.update(96, "正在同步出生位置");
-      if (this.latest) {
-        const snapshot = this.latest;
-        this.latest = null;
-        this.engine.snapshot(snapshot);
-      }
-      this.finish();
+      this.sync();
       this.onReady();
     });
-    request.catch(error => {
-      if (this.request !== request) return;
-      this.reset();
-      this.onError(error);
-    });
+    request.catch(error => this.fail(request, error));
   }
   snapshot(snapshot) {
-    if (!this.ready) {
-      this.latest = snapshot;
-      return;
-    }
-    this.engine.snapshot(snapshot);
+    this.latest = snapshot;
+    return this.sync();
+  }
+  sync() {
+    // A datagram can beat the room following welcome or round-start. Never
+    // interpret it against the previous round's phase, roster or results.
+    if (!this.ready || this.awaitingRoom) return false;
+    const snapshot = this.latest;
+    this.latest = null;
+    // An old over packet can trail the reliable start. Starting the outro
+    // again would block every spawn frame until the deployment timeout.
+    if (snapshot?.phase === "over" && this.room.phase === "countdown") return false;
+    if (snapshot) this.engine.snapshot(snapshot);
     this.finish();
+    return true;
   }
   finish() {
     const { room, engine, net, loading } = this;
+    if (engine.waitingForFrame) return;
     if (room.deploying && room.phase === "countdown") {
-      if (!engine.roundStarted || engine.phase !== "countdown" || this.deployment?.round === room.round || !net.writer) return;
+      // setRoom can restore the phase before the first new spawn datagram.
+      if (!engine.roundStarted || engine.lastSnapshot?.phase !== "countdown" || this.deployment?.round === room.round || !net.writer) return;
       const token = this.deployment = { round: room.round };
       loading.present(() => {
         if (this.deployment !== token || !this.room?.deploying || this.room.round !== token.round) return;

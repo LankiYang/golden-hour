@@ -1,3 +1,6 @@
+import { installReportClock, releaseReportClock } from './report-clock.js';
+import { installReportTabs, focusReportPage } from './ui/report-tabs.js';
+
 // Layout is independent of the chosen combat controls and rendering budget.
 // A small desktop window needs the same reflow as an embedded mobile viewport.
 export function menuLayout({
@@ -77,7 +80,7 @@ export async function presentInitialMenu(mount, doc = document) {
 }
 
 // Keep the native pages, data and actions. Only their presentation changes.
-export function installMenuPages(menus, doc = document, trainingMap = () => null) {
+export function installMenuPages(menus, doc = document, trainingMap = () => null, reports) {
   const gunsmith = menus.pages.gunsmith;
   const actions = gunsmith?.querySelector('.gs-actions');
   if (actions) gunsmith.insertBefore(actions, gunsmith.querySelector('.legend'));
@@ -85,56 +88,24 @@ export function installMenuPages(menus, doc = document, trainingMap = () => null
   const editorActions = editor?.querySelector('.touch-layout-actions');
   if (editorActions) editor.append(editorActions);
 
+  installReportClock(menus);
   const buildEnd = menus.buildEnd;
   menus.buildEnd = function(...args) {
-    const result = buildEnd.apply(this, args);
-    const page = this.pages.end, columns = [...page.querySelectorAll('.e-cols > .e-col')];
-    const name = trainingMap();
-    const heading = name && page.querySelector('.e-k');
-    if (heading) heading.textContent = '单人训练 · ' + name;
-    const tabs = doc.createElement('nav');
-    tabs.className = 'report-tabs';
-    tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', '对局结算详情');
-    const labels = ['成长进度', '本局表现', '全场战绩'];
-    const available = columns.map((panel, index) => ({ panel, index }))
-      .filter(({ index }) => index !== 0 || !doc.body.classList.contains('coop-session'));
-    for (const { panel } of available) {
-      panel.setAttribute('role', 'tabpanel');
-      panel.tabIndex = 0;
-    }
-    const select = index => {
-      for (const { panel, index: other } of available) {
-        panel.toggleAttribute('data-report-active', other === index);
-        const button = tabs.querySelector(`[data-report="${other}"]`);
-        button.setAttribute('aria-selected', String(other === index));
-        button.tabIndex = other === index ? 0 : -1;
-      }
+    const page = this.pages.end;
+    releaseReportClock(page);
+    const fallback = values => {
+      const result = buildEnd.apply(this, values);
+      const name = trainingMap();
+      const heading = name && page.querySelector('.e-k');
+      if (heading) heading.textContent = '单人训练 · ' + name;
+      installReportTabs(page, { cooperative: doc.body.classList.contains('coop-session') });
+      return result;
     };
-    for (const { panel, index } of available) {
-      panel.id = `report-panel-${index}`;
-      panel.setAttribute('aria-labelledby', `report-tab-${index}`);
-      const button = doc.createElement('button');
-      button.type = 'button'; button.id = `report-tab-${index}`;
-      button.dataset.report = String(index); button.dataset.nav = '';
-      button.setAttribute('role', 'tab');
-      button.setAttribute('aria-controls', panel.id);
-      button.textContent = labels[index];
-      button.addEventListener('click', () => select(index));
-      tabs.append(button);
-    }
-    select(1);
-    tabs.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault(); event.stopPropagation();
-      const buttons = [...tabs.children], current = buttons.indexOf(doc.activeElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-        : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next].click(); buttons[next].focus({ preventScroll: true });
-    });
-    page.insertBefore(tabs, page.querySelector('.e-cols'));
-    return result;
+    return reports ? reports.show(this, args, fallback) : fallback(args);
   };
+  menus._router?.onVisibilityChange(() => {
+    if (menus.page === 'end') focusReportPage(menus.pages.end);
+  });
   if (!menus._router) {
     const go = menus.go;
     menus.go = function(name, ...args) {

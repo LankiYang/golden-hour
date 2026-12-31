@@ -2,9 +2,13 @@
 // materials, animation, ragdoll and hit-volume ownership from the game bundle.
 import { DEFAULT_PRIMARY_WEAPON, MODEL_WEAPONS, WEAPON_BY_ID, WEAPON_CATALOG } from './weapon-catalog.js';
 import { packedBuild, fetchAsset } from './packed-assets.js';
+import { createSceneDisposer } from './scene-disposer.js';
+import { m200ScopeState } from './m200-profile.js';
+export { m200ScopeState } from './m200-profile.js';
 import { installM200Handling, prepareM200Gun } from './m200-handling.js';
 import { configureRifleGrip } from './first-person-grip.js';
 import { weaponRig } from './weapon-rigs.js';
+import { observeMainRefresh } from './ui/menu-router.js';
 export { m200FactorySight, m200Sights } from './weapon-rigs.js';
 
 const models = new URL('../assets/models/', import.meta.url);
@@ -48,20 +52,6 @@ const smoothStep = (start, end, value) => {
   const k = Math.max(0, Math.min(1, (value - start) / (end - start)));
   return k * k * (3 - 2 * k);
 };
-
-export function m200ScopeState(adsK, active = true) {
-  const k = active && Number.isFinite(adsK) ? Math.max(0, Math.min(1, adsK)) : 0;
-  const portalOpen = smoothStep(.16, .64, k);
-  const scopeBlend = smoothStep(.68, .94, k);
-  return {
-    portalActive: k > .14,
-    veilOpacity: 1 - portalOpen * .94,
-    lensOpacity: .92 * (1 - portalOpen * .9),
-    scopeBlend,
-    scopeScale: .93 + .07 * scopeBlend,
-    hideRig: scopeBlend >= .985,
-  };
-}
 
 function attachM200OcularPortal(models, model, sight) {
   const opticGroup = model.getObjectByName('Optic');
@@ -221,19 +211,20 @@ function studioRefresh(ctx) {
   function flush(only) {
     for (const id of pending) {
       if (only && id !== only) continue;
+      // A failed native bake returns the old factory icon. Retry on the
+      // next menu refresh and keep that fallback available to the HUD.
+      const fallback = studio.flat.get(id);
       const icon = studio.icons(id);
-      if (!icon) continue;
+      if (!icon || icon === fallback) continue;
       studio.flat.set(id, icon);
       const tab = menus.pages?.gunsmith?.querySelector?.(`[data-w="${id}"] img`);
       if (tab) tab.src = icon.line;
       pending.delete(id);
     }
   }
-  const main = menus._refreshMain;
-  if (main) menus._refreshMain = function(...args) {
-    if (ctx.settings?.primary) flush(ctx.settings.primary);
-    return main.apply(this, args);
-  };
+  observeMainRefresh(menus, {
+    before() { if (ctx.settings?.primary) flush(ctx.settings.primary); },
+  });
   const render = menus._gsRender;
   if (render) menus._gsRender = function(...args) {
     flush();
@@ -257,11 +248,11 @@ function studioRefresh(ctx) {
         if (matches(key)) cache.delete(key);
       }
     }
-    delete studio.shaded[id];
+    // card() retries missing variants and uses shaded[id] only on failure.
     pending.add(id);
     if (menus.page === 'gunsmith') {
-      flush();
-      if (menus.gs?.w === id) menus._gsRender?.(false);
+      if (menus.gs?.w === id && render) menus._gsRender(false);
+      else flush(id);
     } else if (menus.page === 'main' && ctx.settings?.primary === id) {
       menus._refreshMain?.();
     }
@@ -459,10 +450,7 @@ function installRifle(models, { scene, scenes = [] }, spec) {
     }
     return model;
   }
-  if (boltAction) {
-    if (models.arsenal) installM200Handling(models);
-    installM200Scope(models, vm);
-  }
+  if (boltAction) installM200Scope(models, vm);
   function apply(gun, build = {}, isViewModel = false) {
     if (gun.root.name === spec.gunRootName) return gun;
     for (const child of [...gun.root.children]) {
@@ -554,15 +542,42 @@ function installBuilders({ vm, ctx }) {
 }
 
 function createModelLoader() {
-  const loader = Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
-    .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
-  return name => loader.then(async value => {
+  let loader;
+  return async (name, signal) => {
+    loader ??= Promise.all([import('./vendor/gltf-loader.js'), import('./vendor/meshopt-decoder.js')])
+      .then(([{GLTFLoader}, {MeshoptDecoder}]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
+    const value = await loader;
+    signal?.throwIfAborted();
     const url = new URL(name, models);
-    if (!packedBuild) return value.loadAsync(url.href);
-    const response = await fetchAsset(url);
+    if (!packedBuild && !signal) return value.loadAsync(url.href);
+    const response = await fetchAsset(url, { signal });
     if (!response.ok) throw Error('Model HTTP ' + response.status);
-    return value.parseAsync(await response.arrayBuffer(), models.href);
-  });
+    const data = await response.arrayBuffer();
+    signal?.throwIfAborted();
+    return value.parseAsync(data, models.href);
+  };
+}
+
+// Abort a stalled transfer and free its slot even if a decoder cannot be
+// interrupted. A late result must not replace the fallback on the active gun.
+async function loadLobbyModel(load, file) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve(load(file, controller.signal)).then(asset => {
+        if (controller.signal.aborted) createSceneDisposer(asset)();
+        return asset;
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new DOMException('武器模型加载超时', 'TimeoutError');
+          controller.abort(error);
+          reject(error);
+        }, 15000);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 // Three is registered as soon as the renderer script loads, well
@@ -570,10 +585,62 @@ function createModelLoader() {
 export function preloadDefaultWeapon(load = createModelLoader()) {
   const file = WEAPON_BY_ID[DEFAULT_PRIMARY_WEAPON].model?.file;
   if (!file) return load;
-  const pending = load(file);
+  const pending = loadLobbyModel(load, file);
   // installCombatModels handles the failure and keeps native geometry.
   pending.catch(() => {});
-  return name => name === file ? pending : load(name);
+  const cached = (name, signal) => name === file ? pending : load(name, signal);
+  cached.preloaded = file;
+  return cached;
+}
+
+// Call only after presentInitialMenu has revealed the configured UI. Two
+// frame callbacks allow a paint between them. Hidden tabs can suspend frames.
+export function afterLobbyPaint(win = globalThis) {
+  return new Promise(resolve => {
+    let frame;
+    const finish = () => {
+      win.cancelAnimationFrame(frame);
+      win.clearTimeout(watchdog);
+      resolve();
+    };
+    const watchdog = win.setTimeout(finish, 2500);
+    frame = win.requestAnimationFrame(() => { frame = win.requestAnimationFrame(finish); });
+  });
+}
+
+function lobbyModelJobs(models, install, preloaded, { afterLobby, mobile }) {
+  const { ctx, game, vm } = models;
+  const queue = new Map();
+  let open = false, active = 0;
+  function start(weapon) {
+    active++;
+    return install(weapon).finally(() => { active--; pump(); });
+  }
+  function pump() {
+    while (open && queue.size && active < (mobile ? 1 : 2)) {
+      const menus = ctx?.hud?.menus;
+      const preview = menus?.page === 'gunsmith' && menus.gs?.w;
+      const held = game?.state === 'playing' && vm?.id;
+      const id = [preview, held, ctx?.settings?.primary].find(id => queue.has(id)) ?? queue.keys().next().value;
+      const resolve = queue.get(id);
+      queue.delete(id);
+      resolve(start(WEAPON_BY_ID[id]));
+    }
+  }
+  const jobs = MODEL_WEAPONS.map(weapon => {
+    if (weapon.id === ctx?.settings?.primary || weapon.model.file === preloaded) return start(weapon);
+    return new Promise(resolve => queue.set(weapon.id, resolve));
+  });
+  function cancel() {
+    for (const [id, resolve] of queue) resolve([WEAPON_BY_ID[id].model.key ?? id, false]);
+    queue.clear();
+  }
+  afterLobby.then(shown => {
+    if (shown === false) return cancel();
+    open = true;
+    pump();
+  }, cancel);
+  return jobs;
 }
 
 const installations = new WeakMap();
@@ -581,17 +648,21 @@ export function installCombatModels(models, injected = {}) {
   const primary = models.ctx?.settings?.primary;
   const installed = installations.get(models);
   if (installed) return installed.get(primary);
+  // Room entry temporarily wraps startReload. Install the persistent bolt
+  // cycle first so a late GLB cannot bind it to one room's reload handler.
+  if (models.arsenal) installM200Handling(models);
   const builders = installBuilders(models);
   const load = injected.load ?? createModelLoader();
   installOpticUpdates(models.vm);
   const refresh = studioRefresh(models.ctx);
   const ready = models.readyWorldModels = new Set();
-  const warm = injected.schedule && scheduleWorldModels(models, injected.schedule);
-  const jobs = MODEL_WEAPONS.map(async weapon => {
+  const warm = injected.schedule && scheduleWorldModels(models, injected.schedule, injected.afterLobby);
+  async function install(weapon) {
     const { id, short, model } = weapon;
     const key = model.key ?? id;
     try {
-      const asset = await load(model.file);
+      const asset = injected.afterLobby && load.preloaded !== model.file
+        ? await loadLobbyModel(load, model.file) : await load(model.file);
       const spec = model.shell ? weaponRig(weapon) : null;
       const apply = spec ? installRifle(models, asset, spec) : installCarbine(models, asset.scene, id);
       const art = spec ? models.weaponArt(id) : null;
@@ -609,7 +680,10 @@ export function installCombatModels(models, injected = {}) {
       console.warn(short + '模型未载入，使用原有外观。', error);
       return [key, false];
     }
-  });
+  }
+  const jobs = injected.afterLobby
+    ? lobbyModelJobs(models, install, load.preloaded, injected)
+    : MODEL_WEAPONS.map(install);
   models.combatModels = Promise.all(jobs).then(results => ({ operator: true, ...Object.fromEntries(results) }));
   // The lobby only needs the selected primary. Other models can arrive later.
   const pending = new Map(MODEL_WEAPONS.map(({ id }, i) => [id, jobs[i]]));
@@ -620,16 +694,16 @@ export function installCombatModels(models, injected = {}) {
 
 // The native world builders memoize geometry on first use. Populate those
 // caches before first contact, without retaining a second set of scene nodes.
-export function scheduleWorldModels(models, schedule) {
+export function scheduleWorldModels(models, schedule, afterLobby) {
   const ctx = models.ctx.botCtx;
   const queue = new Set();
   let scheduled = false;
+  // Hosted matches keep the native game in 'loading' throughout live play.
+  // Dropped warmups are safe: worldGun still builds each weapon on demand.
+  const inMenu = () => models.game.state === 'menu';
   function next() {
     scheduled = false;
-    if (models.game.state === 'playing') {
-      queue.clear();
-      return;
-    }
+    if (!inMenu()) return queue.clear();
     const id = queue.values().next().value;
     queue.delete(id);
     try { ctx.worldGun(id); }
@@ -638,10 +712,21 @@ export function scheduleWorldModels(models, schedule) {
   }
   function enqueueNext() {
     scheduled = true;
-    schedule(next);
+    if (!afterLobby) return schedule(next);
+    // Even the lightweight native meshes can compete with the first paint.
+    // Subsequent warmups still use the host's one-model-per-frame schedule.
+    afterLobby.then(shown => {
+      if (shown === false) return queue.clear();
+      afterLobby = null;
+      if (!inMenu()) {
+        scheduled = false;
+        return queue.clear();
+      }
+      schedule(next);
+    }, () => queue.clear());
   }
   function enqueue(id) {
-    if (models.game.state === 'playing') return;
+    if (!inMenu()) return;
     queue.add(id);
     if (!scheduled) enqueueNext();
   }

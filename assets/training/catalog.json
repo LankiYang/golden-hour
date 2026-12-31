@@ -2,6 +2,7 @@
   "field": {
     "id": "cordon-field",
     "version": "1",
+    "modes": ["cordon", "cordon-relay"],
     "simulation": "field.bin"
   },
   "profiles": {

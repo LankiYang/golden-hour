@@ -130,7 +130,9 @@ try {
   await page.route(url => /^https?:$/.test(url.protocol) && url.origin !== base, route => route.abort());
   await page.addInitScript(configureGraphics);
   await page.addInitScript(observeTraining);
-  await page.goto(base);
+  // This suite inspects the original Engine's arsenal and timing. The
+  // independent training route has its own end-to-end suite.
+  await page.goto(base + '/?training=native');
   await waitForMenu(page, '#training-map', 150000);
   await page.locator('#pg-main [data-act=training]').click();
   for (const map of maps) await play(map);

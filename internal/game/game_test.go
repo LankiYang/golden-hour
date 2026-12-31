@@ -260,6 +260,7 @@ func TestKillProgressAcrossRoundsAndResume(t *testing.T) {
 	if view["round"] != firstRound || p.Kills != 2 {
 		t.Fatal("resume changed kill baseline or round identity")
 	}
+	h.Now = r.resultUntil
 	h.startRound(r)
 	if r.Round != firstRound+1 || p.Kills != 0 {
 		t.Fatal("rematch did not reset the counter under a new round identity")

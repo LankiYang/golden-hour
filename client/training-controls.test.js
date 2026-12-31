@@ -60,3 +60,33 @@ test('menu and viewer share the same pose for Go and authored spawns', async () 
   assert.deepEqual(mapCamera(map, [{ pos: { X: -13, Y: 0, Z: 35 }, yaw: -.372472 }]), camera);
   assert.throws(() => mapCamera(map, [{ pos: {} }]), /出生点/);
 });
+
+test('optical sensitivity follows the magnification including the return to 1× during cycling', () => {
+  const buffer = inputBuffer();
+  const pan = (ads, zoom) => {
+    buffer.look(100, -60);
+    const { yawDelta, pitchDelta } = buffer.read(ads, zoom);
+    return [yawDelta, pitchDelta];
+  };
+  const hip = pan(false);
+  for (const zoom of [1, 1.01, 2.34, 3, 4.65]) {
+    pan(true, zoom).forEach((angle, i) => assert.ok(Math.abs(angle * zoom - hip[i]) < 1e-10));
+  }
+  // Fixed-sensitivity iron sights retain their previous feel.
+  assert.ok(Math.abs(pan(true)[0] + .145) < 1e-10);
+});
+
+test('one swap per key or finger even across frame boundaries and a held press', () => {
+  const b = inputBuffer();
+  for (const [key, action] of [['Digit1', 'primary'], ['Digit2', 'secondary'], ['KeyQ', 'swap'], ['touch4', 'swap']]) {
+    b.press(key, action);
+    assert.equal(b.read(false).equip, action);
+    b.press(key, action);
+    assert.equal(b.read(false).equip, undefined);
+    b.release(key);
+    b.press(key, action);
+    b.release(key);
+    assert.equal(b.read(false).equip, action);
+    assert.equal(b.read(false).equip, undefined);
+  }
+});

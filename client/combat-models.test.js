@@ -4,8 +4,10 @@ import fs from 'node:fs/promises';
 import * as THREE from 'three';
 import { bindThree } from './three-runtime.js';
 import { Box3, Group, Vector3 } from 'three';
-import { installCombatModels, preloadDefaultWeapon, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
+import { afterLobbyPaint, installCombatModels, preloadDefaultWeapon, m200FactorySight, m200ScopeState, m200Sights } from './combat-models.js';
 import { MODEL_WEAPONS } from './weapon-catalog.js';
+import { Engine } from './engine.js';
+import { mountNativeRoom } from './native-room.js';
 import { bindNativeModels } from './native-runtime.js';
 import { weaponRig } from './weapon-rigs.js';
 
@@ -25,6 +27,209 @@ function catalogAsset(weapon) {
   const spec = weaponRig(weapon);
   return customAsset(spec.rootName, spec.variantScenes[0]);
 }
+
+test('lobby warmup allows a paint and clears the watchdog even when frames stall', async () => {
+  for (const hidden of [false, true]) {
+    const frames = new Set(), timers = new Set();
+    const win = {
+      requestAnimationFrame(fn) { frames.add(fn); return fn; },
+      cancelAnimationFrame(fn) { frames.delete(fn); },
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    };
+    const nextFrame = () => {
+      const [fn] = frames;
+      frames.delete(fn);
+      fn();
+    };
+    let open = false;
+    const ready = afterLobbyPaint(win).then(() => { open = true; });
+    if (hidden) [...timers][0]();
+    else {
+      nextFrame();
+      await Promise.resolve();
+      assert.equal(open, false);
+      nextFrame();
+    }
+    await ready;
+    assert.equal(frames.size, 0);
+    assert.equal(timers.size, 0);
+  }
+});
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function lobbyFixture(primary) {
+  const menus = { page: 'main', gs: {} };
+  const ctx = { settings: { primary }, hud: { menus } };
+  const GH = { G: { state: 'menu' }, debug: { ctx, vm: { ctx: { buildGun: id => ({ id }) }, guns: {} } } };
+  const models = bindNativeModels(GH);
+  return { GH, models, menus };
+}
+
+for (const mobile of [false, true]) test('lobby prioritizes the primary and rechecks selection at each free slot on ' +
+  (mobile ? 'mobile' : 'desktop'), async () => {
+  const { GH, models, menus } = lobbyFixture('vector');
+  const active = new Map(), requests = [];
+  const load = preloadDefaultWeapon(file => new Promise(resolve => {
+    const weapon = MODEL_WEAPONS.find(w => w.model.file === file);
+    requests.push(weapon.id);
+    active.set(weapon.id, () => {
+      active.delete(weapon.id);
+      resolve(catalogAsset(weapon));
+    });
+  }));
+  let reveal;
+  const afterLobby = new Promise(resolve => { reveal = resolve; });
+  const frames = [];
+  const selected = installCombatModels(models, { load, mobile, afterLobby, schedule: fn => frames.push(fn) });
+  assert.equal(installCombatModels(models), selected);
+  assert.deepEqual(requests, ['ar', 'vector']);
+  active.get('vector')();
+  assert.deepEqual(await selected, ['vector', true]);
+  assert.ok(GH.readyWorldModels.has('vector'));
+  active.get('ar')();
+  await tick();
+  assert.deepEqual(requests, ['ar', 'vector'], 'no optional weapon can compete with the first paint');
+  assert.equal(frames.length, 0, 'native weapon warmup must wait too');
+  reveal();
+  await tick();
+  assert.equal(frames.length, 1);
+  const limit = mobile ? 1 : 2;
+  assert.deepEqual([...active.keys()], mobile ? ['m200'] : ['m200', 'rpk']);
+  menus.page = 'gunsmith';
+  menus.gs.w = 'mk14';
+  active.get('m200')();
+  await tick();
+  assert.equal(requests.at(-1), 'mk14');
+  assert.equal(active.size, limit);
+  menus.page = 'pause';
+  models.ctx.settings.primary = 'acr';
+  GH.G.state = 'playing';
+  models.vm.id = 'scar';
+  active.get('mk14')();
+  await tick();
+  assert.equal(requests.at(-1), 'scar');
+  active.get('scar')();
+  await tick();
+  assert.equal(requests.at(-1), 'acr');
+  while (active.size) {
+    assert.ok(active.size <= limit);
+    active.values().next().value();
+    await tick();
+  }
+  assert.equal(requests.length, MODEL_WEAPONS.length);
+  assert.equal(new Set(requests).size, requests.length);
+  assert.ok(Object.values(await GH.combatModels).every(Boolean));
+  frames.shift()();
+  assert.equal(frames.length, 0, 'fast deployment stops any pending world mesh warmup');
+});
+
+test('a low-data native primary needs no model and a failed lobby cancels unstarted jobs', async () => {
+  for (const afterLobby of [Promise.resolve(false), Promise.reject(Error('menu failed'))]) {
+    const { GH, models } = lobbyFixture('smg');
+    let requested = 0;
+    const selected = installCombatModels(models, { afterLobby, load() { requested++; } });
+    assert.equal(selected, undefined);
+    const result = await GH.combatModels;
+    assert.ok(result.operator);
+    for (const weapon of MODEL_WEAPONS) assert.equal(result[weapon.model.key ?? weapon.id], false);
+    assert.equal(requested, 0);
+  }
+});
+
+test('deploying before lobby paint skips prewarming but keeps native and imported world guns available', async () => {
+  const { GH, models } = lobbyFixture('smg');
+  const frames = [], built = [];
+  models.ctx.botCtx = {
+    worldGun(id) {
+      built.push(id);
+      return { id, root: new Group(), anchors: { muzzle: new Vector3(), sight: new Vector3() } };
+    },
+  };
+  let reveal;
+  const afterLobby = new Promise(resolve => { reveal = resolve; });
+  installCombatModels(models, {
+    afterLobby, mobile: true, schedule: fn => frames.push(fn),
+    load: file => catalogAsset(MODEL_WEAPONS.find(w => w.model.file === file)),
+  });
+  GH.G.state = 'loading';
+  reveal();
+  assert.ok((await GH.combatModels).rpk);
+  assert.equal(frames.length, 0);
+  assert.deepEqual(built, []);
+  const native = ['ar', 'smg', 'shotgun', 'pistol'];
+  for (const id of native) assert.equal(models.ctx.botCtx.worldGun(id).id, id);
+  assert.equal(models.ctx.botCtx.worldGun('rpk').id, 'rpk');
+  assert.deepEqual(built, [...native, 'ar']);
+});
+
+test('a stalled primary releases the mobile slot and a late decoder cannot overwrite native art', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const warning = t.mock.method(console, 'warn', () => {});
+  const { GH, models } = lobbyFixture('scar');
+  const requests = [];
+  let late, signal, disposed = 0;
+  const selected = installCombatModels(models, {
+    mobile: true, afterLobby: Promise.resolve(),
+    load(file, cancel) {
+      const weapon = MODEL_WEAPONS.find(w => w.model.file === file);
+      requests.push(weapon.id);
+      if (weapon.id === 'scar') {
+        signal = cancel;
+        return new Promise(resolve => {
+          late = () => {
+            const asset = catalogAsset(weapon);
+            asset.scene.geometry = { dispose() { disposed++; } };
+            resolve(asset);
+          };
+        });
+      }
+      if (weapon.id === 'rpk') throw Error('missing GLB');
+      return catalogAsset(weapon);
+    },
+  });
+  await tick();
+  assert.deepEqual(requests, ['scar']);
+  t.mock.timers.tick(15000);
+  assert.deepEqual(await selected, ['scar', false]);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await GH.combatModels, {
+    operator: true, carbine: true, m200: true, rpk: false, acr: true, vector: true, scar: false, mk14: true,
+  });
+  late();
+  await tick();
+  assert.equal(disposed, 1);
+  assert.equal(warning.mock.callCount(), 2);
+  assert.equal(requests.length, MODEL_WEAPONS.length);
+  assert.equal(GH.readyWorldModels.has('scar'), false);
+  assert.deepEqual(models.vm.ctx.buildGun('scar'), { id: 'scar' });
+});
+
+test('the lobby fetches and decodes all shipped GLBs once through abortable requests', async t => {
+  const { self, createImageBitmap, fetch } = globalThis;
+  t.after(() => Object.assign(globalThis, { self, createImageBitmap }));
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  const files = [];
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input.url ?? input);
+    if (url.protocol === 'blob:') return fetch(input, options);
+    assert.equal(url.protocol, 'file:');
+    assert.equal(options.signal.aborted, false);
+    files.push(url.pathname.split('/').at(-1));
+    return new Response(await fs.readFile(url));
+  });
+  const { models, GH } = lobbyFixture('ar');
+  let reveal;
+  const afterLobby = new Promise(resolve => { reveal = resolve; });
+  const selected = installCombatModels(models, { load: preloadDefaultWeapon(), mobile: true, afterLobby });
+  assert.deepEqual(await selected, ['carbine', true]);
+  assert.deepEqual(files, ['hotel-carbine.glb']);
+  reveal();
+  assert.ok(Object.values(await GH.combatModels).every(Boolean));
+  assert.deepEqual(files, MODEL_WEAPONS.map(weapon => weapon.model.file));
+  assert.equal(GH.readyWorldModels.size, MODEL_WEAPONS.length - 1);
+});
 
 test('combat art loads the optional carbine, M200, RPK and Arsenal v2 weapon models', async () => {
   const requested = [];
@@ -263,6 +468,62 @@ test('M200 model uses native firing behavior with its own mesh and sight line', 
   assert.equal(gun.root.children.at(-1).name, 'M200 scene');
   assert.deepEqual(gun.anchors.muzzle.toArray(), [0, 0.04, -0.84]);
   assert.deepEqual(gun.anchors.sight.toArray(), [0, 0.1113, -0.13]);
+});
+
+test('a late M200 model preserves the bolt and queued reload across two room re-entries', async () => {
+  const player = { alive: true }, cues = [], sent = [];
+  const arsenal = {
+    reset(id) {
+      this.def = { id, mag: 5, adsTime: .4 };
+      this.slot = { def: this.def, ammo: 5, reserve: 20 };
+      this.state = 'ready';
+      this.ads = 0;
+    },
+    _fire() { this.sinceFire = 0; this.slot.ammo--; this._eject(); },
+    _eject() { cues.push('eject'); },
+    update(dt) { this.sinceFire += dt; },
+    startReload() { this.state = 'reload'; },
+  };
+  const ctx = {
+    arsenal, player, settings: { primary: 'ar' }, audio: { reload(_id, cue) { cues.push(cue); } },
+    match: { bots: [], k9: { clear() {} } }, hud: { show() {}, menus: { go() {} } }, combat: {},
+  };
+  const host = { debug: { ctx, arsenal, vm: { guns: {}, ctx: {} } } };
+  const models = bindNativeModels(host);
+  let finishM200;
+  await installCombatModels(models, { load(file) {
+    const weapon = MODEL_WEAPONS.find(w => w.model.file === file);
+    if (weapon.id === 'm200') return new Promise(resolve => { finishM200 = () => resolve(catalogAsset(weapon)); });
+    return catalogAsset(weapon);
+  } });
+  const runtime = { ctx, player, game: {}, input: { el: new EventTarget(), unlock() {} } };
+  const engine = new Engine({ writer: true, async send(command) { sent.push(command); } }, { runtime });
+  engine.phase = 'live';
+  for (let room = 1; room <= 3; room++) {
+    engine.nativeRoom = mountNativeRoom(engine, 'm200', 'online');
+    try {
+      if (room === 1) {
+        finishM200();
+        assert.equal((await host.combatModels).m200, true);
+      }
+      cues.length = sent.length = 0;
+      arsenal._fire(arsenal.slot, arsenal.def, 0);
+      arsenal.update(.3);
+      arsenal.startReload();
+      assert.equal(arsenal.state, 'ready', 'bolt still locked in room ' + room);
+      assert.equal(sent.length, 0);
+      arsenal.update(.94);
+      assert.deepEqual(cues, ['eject', 'pump_back', 'pump_fwd']);
+      assert.equal(sent.length, 0);
+      arsenal.update(.02);
+      assert.equal(arsenal.state, 'reload');
+      assert.deepEqual(sent, [{ type: 'reload', weapon: 'm200', nonce: room }]);
+      assert.equal(arsenal.slot.ammo, 4);
+    } finally {
+      engine.nativeRoom.dispose();
+      engine.reloadRequest = null;
+    }
+  }
 });
 
 test('a saved M200 primary is rebuilt with both arms after optional art loads', async () => {
@@ -514,12 +775,45 @@ test('late M200 replaces prebaked cards without visiting the studio and keeps th
   assert.equal(studio.cards.get('ar|saved'), 2);
   assert.equal(studio.flat.has('m200|saved'), false);
   assert.equal(studio.flat.get('m200'), fallback);
+  assert.equal(studio.shaded.m200, 1, 'card() still has a fallback if the new shaded bake fails');
   menus.page = 'main';
   menus._refreshMain();
   assert.equal(studio.flat.get('m200'), next);
 });
 
-test('world model warmup runs once per frame, skips placeholders and stops for live play', async () => {
+test('a failed tab icon bake retries on the next menu refresh and stops after success', async () => {
+  const old = { line: 'old' }, fresh = { line: 'fresh' }, tab = { src: old.line };
+  let attempts = 0;
+  const studio = {
+    items: new Map(), cards: new Map(), flat: new Map([['m200', old]]), shaded: {},
+    icons(id) {
+      if (id !== 'm200') return { line: id };
+      // The native studio returns the factory fallback when baking fails.
+      return ++attempts === 1 ? this.flat.get(id) : fresh;
+    },
+  };
+  const menus = {
+    studio, page: 'gunsmith', gs: { w: 'm200' }, _gsRender() {}, _refreshMain() {},
+    pages: { gunsmith: { querySelector: selector => selector === '[data-w="m200"] img' ? tab : null } },
+  };
+  const GH = { debug: { ctx: { hud: { menus }, settings: { primary: 'm200' } },
+    vm: { guns: {}, ctx: { buildGun() {} } } } };
+  installCombatModels(bindNativeModels(GH), { load: file => catalogAsset(MODEL_WEAPONS.find(w => w.model.file === file)) });
+  await GH.combatModels;
+  assert.equal(attempts, 1);
+  assert.equal(studio.flat.get('m200'), old);
+  assert.equal(tab.src, old.line);
+  menus.page = 'main';
+  menus._refreshMain();
+  assert.equal(studio.flat.get('m200'), fresh);
+  assert.equal(tab.src, fresh.line);
+  menus._refreshMain();
+  menus.page = 'gunsmith';
+  menus._gsRender(true);
+  assert.equal(attempts, 2);
+});
+
+test('world model warmup runs once per menu frame and drops pending jobs outside the menu', async () => {
   const { scheduleWorldModels } = await import('./combat-models.js');
   const frames = [], built = [];
   const gh = { G: { state: 'menu' }, debug: { ctx: { botCtx: { worldGun: id => built.push(id) } } } };
@@ -532,12 +826,15 @@ test('world model warmup runs once per frame, skips placeholders and stops for l
   }
   assert.ok(built.includes('smg'));
   assert.ok(!built.includes('m200'));
-  enqueue('m200'); enqueue('m200'); enqueue('rpk');
-  frames.shift()();
-  assert.equal(built.at(-1), 'm200');
-  gh.G.state = 'playing';
-  frames.shift()();
-  enqueue('acr');
-  assert.equal(frames.length, 0);
-  assert.ok(!built.includes('rpk'));
+  for (const state of ['loading', 'playing', 'paused', 'over']) {
+    gh.G.state = 'menu';
+    enqueue('m200'); enqueue('m200'); enqueue('rpk');
+    frames.shift()();
+    assert.equal(built.at(-1), 'm200');
+    gh.G.state = state;
+    frames.shift()();
+    enqueue('acr');
+    assert.equal(frames.length, 0, state);
+    assert.ok(!built.includes('rpk'), state);
+  }
 });

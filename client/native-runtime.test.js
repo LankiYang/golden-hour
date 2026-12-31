@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Engine } from './engine.js';
+import { installNativeProgress } from './native-progress.js';
 import { bindNativeRuntime, createNativeRuntime, waitForNativeHost } from './native-runtime.js';
+import { emptyProfile } from './progress-ledger.js';
+import { installWeaponChallenges } from './rpk-challenges.js';
 
 function host() {
   const camera = {}, prop = {}, scene = { children: [camera, prop] };
@@ -59,6 +62,23 @@ test('renderer owns native handles, publishes late model readiness and tracks sh
   assert.equal(source.readyWorldModels, ready);
 });
 
+test('the canvas provider is resolved after lobby installation and keeps the stage that granted each loan', () => {
+  const runtime = bindNativeRuntime(host());
+  assert.equal(runtime.borrowCanvas, undefined);
+  const returned = [];
+  runtime.models.borrowLobby = function () {
+    assert.equal(this, runtime.models);
+    return () => returned.push('first');
+  };
+  const release = runtime.borrowCanvas();
+  runtime.models.borrowLobby = () => () => returned.push('second');
+  release();
+  runtime.borrowCanvas()();
+  assert.deepEqual(returned, ['first', 'second']);
+  delete runtime.models.borrowLobby;
+  assert.equal(runtime.borrowCanvas, undefined);
+});
+
 test('independent runtimes never consult a global renderer or share player state', async () => {
   const first = host(), second = host();
   const runtime = bindNativeRuntime(first);
@@ -72,4 +92,44 @@ test('independent runtimes never consult a global renderer or share player state
   const offline = new Engine({});
   await assert.rejects(offline.enter(), /运行时/);
   assert.equal(offline.active, false);
+});
+
+test('progress and gunsmith share the late renderer bridge across account restores', t => {
+  for (const key of ['GHProgress', 'GHWeaponChallenges', 'GHRPKChallenges']) {
+    const previous = globalThis[key];
+    t.after(() => { if (previous === undefined) delete globalThis[key]; else globalThis[key] = previous; });
+  }
+  delete globalThis.GHProgress;
+  const runtime = bindNativeRuntime(host());
+  runtime.ctx.hud = { menus: {} };
+  const account = Object.assign(new EventTarget(), { state: { status: 'authorizing' }, isToy: true });
+  assert.throws(() => installNativeProgress({ runtime, account }), /缺少成长存档接入/);
+
+  let saved = emptyProfile();
+  const bridge = {
+    readProfile: () => structuredClone(saved),
+    writeProfile: value => { saved = structuredClone(value); },
+    readLoadout: () => ({ primary: 'ar', builds: {} }),
+  };
+  globalThis.GHProgress = bridge;
+  const progression = installNativeProgress({ runtime, account });
+  assert.equal(typeof bridge.persist, 'function');
+  delete globalThis.GHProgress;
+  const challenges = installWeaponChallenges({ runtime, account, progression });
+  assert.equal(challenges.canUseWeapon('acr'), false);
+  account.state = { status: 'ready', progress: { ...emptyProfile(), unlockedWeapons: ['acr'] } };
+  account.dispatchEvent(new Event('change'));
+  assert.equal(challenges.canUseWeapon('acr'), true);
+  assert.deepEqual(bridge.readProfile(), account.state.progress);
+});
+
+test('explicit bridge overrides bypass the injected host provider', () => {
+  let reads = 0;
+  const bridge = {};
+  const runtime = bindNativeRuntime(host(), { getProgressBridge() { reads++; return bridge; } });
+  assert.throws(() => installNativeProgress({ runtime, bridge: null }), /缺少成长存档接入/);
+  assert.throws(() => installWeaponChallenges({ runtime, bridge: null }), /缺少成长存档接入/);
+  assert.equal(reads, 0);
+  assert.equal(runtime.progressBridge, bridge);
+  assert.equal(reads, 1);
 });

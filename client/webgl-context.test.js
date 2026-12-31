@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
+import { DirectionalLight, Scene, Texture, WebGLRenderTarget } from "three";
 import { createWebGLContext, contextDiagnostics, installWebGLRecovery } from "./webgl-context.js";
 
 class Canvas extends EventTarget {
@@ -116,7 +117,7 @@ test("WebGL1 is not claimed as a usable fallback", () => {
   assert.equal(contextDiagnostics(new Canvas(() => null)), null);
 });
 
-function game(restoreEnvironment = async () => {}) {
+function game(restoreEnvironment = async () => {}, models) {
   const gl = context();
   const canvas = new Canvas(() => gl);
   createWebGLContext(canvas, "webgl2");
@@ -133,9 +134,50 @@ function game(restoreEnvironment = async () => {}) {
     },
   };
   const suspend = () => { input.fire = false; gh.G.state = "paused"; };
-  const recovery = installWebGLRecovery({ ...gh.debug, game: gh.G }, suspend);
+  const recovery = installWebGLRecovery({ ...gh.debug, game: gh.G, models }, suspend);
   return { gl, canvas, gh, input, recovery, resume: () => gh.debug.ctx.hud.menus.cb.onResume() };
 }
+
+test("native passes, lobby and world release old GPU handles before the restored context rebuilds", async () => {
+  const lobbyScene = new Scene();
+  const { gl, gh, canvas, recovery } = game(undefined, { lobbyScene });
+  const { gfx } = gh.debug;
+  gfx.scene = new Scene();
+  gfx.vmScene = new Scene();
+  const light = new DirectionalLight();
+  light.shadow.autoUpdate = false;
+  lobbyScene.add(light);
+  const released = [];
+  const record = name => released.push([name, gl.lost]);
+  const target = name => {
+    const rt = new WebGLRenderTarget(4, 4);
+    rt.addEventListener("dispose", () => record(name));
+    return rt;
+  };
+  gfx.composer = { passes: [{ dispose: () => record("pass") }], dispose: () => record("composer") };
+  const environment = target("environment");
+  gfx._environmentTargets = [environment, target("outside")];
+  gfx.scene.environment = gfx.vmScene.environment = environment.texture;
+  gfx.fx = { atlas: { rt: target("atlas"), ready: true } };
+  lobbyScene.background = new Texture({ close: () => record("closed") });
+  lobbyScene.background.addEventListener("dispose", () => record("backdrop"));
+  light.shadow.map = target("shadow");
+  light.shadow.mapPass = target("blur");
+  gfx._build = () => record(gfx.fx.atlas.ready ? "stale atlas" : "rebuild");
+  gl.lost = true;
+  emit(canvas, "webglcontextlost");
+  const expected = ["pass", "composer", "environment", "outside", "atlas", "backdrop", "shadow", "blur"];
+  assert.deepEqual(released.slice().sort(), expected.map(name => [name, true]).sort());
+  assert.equal(light.shadow.needsUpdate, true);
+  assert.equal(light.shadow.map, null);
+  assert.equal(light.shadow.mapPass, null);
+  gl.lost = false;
+  emit(canvas, "webglcontextrestored");
+  await setImmediate();
+  assert.deepEqual(released.slice(expected.length), [["rebuild", false]]);
+  assert.equal(contextDiagnostics(canvas).status, "restored");
+  recovery.dispose();
+});
 
 test("context loss pauses local play, blocks resume until restored, and never resumes fire automatically", async () => {
   let finish;

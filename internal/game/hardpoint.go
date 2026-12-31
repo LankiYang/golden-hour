@@ -259,7 +259,13 @@ func (hp *hardpoint) onDeploymentReady(elapsed float64) {
 func (hp *hardpoint) OnRoundStart(h *Hub, r *Room) {
 	hp.hills = hardpointHillsForMap(*r.Map)
 	hp.hillIndex = 0
-	hp.hillEndsAt = h.Now + hardpointHillDuration
+	// The initial three-second countdown is not playable hill time. Longer
+	// waits for scene presentation are accounted for by onDeploymentReady.
+	start := h.Now
+	if r.Phase == "countdown" {
+		start = math.Max(start, r.EndAt)
+	}
+	hp.hillEndsAt = start + hardpointHillDuration
 	hp.owner = -1
 	hp.contested = false
 	hp.counts = [2]int{}
@@ -397,6 +403,7 @@ func (hp *hardpoint) Snapshot(r *Room) Event {
 		state["nextIndex"] = nextIdx
 		state["nextName"] = next.Name
 		state["nextPos"] = next.Pos
+		state["nextRadius"] = next.Radius
 	}
 	return state
 }

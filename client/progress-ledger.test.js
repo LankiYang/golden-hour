@@ -20,7 +20,9 @@ test("concurrent devices merge growth, legacy baselines and latest loadouts with
   a.saveLoadout(build("smg"), 1000); b.saveLoadout(build("shotgun"), 2000);
   // Both built their writes against the same empty cloud. Reverse arrival order.
   const cloud = { ...b.writes(), ...a.writes() };
-  assert.equal(Object.keys(cloud).length, 6);
+  assert.equal(Object.keys(cloud).length, 8);
+  for (const device of ["device-A", "device-B"])
+    assert.deepEqual(JSON.parse(cloud[UNLOCKS_PREFIX + device]), { v: 1 });
   const c = open(store(), "device-C", cloud);
   assert.equal(c.total().xp, 600);
   assert.equal(c.total().kills, 7);
@@ -31,7 +33,7 @@ test("concurrent devices merge growth, legacy baselines and latest loadouts with
   assert.equal(restored.total().xp, 600, "the same old save must not be imported twice");
   assert.equal(restored.total().kills, 7);
   for (const [key, value] of Object.entries(cloud)) {
-    assert.ok([GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX].some(prefix => key.startsWith(prefix)));
+    assert.ok([GROWTH_PREFIX, LEGACY_PREFIX, LOADOUT_PREFIX, UNLOCKS_PREFIX].some(prefix => key.startsWith(prefix)));
     assert.ok(Buffer.byteLength(value) <= 1024);
   }
 });
@@ -241,6 +243,151 @@ test("pre-growth Era 0 veterans with gh_kills_v1_* (even after a later device wr
   const writes = ledger.writes();
   assert.ok(writes[UNLOCKS_PREFIX + "current"]);
   assert.ok(writes[LEGACY_PREFIX + "current"]);
+  const migrated = open(store(), "phone", { ...cloud, ...writes });
+  assert.deepEqual(migrated.snapshot(), restored);
+  assert.equal(migrated.archiveRecoveredUnlocks(), false);
+  assert.deepEqual(migrated.writes(), {});
+});
+
+test("a partial first upload of modern kills cannot grant or archive veteran attachments", () => {
+  for (const confirmed of ["kills only", "kills and unlocks", "stale growth"]) {
+    const storage = store(), first = open(storage, "pc");
+    first.record(progress(0, 1));
+    const expected = first.snapshot();
+    const cloud = { gh_kills_v1_pc: JSON.stringify({ online: 1, training: 0 }) };
+    if (confirmed === "kills and unlocks") cloud[UNLOCKS_PREFIX + "pc"] = first.writes()[UNLOCKS_PREFIX + "pc"];
+    if (confirmed === "stale growth") cloud[GROWTH_PREFIX + "pc"] = JSON.stringify({ v: 1, p: emptyProfile() });
+    first.mergeCloud(cloud);
+    for (const ledger of [first, open(storage, "pc", cloud)]) {
+      assert.deepEqual(ledger.snapshot(), expected, confirmed);
+      assert.equal(ledger.archiveRecoveredUnlocks(), false);
+      assert.equal(ledger.writes()[LEGACY_PREFIX + "pc"], undefined);
+      ledger.mergeCloud(cloud);
+      assert.deepEqual(ledger.snapshot(), expected, confirmed);
+    }
+    const retry = open(storage, "pc", cloud);
+    const completed = { ...cloud, ...retry.writes() };
+    assert.deepEqual(JSON.parse(completed[UNLOCKS_PREFIX + "pc"]), { v: 1 });
+    const other = open(store(), "phone", completed);
+    assert.deepEqual(other.snapshot(), expected);
+    assert.equal(other.archiveRecoveredUnlocks(), false);
+    assert.deepEqual(other.writes(), {});
+  }
+});
+
+test("memory-only pending growth also identifies a modern partial upload on reauthorization", () => {
+  const ledger = open(null, "pc");
+  ledger.record(progress(0, 1));
+  const data = { gh_kills_v1_pc: JSON.stringify({ online: 0, training: 1 }) };
+  ledger.open({ identity: "player", component: "pc", data });
+  assert.deepEqual(ledger.snapshot(), progress(0, 1));
+  assert.equal(ledger.archiveRecoveredUnlocks(), false);
+  assert.deepEqual(Object.keys(ledger.writes()), [GROWTH_PREFIX + "pc", UNLOCKS_PREFIX + "pc"]);
+});
+
+test("an existing unlock manifest excludes incomplete leaderboard writes on other devices but keeps explicit veteran profiles", () => {
+  const cloud = {
+    gh_kills_v1_pc: JSON.stringify({ online: 0, training: 3 }),
+    [UNLOCKS_PREFIX + "phone"]: '{"v":1}',
+  };
+  const fresh = open(store(), "reader", cloud);
+  assert.deepEqual(fresh.snapshot(), emptyProfile());
+  assert.equal(fresh.archiveRecoveredUnlocks(), false);
+  assert.deepEqual(fresh.writes(), {});
+  for (const flag of [true, undefined]) {
+    const old = { ...progress(100, 1), allAttachmentsUnlocked: flag };
+    const migrated = open(store(), "reader", { ...cloud, [GROWTH_PREFIX + "old"]: JSON.stringify({ v: 1, p: old }) });
+    assert.equal(migrated.snapshot().allAttachmentsUnlocked, true);
+    assert.deepEqual(migrated.writes(), {});
+  }
+});
+
+test("an unmarked kill-only save or pre-growth surplus still migrates exactly once", () => {
+  for (const growth of [{}, { [GROWTH_PREFIX + "pc"]: JSON.stringify({ v: 1, p: progress(100, 1) }) }]) {
+    const cloud = { ...growth, gh_kills_v1_pc: JSON.stringify({ online: 1, training: 1 }) };
+    const ledger = open(store(), "pc", cloud);
+    assert.equal(ledger.snapshot().allAttachmentsUnlocked, true);
+    assert.equal(ledger.archiveRecoveredUnlocks(), true);
+    const restored = open(store(), "reader", { ...cloud, ...ledger.writes() });
+    assert.deepEqual(restored.snapshot(), ledger.snapshot());
+    assert.equal(restored.archiveRecoveredUnlocks(), false);
+    assert.deepEqual(restored.writes(), {});
+  }
+});
+
+test("a real veteran's first edit preserves the entitlement even before the archive callback runs", () => {
+  const storage = store(), data = { gh_kills_v1_old: JSON.stringify({ online: 2, training: 0 }) };
+  const original = open(storage, "pc", data);
+  original.record(progress(0, 1));
+  const expected = original.snapshot();
+  assert.equal(expected.allAttachmentsUnlocked, true);
+  const resumed = open(storage, "pc", data);
+  assert.deepEqual(resumed.snapshot(), expected);
+  const other = open(store(), "phone", { ...data, ...resumed.writes() });
+  assert.deepEqual(other.snapshot(), expected);
+  assert.deepEqual(other.writes(), {});
+});
+
+// Before the unlock manifest, a pending snapshot held only counters and the
+// selected build. The old AR optic required 8 kills, including 4 while aiming.
+function oldRifle(kills = 0) {
+  return { xp: 0, matches: 0, wins: 0, kills, allAttachmentsUnlocked: false,
+    weapons: { ar: { kills, headshots: 0, adsKills: kills / 2 } } };
+}
+const oldComponent = kills => JSON.stringify({ v: 1, p: oldRifle(kills) });
+
+test("old pending PC mastery combines with the phone's cloud kills once before migration", () => {
+  for (const priorPC of [{}, { [GROWTH_PREFIX + "pc"]: oldComponent(2) },
+    { gh_kills_v1_pc: JSON.stringify({ online: 4, training: 0 }) }]) {
+    const disk = store(), cloud = { [GROWTH_PREFIX + "phone"]: oldComponent(4), ...priorPC };
+    disk.setItem("gh_growth_pending_v1_player_pc", JSON.stringify({
+      v: 1, own: oldRifle(4), legacy: oldRifle(), preferences: null,
+    }));
+    const pc = open(disk, "pc", cloud), saved = pc.snapshot();
+    assert.equal(saved.kills, 8);
+    assert.equal(saved.weapons.ar.adsKills, 4);
+    assert.equal(saved.allAttachmentsUnlocked, false);
+    assert.deepEqual(saved.unlockedAttachments, { ar: ["irons"] });
+    assert.equal(JSON.parse(pc.writes()[GROWTH_PREFIX + "pc"]).p.kills, 4);
+    const uploaded = { ...cloud, ...pc.writes() };
+    for (const next of [open(disk, "pc", cloud), open(store(), "tablet", uploaded)]) {
+      assert.deepEqual(next.snapshot(), saved);
+      assert.equal(next.archiveRecoveredUnlocks(), false);
+    }
+    assert.deepEqual(open(store(), "reader", uploaded).writes(), {});
+  }
+});
+
+test("old migration takes the maximum for duplicated components and never uses later kills", () => {
+  for (const legacy of [false, true]) {
+    const disk = store(), cloud = { [legacy ? LEGACY_PREFIX + "phone" : GROWTH_PREFIX + "pc"]: oldComponent(4) };
+    disk.setItem("gh_growth_pending_v1_player_pc", JSON.stringify({
+      v: 1, own: oldRifle(legacy ? 0 : 4), legacy: oldRifle(legacy ? 4 : 0), preferences: null,
+    }));
+    const pc = open(disk, "pc", cloud);
+    assert.equal(pc.snapshot().kills, 4);
+    assert.deepEqual(pc.snapshot().unlockedAttachments, {});
+    pc.record(oldRifle(4));
+    pc.mergeCloud(cloud);
+    assert.equal(pc.snapshot().kills, 8);
+    assert.deepEqual(pc.snapshot().unlockedAttachments, {});
+    const restored = open(store(), "tablet", { ...cloud, ...pc.writes() });
+    assert.deepEqual(restored.snapshot(), pc.snapshot());
+  }
+});
+
+test("a modern pending record or a cloud migration marker excludes the historical mixed-device threshold", () => {
+  for (const marker of ["local", "cloud", "modern format"]) {
+    const disk = store(), cloud = { [GROWTH_PREFIX + "phone"]: oldComponent(4) };
+    const pending = { v: 1, own: oldRifle(4), legacy: oldRifle(), preferences: null };
+    if (marker === "cloud") cloud[UNLOCKS_PREFIX + "phone"] = '{"v":1}';
+    if (marker === "local") pending.manifestKnown = true;
+    if (marker === "modern format") pending.unlocks = { unlockedWeapons: [], unlockedAttachments: {} };
+    disk.setItem("gh_growth_pending_v1_player_pc", JSON.stringify(pending));
+    const pc = open(disk, "pc", cloud);
+    assert.equal(pc.snapshot().kills, 8);
+    assert.deepEqual(pc.snapshot().unlockedAttachments, {}, marker);
+  }
 });
 
 test("explicit unlocks merge monotonically across concurrent devices and never shrink", () => {
@@ -263,4 +410,47 @@ test("brand-new accounts start with zero recovered unlocks and empty writes", ()
   assert.deepEqual(fresh.total().unlockedAttachments, {});
   assert.equal(fresh.archiveRecoveredUnlocks(), false);
   assert.deepEqual(fresh.writes(), {});
+});
+
+test("reauthorization retains unsent growth only for its original account and device when persistence is blocked", () => {
+  for (const denied of [null, { getItem() { throw Error("denied"); }, setItem() { throw Error("denied"); } }]) {
+    const ledger = open(denied, "one", {}, "A");
+    ledger.record(progress(700, 2));
+    ledger.saveLoadout(build("smg"), 1000);
+    ledger.recordUnlocks({ unlockedWeapons: ["smg"] });
+    const expected = ledger.writes();
+    assert.ok(expected["gh_growth_v1_one"]);
+    for (const [identity, component] of [["B", "one"], ["A", "two"], [null, "one"]]) {
+      ledger.reset();
+      ledger.open({ identity, component, data: {} });
+      assert.equal(ledger.snapshot().xp, 0);
+      assert.equal(ledger.preferences, null);
+      assert.deepEqual(ledger.writes(), {});
+    }
+    ledger.open({ identity: "A", component: "one", data: {} });
+    assert.equal(ledger.snapshot().xp, 700);
+    assert.equal(ledger.snapshot().kills, 2);
+    assert.equal(ledger.preferences.value.primary, "smg");
+    assert.deepEqual(ledger.writes(), expected);
+    ledger.open({ identity: "A", component: "one", data: expected });
+    assert.equal(ledger.snapshot().xp, 700);
+    assert.equal(ledger.pending(), false);
+  }
+});
+
+test("a failed device write merges with the last local save and recovers without adding the same XP twice", () => {
+  const disk = store(), ledger = open(disk, "recover");
+  ledger.record(progress(100, 1));
+  const set = disk.setItem;
+  disk.setItem = () => { throw Error("full"); };
+  ledger.record(progress(200, 2));
+  assert.match(ledger.warning, /本地存储不可用/);
+  disk.setItem = set;
+  ledger.open({ identity: "player", component: "recover", data: {} });
+  assert.equal(ledger.snapshot().xp, 300);
+  assert.equal(open(disk, "recover").snapshot().xp, 300);
+  const cloud = ledger.writes();
+  ledger.open({ identity: "player", component: "recover", data: cloud });
+  assert.equal(ledger.pending(), false);
+  assert.equal(ledger.snapshot().kills, 3);
 });

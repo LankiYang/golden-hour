@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { downloadSceneBuffer, readSceneBuffer } from './maps/scene-download.js';
 
 function response(chunks) {
@@ -16,6 +21,69 @@ test('scene progress uses decoded manifest size and preserves downloaded bytes',
     (loaded, total) => progress.push([loaded, total]));
   assert.deepEqual([...new Uint8Array(buffer)], [1, 2, 3, 4, 5]);
   assert.deepEqual(progress, [[2, 5], [5, 5]]);
+});
+
+test('unpacked fetchers retain ownership even when they emit the same full buffer twice', async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const body = new ReadableStream({ start(c) {
+    c.enqueue(bytes);
+    c.enqueue(bytes);
+    c.enqueue(bytes.subarray(1));
+    c.close();
+  } });
+  const data = await readSceneBuffer(new Response(body), 8);
+  assert.deepEqual([...new Uint8Array(data)], [1, 2, 3, 1, 2, 3, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// Apply the same table substitution as the packager to just the two reader
+// modules. Observe one local stream without patching any browser prototypes.
+async function packedScene(t) {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'packed-scene-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = name => pathToFileURL(join(dir, name));
+  await mkdir(file('client/maps'), { recursive: true });
+  await writeFile(file('package.json'), '{"type":"module"}');
+  const source = await readFile(new URL('./packed-assets.js', import.meta.url), 'utf8');
+  await writeFile(file('client/packed-assets.js'), source.replace('/* toy-assets */ {}', '{"scene.glb":"scene.bin"}'));
+  await copyFile(new URL('./maps/scene-download.js', import.meta.url), file('client/maps/scene-download.js'));
+  const { fetchAsset } = await import(file('client/packed-assets.js'));
+  const { readSceneBuffer: read } = await import(file('client/maps/scene-download.js'));
+  const bytes = Uint8Array.from({ length: 128 * 1024 + 13 }, (_, i) => i % 251);
+  const open = () => fetchAsset(file('scene.glb'), {}, url => {
+    assert.equal(url.href, file('scene.bin').href);
+    return new Response(gzipSync(bytes));
+  });
+  return { bytes, open, read };
+}
+
+test('packed scene releases each private gzip output after copying, preserving progress and cloned responses', async t => {
+  const { bytes, open, read } = await packedScene(t);
+  const res = await open();
+  const chunks = [], acquire = res.body.getReader.bind(res.body);
+  t.mock.method(res.body, 'getReader', () => {
+    const reader = acquire(), next = reader.read.bind(reader);
+    t.mock.method(reader, 'read', async () => {
+      const item = await next();
+      if (!item.done) chunks.push({ view: item.value, size: item.value.byteLength });
+      return item;
+    });
+    return reader;
+  });
+  let loaded = 0;
+  const data = await read(res, bytes.length, undefined, (n, total) => {
+    const { view, size } = chunks.at(-1);
+    loaded += size;
+    assert.equal(n, loaded);
+    assert.equal(total, bytes.length);
+    assert.equal(view.byteLength, typeof ArrayBuffer.prototype.transfer === 'function' ? 0 : size);
+  });
+  assert.equal(loaded, bytes.length);
+  assert.equal(new Set(chunks.map(c => c.view.buffer)).size, chunks.length);
+  assert.deepEqual(new Uint8Array(data), bytes);
+  const original = await open(), copy = original.clone();
+  assert.deepEqual(new Uint8Array(await read(original, bytes.length)), bytes);
+  assert.deepEqual(new Uint8Array(await copy.arrayBuffer()), bytes);
 });
 
 test('partial and oversized models are rejected before parsing', async () => {

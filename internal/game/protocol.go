@@ -1,6 +1,7 @@
 package game
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"sort"
@@ -9,6 +10,43 @@ import (
 const SnapshotHeader = 24
 const SnapshotPlayer = 64
 const snapshotZombie = 14
+
+// Encode each negotiated representation once per view, even in mixed rooms.
+type snapshotBatch struct {
+	base, withAcks, compact []byte
+}
+
+func (b *snapshotBatch) packet(r *Room, p *Player) []byte {
+	packet := b.base
+	if p.shotAcks {
+		if b.withAcks == nil {
+			b.withAcks = snapshotWithShotAcks(r, b.base)
+		}
+		packet = b.withAcks
+		if p.compactSnapshots {
+			if b.compact == nil {
+				b.compact = compactSnapshot(b.withAcks)
+			}
+			packet = b.compact
+		}
+	}
+	return snapshotForWeaponProtocol(packet, p.WeaponProtocol)
+}
+
+// Waiting seats need heartbeats for the snapshot watchdog. Older clients
+// start the outro from either the reliable room message or the phase byte.
+// Project the uncompressed frame before adding acks or encoding it.
+func waitingSnapshot(base []byte) []byte {
+	view := bytes.Clone(base)
+	view[12] = 0       // lobby
+	clear(view[14:22]) // team scores and remaining time
+	view[22] = 0xff    // no winner
+	for i := 0; i < int(view[13]); i++ {
+		off := SnapshotHeader + i*SnapshotPlayer
+		clear(view[off+46 : off+52]) // kills, deaths and score
+	}
+	return view
+}
 
 // Kind 4 appends one shot acknowledgement per player in snapshot order.
 // Legacy peers keep receiving the exact original kind 2 bytes.
@@ -101,7 +139,11 @@ func (h *Hub) snapshot(r *Room) []byte {
 		u16(off+48, p.Deaths)
 		u16(off+50, p.Score)
 		u16(off+52, int(math.Max(0, p.RespawnAt-h.Now)*1000))
-		u16(off+54, int(math.Max(0, p.ReloadAt-h.Now)*1000))
+		// Zero means the ammo transfer has committed. Do not round down
+		// a still-active timer into a premature fireable snapshot.
+		if p.ReloadAt > 0 {
+			u16(off+54, max(1, int((p.ReloadAt-h.Now)*1000)))
+		}
 		b[off+56] = byte(p.Team)
 		if p.Alive {
 			b[off+57] |= 1

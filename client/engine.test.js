@@ -1,9 +1,11 @@
 import { syncActionClip } from "./native-room.js";
 import { actionsFor } from "./action-policy.js";
 import { test } from "node:test";
+import { getEventListeners } from "node:events";
 import assert from "node:assert/strict";
 import { hotelScene } from "./maps/hotel-scene.js";
 import { Engine } from "./engine.js";
+import { OnlineKills } from "./online-kills.js";
 import { bindNativeRuntime } from "./native-runtime.js";
 import { STEP, SPRINT, CROUCH, SLIDE, JUMP } from "./simulation.js";
 import { World } from './simulation.js';
@@ -191,7 +193,7 @@ test('online traces stop at cover and never predict damage or hit markers', () =
   enemy.pos.z = -3; calls.length = 0;
   engine.shotFeedback(player, origin, dir, origin, 140);
   assert.equal(calls.length, 1, 'do not put wall effects behind a visible actor');
-  assert.equal(calls[0][1].z, -2.7);
+  assert.ok(Math.abs(calls[0][1].z - (-3 + Math.sqrt(.19 ** 2 - .01 ** 2))) < 1e-9);
 });
 
 test('authoritative damage restores native flesh/body feedback and keeps confirmations local to the shooter', () => {
@@ -306,6 +308,179 @@ test("delayed results wait for the reliable settlement without extending slow mo
   assert.equal(calls.some(c => c[0] === "report"), false);
   engine.finishRound(1, { xp: 10 });
   assert.equal(calls.filter(c => c[0] === "report").length, 1);
+});
+
+const privateWelcome = { type: "welcome", room: "A", id: 1, mapId: "arena", modeId: "tdm" };
+const privateRoom = (phase, round = 3) => ({
+  type: "room", room: "A", mapId: "arena", modeId: "tdm", round, phase,
+  winner: phase === "over" ? 0 : -1, players: [{ id: 1, team: 0, connected: true }],
+});
+const privateStats = { shots: 8, hits: 3, head: 1 };
+const privateEnd = { type: "round-end", round: 3, progressRound: 3, winner: 0, shotStats: privateStats };
+
+test("native reports use the first private end for this seat and retain the local player's counters", () => {
+  const { engine, p, elapse } = endingFixture();
+  p.stats = Object.freeze({ shots: 31, hits: 0, head: 0 });
+  assert.equal(engine.roundStats, true);
+  engine.event(privateWelcome);
+  engine.event(privateRoom("live"));
+  const stats = { ...privateStats };
+  engine.event({ ...privateEnd, shotStats: stats });
+  stats.shots = 15;
+  engine.event({ ...privateEnd, shotStats: stats });
+  engine.event({ type: "round-start", round: 3 });
+  engine.event({ type: "round-start", round: 9, room: "B" });
+  assert.equal(engine.ending.shotStats, null);
+  engine.event(privateRoom("over"));
+  engine.finishRound(0);
+  elapse();
+  const first = engine.ending;
+  assert.deepEqual(first.shotStats, privateStats);
+  assert.deepEqual(p.stats, { shots: 31, hits: 0, head: 0 });
+  engine.event({ type: "round-start", round: 4 });
+  assert.equal(first.shotStats, null);
+  engine.event(privateRoom("live", 4));
+  engine.event(privateEnd);
+  assert.equal(engine.ending, null, "a late end cannot close the rematch");
+  engine.event(privateRoom("over", 4));
+  engine.finishRound(0);
+  assert.equal(engine.ending.shotStats, null);
+});
+
+test("defusal reports only the final combat round's cumulative private counts", () => {
+  const { engine, elapse } = endingFixture();
+  const modeId = "defusal", progressRound = 3;
+  const roster = (phase, round, matchFinished = false) => ({
+    ...privateRoom(phase, round), modeId, progressRound, modeState: { matchFinished },
+  });
+  engine.event({ ...privateWelcome, modeId });
+  engine.event(roster("live", 3));
+  engine.event(roster("over", 3));
+  engine.event({ type: "round-start", round: 4, progressRound });
+  engine.event(roster("live", 4));
+  engine.event(privateEnd);
+  assert.equal(engine.ending, null);
+  engine.roundStarted = true;
+  engine.event({ ...privateEnd, round: 4 });
+  engine.event(roster("over", 4, true));
+  engine.finishRound(0);
+  elapse();
+  assert.deepEqual(engine.ending.shotStats, privateStats);
+});
+
+test("unrelated, malformed and unconfirmed discharges cannot supply native shot counts", () => {
+  for (const patch of [
+    { local: true }, { id: 2 }, { room: "B" }, { round: 2 }, { round: 4 }, { progressRound: 2 },
+    { mapId: "other" }, { modeId: "other" }, { winner: 1 }, { shotStats: undefined },
+    { shotStats: { shots: 1, hits: 2, head: 0 } },
+  ]) {
+    const { engine } = endingFixture();
+    engine.event(privateWelcome);
+    engine.event(privateRoom("live"));
+    engine.event({ ...privateEnd, ...patch });
+    engine.event({ ...privateRoom("over"), shotStats: privateStats });
+    engine.finishRound(0);
+    assert.equal(engine.ending.shotStats, null, JSON.stringify(patch));
+  }
+});
+
+test("only a same-seat terminal resume can restore missed counts, without granting a settlement", () => {
+  for (const variant of ["valid", "received", "live", "other-seat", "new-round", "new-connection", "bad-final"]) {
+    const { engine, elapse, calls } = endingFixture();
+    engine.event(privateWelcome);
+    engine.event(privateRoom("live"));
+    if (variant === "received") engine.event(privateEnd);
+    if (variant === "new-connection") engine.setConnection({ id: 1 });
+    const zero = { shots: 0, hits: 0, head: 0 };
+    engine.event({ ...privateWelcome, id: variant === "other-seat" ? 2 : 1, completedShots: { ...zero, round: 3 } });
+    if (variant === "live") engine.event(privateRoom("live"));
+    const final = privateRoom("over", variant === "new-round" ? 4 : 3);
+    if (variant === "bad-final") final.players[0].bot = true;
+    engine.event(final);
+    engine.finishRound(0);
+    elapse();
+    assert.deepEqual(engine.ending.shotStats, variant === "valid" ? zero : variant === "received" ? privateStats : null, variant);
+    assert.equal(engine.ending.result.award, undefined);
+    assert.equal(calls.filter(c => c[0] === "report").length, 1);
+  }
+});
+
+function ownedEnding() {
+  const fixture = endingFixture();
+  const { hud } = fixture.engine.ctx;
+  const account = Object.assign(new EventTarget(), { identityKey: "A", state: { status: "ready" } });
+  const progress = new OnlineKills(account);
+  progress.bindOwner();
+  const change = uid => {
+    account.identityKey = uid;
+    account.dispatchEvent(new Event("change"));
+  };
+  const notices = [], visibility = new Set();
+  const growth = {
+    ownerDocument: { createElement: () => ({ append(title, text) { this.text = text; } }) },
+    replaceChildren(note) { notices.splice(0, notices.length, note.text); },
+  };
+  hud.stat = { base: { ar: { kills: 9 } }, unlocked: ["camo"], medals: { HEADSHOT: 1 } };
+  hud.menus = {
+    page: "end", pages: { end: { querySelector: key => key === ".e-cols > .e-col" ? growth : null } },
+    _router: { onVisibilityChange(fn) { visibility.add(fn); return () => visibility.delete(fn); } },
+  };
+  const award = { gained: 700 };
+  fixture.engine.event(privateWelcome);
+  fixture.engine.event(privateRoom("live"));
+  fixture.engine.event(privateEnd);
+  fixture.engine.event(privateRoom("over"));
+  fixture.engine.finishRound(0, award, null, 100, progress);
+  assert.deepEqual(fixture.engine.ending.shotStats, privateStats);
+  return { ...fixture, account, progress, change, notices, visibility, hud, award };
+}
+
+for (const timing of ["during slow motion", "on the end page"]) {
+  test("an account switch " + timing + " hides the native award without replaying the result", () => {
+    const { engine, calls, elapse, progress, change, notices, visibility, hud, award } = ownedEnding();
+    if (timing === "on the end page") elapse();
+    change("B");
+    change("A"); // Returning to the old account cannot restore credit for this seat.
+    if (timing === "during slow motion") elapse();
+    engine.finishRound(0, award, null, 100, progress);
+    assert.deepEqual(engine.ending.result, { outcome: 0, award: undefined, score: undefined });
+    assert.equal(engine.ending.shotStats, null);
+    assert.deepEqual(calls.filter(c => c[0] === "report").map(c => c[3]),
+      [timing === "during slow motion" ? undefined : award]);
+    assert.deepEqual(calls.filter(c => c[0] === "sound"), [["sound", "victory"]]);
+    assert.deepEqual(hud.stat, { base: null, unlocked: [], medals: { HEADSHOT: 1 } });
+    assert.equal(hud.menus.endT, -1, "a hidden XP panel cannot play a rank-up cue");
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /切换了账号/);
+    assert.equal(visibility.size, 0);
+    progress.reset();
+  });
+}
+
+test("the native report releases its own account listener on menu navigation or round reset", () => {
+  for (const leave of ["menu", "hide", "round"]) {
+    const { engine, elapse, account, progress, change, notices, visibility, hud } = ownedEnding();
+    const listeners = () => getEventListeners(account, "change").length;
+    const before = listeners();
+    elapse();
+    change("A");
+    assert.equal(listeners(), before + 1);
+    assert.equal(visibility.size, 1);
+    const lateChange = getEventListeners(account, "change").at(-1);
+    if (leave === "round") engine.resetRound();
+    else {
+      if (leave === "hide") hud.menus.root = { classList: { contains: key => key === "hidden" } };
+      else hud.menus.page = "online";
+      for (const notify of visibility) notify();
+    }
+    assert.equal(listeners(), before);
+    assert.equal(visibility.size, 0);
+    change("B");
+    assert.equal(progress.changedAccount, true, "the room guard still protects the next round");
+    lateChange();
+    assert.deepEqual(notices, []);
+    progress.reset();
+  }
 });
 
 test("already finished late joins and paused players go directly to the result", () => {
@@ -1158,4 +1333,61 @@ test("room clips catch up after a slow frame without advancing a paused worker o
   const reload = { state: "reload", clipT: .05, clipDur: 2 };
   syncActionClip(reload, 120, 300);
   assert.equal(reload.clipT, .05);
+});
+
+test('restoring a live seat drops old movement prediction without respawning or changing weapons', () => {
+  const { engine, p, debug } = fixture();
+  const sidearm = { def: { id: 'pistol', mag: 15 }, ammo: 14, reserve: 75 };
+  debug.ctx.arsenal.slots.push(sidearm);
+  debug.ctx.arsenal.slot = sidearm;
+  engine.pending.push({ seq: 41, forward: 1 }, { seq: 42, right: 1 });
+  engine.seq = 42;
+  engine.error.x = .15;
+  engine.accumulator = .014;
+  engine.stairRise = engine.previousStairRise = .2;
+  engine.shotSeq = 9;
+  engine.pendingShots.push({ seq: 9, weapon: 'pistol' });
+  p.yaw = .47;
+  const sample = x => ({ ...engine.predicted, id: 1, x, vx: 0, z: -.32,
+    alive: true, hp: 92, team: 0, ack: 40, weapon: 'pistol', reload: 0, ammo: 13, reserve: 75, shotAck: 0 });
+  let moves = 0;
+  engine.world.move = () => { moves++; };
+  engine.applyEvent({ type: 'welcome', inputSeq: 40, weapons: [{ id: 'ar' }, { id: 'pistol', mag: 15 }] });
+  engine.syncLocalPlayer(sample(.71), true);
+  assert.equal(moves, 0);
+  assert.equal(engine.pending.length, 0);
+  assert.equal(engine.seq, 42);
+  assert.equal(engine.shotSeq, 0);
+  assert.equal(engine.pendingShots.length, 0);
+  assert.deepEqual(engine.previousPosition, { x: .71, y: 0, z: -.32 });
+  assert.deepEqual(engine.error, { x: 0, y: 0, z: 0 });
+  assert.equal(engine.accumulator, 0);
+  assert.equal(engine.stairRise, 0);
+  assert.equal(debug.ctx.arsenal.slot, sidearm);
+  assert.equal(sidearm.ammo, 13);
+  assert.equal(p.yaw, .47);
+  engine.syncLocalPlayer(sample(.91), true);
+  assert.ok(Math.abs(engine.error.x + .2) < 1e-6, 'ordinary packets after recovery are still smoothed');
+});
+
+test("a missed round start restores the new spawn without equipping over its authoritative sidearm", () => {
+  const { engine, p, debug } = fixture();
+  const { arsenal } = debug.ctx;
+  const sent = [];
+  engine.net.send = async command => sent.push(command);
+  debug.ctx.settings.primary = "ar";
+  debug.ctx.vm = { show() {}, release() {} };
+  p.reset = () => {};
+  arsenal.reset = () => {
+    arsenal.slots = [{ def: { id: "ar" } }, { def: { id: "pistol", mag: 15 } }];
+    arsenal.slot = arsenal.slots[0];
+  };
+  const me = { ...engine.predicted, id: 1, x: 19, yaw: 1.2, pitch: 0, team: 0, alive: true,
+    hp: 81, deaths: 0, ack: 81, weapon: "pistol", ammo: 8, reserve: 60, cooldown: 125, shotAck: 0 };
+  engine.event({ type: "welcome", inputSeq: 81 });
+  engine.resetRound({ resuming: true });
+  engine.syncLocalPlayer(me, true);
+  assert.deepEqual([engine.net.id, engine.seq, p.yaw, engine.predicted.x], [1, 81, 1.2, 19]);
+  assert.deepEqual([arsenal.cur, arsenal.slots[1].ammo, arsenal.slots[1].reserve, arsenal.cool], [1, 8, 60, .125]);
+  assert.deepEqual(sent, []);
 });

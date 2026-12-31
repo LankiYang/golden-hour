@@ -256,6 +256,17 @@ test("mandatory portrait rotate overlay enforces landscape across loading, menus
     assert.equal(controls.rotate.hidden, false);
     assert.equal(controls.rotateQuitButton.hidden, true);
 
+    // Hosted training borrows the canvas while native state is loading.
+    // Hide the exit button again after the owner leaves.
+    const owner = new AbortController();
+    controls.runtime.game.state = "loading";
+    controls.watchMatchOrientation(() => {}, owner.signal);
+    controls.update();
+    assert.equal(controls.rotateQuitButton.hidden, false);
+    owner.abort();
+    controls.update();
+    assert.equal(controls.rotateQuitButton.hidden, true);
+
     // 3. In combat (playing) in portrait -> gate visible AND quit-to-menu button shown.
     controls.runtime.game.state = "playing";
     controls.update();

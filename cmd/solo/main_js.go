@@ -84,11 +84,15 @@ func main() {
 		raw := []byte(args[1].String())
 		switch args[0].String() {
 		case "join":
-			var hello game.Hello
+			var hello struct {
+				game.Hello
+				IndividualReload bool `json:"individualReload"`
+			}
 			if json.Unmarshal(raw, &hello) != nil || binding.ID != 0 {
 				return nil
 			}
-			binding, err = h.Join(hello, peer{})
+			hello.Hello.ShellReload = hello.IndividualReload
+			binding, err = h.Join(hello.Hello, peer{})
 			if err != nil {
 				peer{}.Close(err.Error())
 			}

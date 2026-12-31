@@ -1,6 +1,7 @@
 package game
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 )
@@ -188,4 +189,65 @@ func TestAll10WeaponsBalanceAndFalloffHierarchy(t *testing.T) {
 	if byID["mk14"].damageAt(10)*byID["mk14"].Head >= 100 || byID["mk14"].damageAt(70)*(1+byID["mk14"].Head) < 100 {
 		t.Fatalf("Mk 14 headshot balance broken: hs@10m=%.1f 1hs+1b@70m=%.1f", byID["mk14"].damageAt(10)*byID["mk14"].Head, byID["mk14"].damageAt(70)*(1+byID["mk14"].Head))
 	}
+}
+
+func TestFirstSnapshotIncludesSelectedPrimaryAndMagazine(t *testing.T) {
+	h := NewHub(floorWorld())
+	current := len(weaponProtocolLimits)
+	host, err := h.Join(Hello{Quick: true, Name: "test", WeaponProtocol: current, Primary: "scar",
+		WeaponBuilds: map[string]WeaponBuild{"scar": {Magazine: "scar30"}}}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.Rooms[host.Room]
+	assertSlot := func(binding Binding, id string, mag int) {
+		t.Helper()
+		p := r.Players[binding.ID]
+		if p.Weapon != weaponSlots[id] || p.Ammo[p.Weapon] != mag {
+			t.Fatalf("before equip got %s/%d, want %s/%d", Weapons[p.Weapon].ID, p.Ammo[p.Weapon], id, mag)
+		}
+		packet := h.snapshot(r)
+		found := false
+		for i := 0; i < int(packet[13]); i++ {
+			row := packet[SnapshotHeader+i*SnapshotPlayer:]
+			if binary.LittleEndian.Uint32(row) == binding.ID {
+				found = true
+				if int(row[58]) != p.Weapon || int(binary.LittleEndian.Uint16(row[42:])) != mag {
+					t.Fatal("wrong first snapshot")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing player")
+		}
+	}
+	assertSlot(host, "scar", 30)
+	r.Phase = "live"
+	r.EndAt = 500
+	h.Now = 10
+	join := func(primary string, protocol int) Binding {
+		t.Helper()
+		b, err := h.Join(Hello{Room: r.ID, Name: "late", Primary: primary, WeaponProtocol: protocol,
+			WeaponBuilds: map[string]WeaponBuild{"vector": {Magazine: "vec40"}}}, &testPeer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	late := join("vector", current)
+	assertSlot(late, "vector", 40)
+	for _, id := range []string{"", "pistol", "unlisted"} {
+		assertSlot(join(id, current), "ar", Weapons[0].Mag)
+	}
+	assertSlot(join("vector", 1), "ar", Weapons[0].Mag)
+	// A fresh hello may describe the menu loadout. A resumed seat instead owns
+	// the gun and exact ammunition it had when the transport was interrupted.
+	p := r.Players[late.ID]
+	p.Weapon = weaponSlots["pistol"]
+	p.Ammo[p.Weapon] = 7
+	restored, err := h.Join(Hello{Room: r.ID, Resume: p.Token, Primary: "scar", WeaponProtocol: current}, &testPeer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSlot(restored, "pistol", 7)
 }

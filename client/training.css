@@ -1,4 +1,4 @@
-:root { color-scheme:dark; font:15px/1.4 system-ui,sans-serif; color:white; --gold:#ffcb60; --cyan:#86eaff; --red:#ffa389;
+:root, :host { color-scheme:dark; font:15px/1.4 system-ui,sans-serif; color:white; --gold:#ffcb60; --cyan:#86eaff; --red:#ffa389;
   --pad:clamp(22px,5vw,110px); --edge:clamp(12px,2.4vw,42px); --shadow:0 1px 5px #000c; }
 * { box-sizing:border-box; }
 [hidden] { display:none!important; }
@@ -70,7 +70,8 @@ time { font-weight:bold; font-size:17px; }
 #respawn { top:65%; padding:10px 26px; background:#12191caa; font-weight:700; }
 #tip { top:85%; font-size:12px; white-space:nowrap; }
 .ammo,.health { position:absolute; bottom:var(--edge); display:flex; align-items:baseline; gap:9px; }
-.health { left:max(var(--edge),env(safe-area-inset-left)); flex-wrap:wrap; width:140px; gap:0 10px; }
+.health { left:max(var(--edge),env(safe-area-inset-left)); flex-wrap:wrap; width:140px; gap:0 10px;
+  text-shadow:0 -1px 1px #000, 0 1px 1px #000, 0 0 2px #000, var(--shadow); }
 .ammo { right:max(var(--edge),env(safe-area-inset-right)); }
 .ammo div { text-align:right; font-weight:700; }
 .ammo small { display:block; color:#ffda8c; }
@@ -79,6 +80,7 @@ time { font-weight:bold; font-size:17px; }
 .ammo strong { font-size:clamp(32px,4vw,56px); margin-left:8px; }
 #reserve { font-size:18px; }
 .health>div,#reload>div { height:5px; background:#0006; width:100%; box-shadow:0 1px 3px #0004; }
+.health>div { box-shadow:0 0 0 1px #0009, 0 1px 3px #0004; }
 .health i,#reload i { display:block; height:100%; background:var(--cyan); transform-origin:left; }
 #reload { top:68%; font-weight:600; text-align:center; font-size:13px; }
 #reload div { margin-top:5px; width:116px; }
@@ -95,7 +97,7 @@ time { font-weight:bold; font-size:17px; }
 [data-key=grenade] { bottom:38%; right:24%; }
 @media (pointer:coarse) { footer { display:none; } .touch-guide { display:block; } }
 @media (max-height:560px) {
-  :root { --edge:12px; }
+  :root, :host { --edge:12px; }
   .brand svg { width:26px; }
   .actions { height:46px; }
   .settings { margin-top:15px; }
@@ -107,7 +109,7 @@ time { font-weight:bold; font-size:17px; }
 }
 @media (max-width:620px) {
   .brand { font-size:12px; gap:6px; }
-  .brand span,footer,#feed { display:none; }
+  .brand span,footer { display:none; }
   nav { gap:4px; font-size:11px; }
   nav>* { padding:8px 6px; }
   .brand svg { width:24px; }
@@ -125,3 +127,276 @@ time { font-weight:bold; font-size:17px; }
 }
 #reticle.ads { background:#ff5037; box-shadow:0 0 4px 1px #ff402e; border-radius:50%; }
 #reticle.ads i { display:none; }
+
+/* Primary weapons and independent attachment rows share the training panel. */
+#loadouts { padding:0; border:0; min-width:0; margin:0 0 10px; }
+#weapons { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
+#loadouts button { padding:11px 3px; font-weight:700; font-size:16px; letter-spacing:.02em;
+  background:#0c171de6; color:#e1e9ec; border:1px solid #ffffff30; white-space:nowrap; }
+#loadouts button:hover:enabled { background:#20313be6; }
+#loadouts button[aria-pressed=true] { color:var(--gold); background:#302a1ef2; border-color:var(--gold);
+  box-shadow:inset 0 -2px var(--gold); }
+#magazines,#optics { display:flex; gap:4px; margin-top:4px; }
+#magazines button,#optics button { flex:1; padding:9px 2px; font-size:14px; }
+#pair { display:flex; justify-content:space-between; align-items:center; gap:4px; background:#0c171de6;
+  margin-top:4px; padding:4px 8px; font-size:12px; color:#d2dade; white-space:nowrap; }
+#paired-weapon { font-weight:600; color:var(--gold); }
+#weapons button { font-size:clamp(10px,2.72vw,14px); padding-inline:1px; letter-spacing:0; }
+#touch [data-key=swap] { top:22%; right:max(9%,env(safe-area-inset-right)); }
+#hud:has(#touch:not([hidden])) kbd { display:none; }
+@media (max-width:460px) {
+  #pair { font-size:clamp(9px,2.6vw,12px); padding-inline:4px; }
+}
+@media (max-height:450px) {
+  #pair { font-size:11px; padding-block:2px; }
+}
+@media (max-height:360px) {
+  section { position:relative; }
+  #pair { position:absolute; top:0; right:0; margin:0; gap:14px; }
+  main:has(#exit:not([hidden])) #pair { display:none; }
+}
+@media (orientation:portrait) and (max-width:650px) {
+  #touch [data-key=fire] { right:16%; bottom:26%; }
+  #touch [data-key=grenade] { bottom:39%; right:24%; }
+  #touch [data-key=reload] { bottom:16%; right:5%; }
+  #touch [data-key=crouch] { bottom:14%; right:25%; }
+}
+@media (max-width:460px) {
+  #loadouts button { font-size:14px; }
+  #magazines button,#optics button { font-size:13px; }
+  #fire-mode { font-size:10px; }
+  #start,#exit { padding:0 12px; }
+  .brand { font-size:10px; }
+  .brand svg { width:18px; }
+}
+@media (max-height:700px) {
+  h1 { font-size:clamp(38px,8vh,58px); margin:6px 0; }
+  .settings { margin:14px 0 4px; }
+  #loadouts button { padding:8px 3px; }
+  #magazines button,#optics button { padding:7px 2px; }
+}
+@media (max-height:620px) {
+  .touch-guide,footer { display:none; }
+  .actions { height:46px; }
+}
+@media (max-height:500px) {
+  :root, :host { --edge:9px; }
+  #loadouts { margin-bottom:6px; }
+  #loadouts button { padding:6px 3px; font-size:14px; }
+  #magazines button,#optics button { padding:6px 3px; font-size:13px; }
+  .settings { margin:7px 0 4px; }
+  #loading { min-height:1.25em; margin-top:6px; }
+  #loading i { top:-7px; }
+  h1 { font-size:30px; margin:2px 0; }
+  .actions { height:42px; }
+}
+@media (max-height:450px) {
+  #tag { display:none; }
+  label { padding:4px 8px; }
+  select { margin-top:1px; }
+  p { font-size:13px; }
+  .settings { margin-top:5px; }
+}
+@media (max-height:375px) {
+  :root, :host { --edge:6px; }
+  h1 { font-size:24px; }
+  #rule:not(.result) { display:none; }
+  .actions { height:38px; }
+  #loadouts button { padding:5px 2px; }
+}
+@media (max-height:345px) {
+  h1 { display:inline; font-size:21px; margin-right:12px; }
+  #rule.result { display:inline; }
+  nav>* { padding-block:6px; }
+  #loadouts button { padding-block:4px; }
+  #optics button,#magazines button { font-size:12px; }
+}
+@media (max-width:380px) {
+  :root, :host { --pad:14px; }
+  header { gap:5px; }
+  .brand,nav { white-space:nowrap; }
+  .brand { letter-spacing:.06em; gap:4px; }
+  .eyebrow { font-size:11px; letter-spacing:.07em; }
+  nav>* { padding-inline:5px; }
+}
+@media (max-width:620px) and (orientation:landscape) {
+  #touch [data-key=fire] { right:14%; bottom:27%; width:64px; height:64px; }
+  #touch [data-key=grenade] { right:28%; bottom:36%; }
+  #touch [data-key=crouch] { right:28%; bottom:max(16%,54px); }
+  #touch [data-key=jump] { bottom:42%; }
+  #touch [data-key=reload] { bottom:22%; }
+  #move { width:88px; height:88px; }
+}
+
+@media (max-width:460px) {
+  #weapons button { font-size:clamp(9px,2.68vw,12px); }
+  #fire-mode { font-size:10px; text-align:center; white-space:normal; }
+}
+@media (max-width:380px) {
+  #optics button,#magazines button { font-size:11px; }
+}
+@media (max-height:450px) {
+  main:has(#optics:not([hidden])) #rule:not(.result) { display:none; }
+  #weapons button { padding-block:4px; }
+}
+@media (max-height:360px) {
+  #weapons button,#optics button,#magazines button { padding-block:3px; }
+  .settings { margin-top:2px; }
+  #loading:has(output:empty) { min-height:0; margin:0; }
+}
+
+/* Match the original HUD aperture. The scene camera supplies magnification. */
+#m200-scope { position: absolute; inset: 0; pointer-events: none; --scope-size: min(68vh, 72vw); --scope-scale: 1; opacity: 0; will-change: opacity; }
+#m200-scope[data-optic="m200prism"] { --scope-size: min(77vh, 81vw); }
+#m200-scope[data-optic="m200long"] { --scope-size: min(62vh, 66vw); }
+#m200-scope::before, #m200-scope::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--scope-scale, 1)); will-change: transform; }
+#m200-scope::before { width: var(--scope-size); height: var(--scope-size); border-radius: 50%;
+  box-shadow: 0 0 0 2px #919396, 0 0 0 8px #131519, 0 0 0 160vmax #08090bdc;
+  background: radial-gradient(circle closest-side, transparent 67%, #233a4518 84%, #08090bc0 100%); }
+#m200-scope::after { width: calc(var(--scope-size) * .69); height: calc(var(--scope-size) * .69);
+  --axis: #121722 calc(50% - 5px), transparent calc(50% - 4px) calc(50% + 4px), #121722 calc(50% + 5px);
+  --edge: #ffffff65 calc(50% - 5px), transparent calc(50% - 4px) calc(50% + 4px), #ffffff65 calc(50% + 5px);
+  --lines: radial-gradient(circle at center, #ff6633 0 1.5px, #15191e 1.6px 2.5px, transparent 3px),
+    linear-gradient(to right, var(--axis)) center / 100% 1px no-repeat,
+    linear-gradient(var(--axis)) center / 1px 100% no-repeat,
+    linear-gradient(to right, var(--edge)) center / 100% 3px no-repeat,
+    linear-gradient(var(--edge)) center / 3px 100% no-repeat;
+  background: var(--lines); }
+#m200-scope[data-optic="m200long"]::after { background: var(--lines),
+    repeating-linear-gradient(to bottom, transparent 0 15px, #121722 15px 16px, transparent 16px 24px) center 76% / 18px 46% no-repeat; }
+
+/* The gunsmith reuses the training controls and canvas. */
+#loadouts #smith-open { display:flex; align-items:center; justify-content:center; gap:5px; color:var(--gold);
+  padding:5px 10px; border-color:#ffcb6073; background:#ffcb6010; font-size:13px; line-height:1; }
+#smith-open svg { width:16px; }
+#pair { padding:3px 4px 3px 10px; }
+#fire-mode { margin-left:auto; margin-right:10px; }
+#loadouts #smith-open:hover:enabled,#loadouts #smith-reset:hover:enabled,#smith-back:hover { background:#384044; }
+main.editing { --bench:clamp(336px,35vw,475px);
+  background:linear-gradient(90deg,#081116ed,#07111961 40%,transparent 69%),
+    linear-gradient(0deg,#071015ab,transparent 31%,transparent 70%,#071015a1),
+    repeating-linear-gradient(90deg,#a8cef20a 0 1px,transparent 1px 48px),
+    repeating-linear-gradient(0deg,#a8cef20a 0 1px,transparent 1px 48px); }
+.editing section { width:var(--bench); }
+.editing :is(#weapons,#pair,#optics,#magazines,#rule,#tag,h1,.settings,.touch-guide,footer) { display:none; }
+.editing #workshop { display:block; }
+.smith-heading { display:flex; align-items:center; justify-content:space-between; }
+#slot-count { color:#adc1c8; font-size:11px; letter-spacing:.04em; }
+#loadouts #smith-reset { font-size:12px; padding:6px 11px; color:#d6e1e5; font-weight:500; }
+#loadouts #smith-reset:disabled { opacity:.55; }
+#smith-name { font-size:clamp(34px,4.5vw,70px); margin:7px 0 22px; line-height:1.08; letter-spacing:-.025em; }
+#slots { display:flex; border-bottom:1px solid #c5e9f642; margin-bottom:10px; }
+#loadouts #slots button { border:0; position:relative; background:transparent; flex:1; color:#c5d0d5;
+  font-size:14px; padding:10px 0; }
+#loadouts #slots button[aria-pressed=true] { color:var(--gold); }
+#slots .modified::after { content:''; position:absolute; top:20%; margin-left:3px; height:4px; width:4px; border-radius:50%; background:var(--gold); }
+#parts { display:grid; gap:5px; grid-template-columns:repeat(2,1fr); grid-template-rows:repeat(2,1fr); }
+#loadouts #parts button { font-size:14px; text-align:left; padding:15px 11px; background:#14232deb; }
+#loadouts #parts button:hover:enabled { background:#263b47; }
+#loadouts #parts button[aria-pressed=true] { background:#3b3528; }
+#parts button::before { content:''; display:inline-block; height:7px; width:7px; border:1px solid #79909c; transform:rotate(45deg); margin-right:11px; vertical-align:1px; }
+#parts button[aria-pressed=true]::before { background:var(--gold); border-color:var(--gold); }
+#performance { display:grid; grid-template-columns:repeat(4,1fr); margin:20px 0 13px; gap:6px; border-top:1px solid #a3c7d33d; padding-top:13px; }
+#performance dt { color:#a6bec8; font-size:12px; }
+#performance dd { margin:4px 0 0; font-size:clamp(13px,1.4vw,18px); font-weight:700; font-variant-numeric:tabular-nums; }
+#performance .gain { color:#8cedca; }
+#performance .loss { color:#ffab8e; }
+#smith-back { background:#13222bd9; border:1px solid #ffffff54; height:100%; padding:0 21px; font-weight:700; }
+#inspection { position:absolute; top:19%; bottom:18%; left:calc(var(--pad) + var(--bench) + 3vw); right:var(--pad); }
+#turntable { position:absolute; inset:0; touch-action:none; cursor:grab; }
+#turntable:active { cursor:grabbing; }
+#turntable:focus-visible { outline:1px solid var(--gold); }
+#turntable i { position:absolute; width:14px; height:14px; border:1px solid #cedfe87d; border-width:1px 0 0 1px; }
+#turntable i:nth-child(2) { top:0; right:0; transform:rotate(90deg); }
+#turntable i:nth-child(3) { bottom:0; right:0; transform:rotate(180deg); }
+#turntable i:nth-child(4) { bottom:0; left:0; transform:rotate(270deg); }
+#rotate-tip { position:absolute; top:calc(100% + 12px); width:100%; text-align:center; font-size:12px; color:#b2c6ce; }
+@media (max-height:625px) {
+  #smith-name { font-size:36px; margin:4px 0 8px; }
+  #loadouts #parts button { padding:10px 8px; }
+  #performance { margin:10px 0; padding-top:8px; }
+  #loadouts #slots button { padding:7px 0; }
+}
+@media (max-height:450px) {
+  main.editing { --bench:min(46vw,350px); }
+  #loadouts #smith-open { padding:2px 6px; font-size:12px; }
+  #loadouts #smith-open svg { width:13px; }
+  #pair { padding-block:2px; }
+  #smith-name { font-size:25px; margin:1px 0; }
+  #loadouts #parts button { font-size:12px; padding:5px 7px; }
+  #loadouts #slots button { padding:5px 0; font-size:12px; }
+  #slots { margin-bottom:5px; }
+  #loadouts #smith-reset { font-size:11px; padding:4px 6px; }
+  #performance { margin:6px 0 0; padding-top:5px; }
+  #performance dt { font-size:10px; }
+  #performance dd { font-size:12px; margin-top:0; }
+  #smith-back { padding:0 12px; font-size:13px; }
+  .editing #start { font-size:16px; padding:0 12px; }
+  #rotate-tip { font-size:10px; }
+}
+@media (max-width:700px) and (min-height:451px), (orientation:portrait) {
+  main.editing { --bench:min(510px,100%); }
+  .editing section { margin:auto auto 0; }
+  #inspection { position:relative; inset:auto; margin:14px 0 30px; flex:1; min-height:0; }
+  #rotate-tip { top:calc(100% + 4px); font-size:11px; }
+  #smith-name { font-size:32px; margin:4px 0; }
+  #loadouts #parts button { font-size:13px; padding:9px 8px; }
+  #performance { margin:9px 0 4px; padding-top:7px; }
+  #loadouts #slots button { padding:7px 0; font-size:13px; }
+  .editing #start { padding:0 12px; font-size:16px; }
+  #smith-back { padding-inline:12px; }
+}
+@media (max-width:460px) {
+  #fire-mode { margin-right:2px; }
+  #pair { gap:2px; padding:3px; }
+  #loadouts #smith-open { padding:5px; font-size:12px; }
+  #smith-open svg { display:none; }
+}
+
+/* Confirmed impacts stay separate from the reticle and scope layers. */
+#wound { transition:none; background:radial-gradient(ellipse farthest-side,transparent 58%,#cb2716a6 110%); }
+#incoming { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(32vmin,370px); aspect-ratio:1; }
+#incoming svg { position:absolute; inset:0; width:100%; height:100%; fill:#ff4b33;
+  filter:drop-shadow(0 1px 2px #320a06d9); }
+#hit.headshot { color:var(--gold); }
+#hit[data-marker=kill] { color:#ff6346; transform:translate(-50%,-50%) rotate(45deg) scale(1.32); }
+#hit[data-marker=kill].headshot::before,#hit[data-marker=kill].headshot::after {
+  background:linear-gradient(90deg,currentColor 15%,transparent 15% 19%,var(--gold) 19% 31%,transparent 31% 69%,var(--gold) 69% 81%,transparent 81% 85%,currentColor 85%); }
+#notice,#respawn { display:flex; align-items:center; gap:.65em; white-space:nowrap; padding:.25em 1.6em;
+  font-size:clamp(12px,1.8vmin,17px); color:white; background:linear-gradient(90deg,transparent,#10181dcc 14% 86%,transparent); }
+#notice { margin:0; top:25%; width:max-content; max-width:65vw; }
+#notice strong,#deploy-count { font-weight:850; font-size:1.5em; color:var(--gold); }
+#target-name { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--red); }
+#chain { padding:.08em .45em; background:var(--gold); color:#131b20; text-shadow:none; transform:skew(-6deg); }
+#respawn { top:71%; letter-spacing:.12em; }
+#deploy-count { font-size:2em; }
+#reload { top:71%; }
+#feed { display:flex; flex-direction:column; align-items:flex-end; gap:2px; right:max(var(--edge),env(safe-area-inset-right));
+  max-width:min(360px, calc(50vw - 115px - max(var(--edge), env(safe-area-inset-right)))); }
+#feed div { display:flex; align-items:center; gap:.65em; max-width:100%; padding:3px .7em;
+  background:linear-gradient(90deg,#09131866,#0d171fc4); }
+#feed span { min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+#feed small { font-size:.9em; font-weight:600; color:#e2e9ed; white-space:nowrap; }
+#feed .headshot,#feed .self { color:var(--gold); }
+#feed [data-unlock] { flex:none; flex-wrap:wrap; justify-content:flex-end; row-gap:0; line-height:1.2; }
+#feed [data-unlock] span { white-space:normal; overflow-wrap:anywhere; }
+@media (max-height:560px) {
+  #feed { font-size:11px; }
+  #feed div { padding:2px .45em; gap:.45em; }
+  #feed div:nth-child(n+4) { display:none; }
+}
+@media (max-height:380px), (max-width:620px) {
+  #feed div:nth-child(n+3) { display:none; }
+  #feed { font-size:11px; }
+  #notice { max-width:54vw; }
+}
+@media (max-width:620px) and (orientation:portrait) {
+  #feed { top:calc(var(--edge) + 53px); max-width:48vw; }
+  #notice { max-width:90vw; top:34%; }
+}
+@media (max-width:560px) and (orientation:landscape) {
+  #feed div:not([data-unlock]) { display:none; }
+  #hud:not(:has(#touch:not([hidden]))) #feed {
+    max-width:calc(50vw - 89px - max(var(--edge),env(safe-area-inset-right))); font-size:10px;
+  }
+}

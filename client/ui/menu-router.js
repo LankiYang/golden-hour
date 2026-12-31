@@ -1,21 +1,36 @@
-// Unified menu router for Golden Hour's native Menu controller.
-// Replaces scattered monkey-patches on menus._act / menus.back / menus.go / menus._hide
-// and deduplicates click delegation + page return-stack management in one place.
+// The native menu owns card refresh. Weapons prepare icons before it runs,
+// the operator invalidates its preview and Toy updates the profile afterwards.
+// One adapter keeps those responsibilities independent of installation order.
+const mainRefreshes = new WeakMap();
+export function observeMainRefresh(menus, observer) {
+  let observers = mainRefreshes.get(menus);
+  if (!observers) {
+    const render = menus._refreshMain;
+    if (typeof render !== "function") return () => {};
+    observers = new Set();
+    function refresh(...args) {
+      for (const hook of observers) hook.before?.();
+      const result = render.apply(this, args);
+      for (const hook of observers) hook.after?.();
+      return result;
+    }
+    mainRefreshes.set(menus, observers);
+    menus._refreshMain = refresh;
+  }
+  observers.add(observer);
+  return () => observers.delete(observer);
+}
 
-export function createMenuRouter(menus) {
-  if (!menus) throw Error("createMenuRouter requires a native menus controller.");
-  if (menus._router) return menus._router;
-
+// The page registry, actions and return stack work with the existing menu DOM.
+// The controller can supply presentation and handle unclaimed actions or keys.
+export function createMenuNavigation(menus, host = {}) {
   const pages = new Map();
+  const clickTargets = new WeakSet();
+  const horizontal = new Map();
   const actions = new Map();
   const prefixes = [];
   const returnTargets = new Map();
   const visibilityListeners = new Set();
-
-  const baseGo = menus.go.bind(menus);
-  const baseBack = menus.back.bind(menus);
-  const baseAct = menus._act.bind(menus);
-  const baseHide = typeof menus._hide === "function" ? menus._hide.bind(menus) : null;
 
   const notifyVisibility = () => {
     for (const listener of visibilityListeners) listener();
@@ -28,14 +43,36 @@ export function createMenuRouter(menus) {
       const next = { ...prev, ...config };
       pages.set(id, next);
       const element = next.element ?? menus.pages?.[id];
-      if (element && !element._ghRouterClickBound && typeof element.addEventListener === "function") {
-        element._ghRouterClickBound = true;
+      if (element?.addEventListener && !clickTargets.has(element)) {
+        clickTargets.add(element);
         element.addEventListener("click", event => {
           const button = event.target?.closest?.("button[data-act]");
-          if (button && !button.disabled) menus._act(button.dataset.act);
+          if (button && !button.disabled && !button.hidden) router.act(button.dataset.act);
         });
       }
       return next;
+    },
+
+    // Main has its own click handlers. Adding keyboard navigation must never
+    // install a second click delegate on an existing page.
+    registerHorizontal(pageId, move, { letters = false } = {}) {
+      horizontal.set(pageId, { move, letters });
+      return router;
+    },
+
+    key(event) {
+      const entry = horizontal.get(menus.page);
+      if (entry && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        const left = event.code === "ArrowLeft" || (entry.letters && event.code === "KeyA");
+        const right = event.code === "ArrowRight" || (entry.letters && event.code === "KeyD");
+        const doc = menus.pages?.[menus.page]?.ownerDocument ?? menus.root?.ownerDocument ?? globalThis.document;
+        if ((left || right) && entry.move(doc?.activeElement, left ? -1 : 1)) {
+          menus.cb?.sound?.("hover");
+          event.preventDefault?.();
+          return;
+        }
+      }
+      return host.key?.(event);
     },
 
     registerAction(name, handler, { sound = null } = {}) {
@@ -57,11 +94,39 @@ export function createMenuRouter(menus) {
     },
 
     go(pageId, { returnTo, onReturn, force } = {}) {
+      const entry = pages.get(pageId);
+      if (entry?.allowOpen && !entry.allowOpen()) return;
       if (returnTo !== undefined) {
         if (returnTo === null) returnTargets.delete(pageId);
         else returnTargets.set(pageId, { target: returnTo, onReturn });
       }
-      return menus.go(pageId, force);
+      const previous = menus.page;
+      if (previous && previous !== pageId) {
+        pages.get(previous)?.onLeave?.(pageId);
+        // Rapid page switches can leave opposing fades on more than one page.
+        for (const page of Object.values(menus.pages ?? {})) {
+          for (const animation of page?.getAnimations?.() ?? []) animation.cancel();
+        }
+      }
+      let result;
+      if (host.present) result = host.present(pageId, force);
+      else {
+        menus.root?.classList.remove("hidden");
+        menus.pages[previous]?.classList.remove("on");
+        menus.pages[pageId].classList.add("on");
+        menus.page = pageId;
+      }
+      if (previous !== pageId) {
+        // The host's outgoing fade temporarily forces visibility on hidden
+        // pages. Don't paint a closed room or match over the home screen.
+        if (pageId === "main" && previous) {
+          for (const animation of menus.pages?.[previous]?.getAnimations?.() ?? []) animation.cancel();
+        }
+        menus.pages?.[pageId]?.scrollTo?.(0, 0);
+      }
+      entry?.onEnter?.(previous);
+      notifyVisibility();
+      return result;
     },
 
     setReturn(pageId, target, onReturn) {
@@ -80,80 +145,71 @@ export function createMenuRouter(menus) {
       if (typeof listener === "function") visibilityListeners.add(listener);
       return () => visibilityListeners.delete(listener);
     },
-  };
 
-  menus.go = function (name, force) {
-    const entry = pages.get(name);
-    if (entry?.allowOpen && !entry.allowOpen()) return;
-    const previous = this.page;
-    if (previous && previous !== name) {
-      pages.get(previous)?.onLeave?.(name);
-      // Cancel stale page transition animations so rapid switches never stack opposing fades.
-      for (const pageEl of Object.values(this.pages ?? {})) {
-        if (typeof pageEl?.getAnimations === "function") {
-          for (const anim of pageEl.getAnimations()) anim.cancel();
-        }
-      }
-    }
-    const result = baseGo(name, force);
-    if (previous !== name) {
-      this.pages?.[name]?.scrollTo?.(0, 0);
-    }
-    entry?.onEnter?.(previous);
-    notifyVisibility();
-    return result;
-  };
-
-  if (baseHide) {
-    menus._hide = function (...args) {
-      const result = baseHide(...args);
+    hide(...args) {
+      const result = host.hide ? host.hide(...args) : menus.root?.classList.add("hidden");
       notifyVisibility();
       return result;
-    };
-  }
+    },
 
-  menus.back = function () {
-    const current = this.page;
-    // Preserve native Gunsmith camo -> attachments sub-mode exit before leaving Gunsmith.
-    if (current === "gunsmith" && this.gs?.mode === "camo") {
-      return baseBack();
-    }
-    const entry = pages.get(current);
-    if (entry?.onBack) {
-      const handled = entry.onBack({ menus: this, router });
-      if (handled !== false) return handled;
-    }
-    const ret = returnTargets.get(current);
-    if (ret?.target) {
+    back() {
+      const current = menus.page;
+      if (host.back && host.inSubpage?.(current)) return host.back();
+      const entry = pages.get(current);
+      if (entry?.onBack) {
+        const handled = entry.onBack({ menus, router });
+        if (handled !== false) return handled;
+      }
+      const ret = returnTargets.get(current);
+      if (!ret?.target) return host.back?.();
       returnTargets.delete(current);
-      this.go(ret.target);
+      router.go(ret.target);
       ret.onReturn?.(ret.target);
       entry?.onReturn?.(ret.target);
-      return;
-    }
-    return baseBack();
-  };
+    },
 
-  menus._act = function (action, direction) {
-    const exact = actions.get(action);
-    if (exact) {
-      if (exact.sound) this.cb?.sound?.(exact.sound);
-      return exact.handler(direction, { menus: this, router, action });
-    }
-    if (typeof action === "string") {
-      for (const item of prefixes) {
-        if (!action.startsWith(item.prefix)) continue;
-        const payload = action.slice(item.prefix.length);
-        const handled = item.handler(payload, direction, { menus: this, router, action });
-        if (handled !== false) {
-          if (item.sound) this.cb?.sound?.(item.sound);
-          return handled;
+    act(action, direction) {
+      const exact = actions.get(action);
+      if (exact) {
+        if (exact.sound) menus.cb?.sound?.(exact.sound);
+        return exact.handler(direction, { menus, router, action });
+      }
+      if (typeof action === "string") {
+        for (const item of prefixes) {
+          if (!action.startsWith(item.prefix)) continue;
+          const payload = action.slice(item.prefix.length);
+          const handled = item.handler(payload, direction, { menus, router, action });
+          if (handled !== false) {
+            if (item.sound) menus.cb?.sound?.(item.sound);
+            return handled;
+          }
         }
       }
-    }
-    return baseAct(action, direction);
+      return host.act?.(action, direction);
+    },
   };
+  return router;
+}
 
+// Bind the original controller once. Keyboard events and the gamepad's
+// synthetic arrows both enter through _key, with a single native fallback.
+export function createMenuRouter(menus) {
+  if (!menus) throw Error("createMenuRouter requires a menu controller.");
+  if (menus._router) return menus._router;
+  const router = createMenuNavigation(menus, {
+    present: menus.go?.bind(menus),
+    hide: menus._hide?.bind(menus),
+    act: menus._act?.bind(menus),
+    key: menus._key?.bind(menus),
+    back: menus.back?.bind(menus),
+    // Exit camo before consuming the return target for the whole gunsmith.
+    inSubpage: page => page === "gunsmith" && menus.gs?.mode === "camo",
+  });
+  menus.go = (pageId, force) => router.go(pageId, { force });
+  menus.back = router.back;
+  menus._hide = router.hide;
+  menus._act = router.act;
+  menus._key = router.key;
   menus._router = router;
   return router;
 }

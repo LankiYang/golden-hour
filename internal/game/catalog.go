@@ -398,7 +398,10 @@ func (TeamDeathmatch) Info() ModeInfo {
 	return ModeInfo{ID: "tdm", Name: "团队死斗", ClientAdapter: "teams"}
 }
 func (TeamDeathmatch) Rules() ModeRules {
-	return ModeRules{Capacity: 10, TeamCount: 2, TeamSize: 5, TimeLimit: 480, ScoreLimit: 40, BotFill: true}
+	return ModeRules{
+		Capacity: 10, TeamCount: 2, TeamSize: 5, TimeLimit: 480, ScoreLimit: 40, BotFill: true,
+		ResultSeconds: 4.6, // Match Hardpoint's 2.6s final replay and 2s scoreboard.
+	}
 }
 func (mode TeamDeathmatch) ValidateMap(definition MapDefinition) error {
 	if len(definition.Sites) > 0 {

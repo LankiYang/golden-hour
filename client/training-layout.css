@@ -1,0 +1,124 @@
+/* A single safe rectangle for combat and 1:1 editing, including a hosted HUD. */
+.training-safe,#hud,#layout-editor {
+  --safe-t:var(--gh-safe-top,env(safe-area-inset-top,0px));
+  --safe-r:var(--gh-safe-right,env(safe-area-inset-right,0px));
+  --safe-b:var(--gh-safe-bottom,env(safe-area-inset-bottom,0px));
+  --safe-l:var(--gh-safe-left,env(safe-area-inset-left,0px));
+  --safe-mid:calc((100% + var(--safe-l) - var(--safe-r)) / 2);
+}
+.training-safe,#layout-editor { position:fixed; inset:var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+.training-safe { visibility:hidden; pointer-events:none; }
+#hud:has(#touch:not([hidden])) [data-control],#layout-editor [data-control] {
+  position:fixed; inset:calc(var(--safe-t) + var(--touch-y)) auto auto calc(var(--safe-l) + var(--touch-x));
+  width:var(--touch-size); height:var(--touch-size); padding:0;
+  display:grid; place-items:center; touch-action:none; user-select:none; -webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none;
+  background:#0b171dcc; border:1px solid #d7edf4bc; border-radius:50%;
+  color:white; font-weight:680; font-size:clamp(12px,calc(var(--touch-size) * .24),17px);
+  text-shadow:0 1px 3px #000; opacity:var(--touch-opacity);
+}
+#hud:has(#touch:not([hidden])) :is(#pause,#score-toggle,[data-control=fullscreen]),
+#layout-editor :is([data-control=pause],[data-control=score],[data-control=fullscreen]) { border-radius:7px; z-index:3; }
+#hud:has(#touch:not([hidden])) #score-toggle::after { content:'战绩'; }
+#hud #touch [data-control=fire],#layout-editor [data-control=fire] { border:2px solid var(--gold); background:#603413c9; }
+#hud #touch [data-control=stick],#layout-editor [data-control=stick] {
+  background:radial-gradient(circle, #11222c30 42%,#0d171ec0 43%); border-color:#d6e8f6a3;
+  box-shadow:inset 0 0 0 10px #b8deff15,0 1px 8px #0004;
+}
+#hud #move i { width:44px; height:44px; pointer-events:none; background:#e4f4ff63; border:1px solid #e7f8ffdb; }
+#hud:has(#touch:not([hidden])) [data-control]:is(:active,[aria-pressed=true],[aria-expanded=true]) {
+  background:#805627; color:#ffe3a5; border-color:var(--gold); opacity:1;
+}
+
+/* Leave the thumb clusters free for the user. A mirrored stick also
+   mirrors the health and ammo offsets and the map's default corner. */
+#hud:has(#touch:not([hidden])) {
+  --score-w:154px; --health-x:84px; --health-y:154px; --ammo-y:12px; --ammo-x:0px;
+}
+#hud:has(#touch:not([hidden])) .score {
+  transform:none; top:calc(var(--safe-t) + 8px); left:calc(var(--safe-mid) - var(--score-w) / 2);
+  width:var(--score-w); pointer-events:auto; cursor:pointer;
+}
+#hud:has(#touch:not([hidden])) .score b { width:28%; font-size:24px; line-height:38px; }
+#hud:has(#touch:not([hidden])) .score div { width:44%; padding-top:1px; }
+#hud:has(#touch:not([hidden])) time { font-size:15px; }
+#hud:has(#touch:not([hidden])) #radar { top:calc(var(--safe-t) + 10px); left:calc(var(--safe-l) + 12px); }
+#hud:has(#touch:not([hidden])) #feed { top:calc(var(--safe-t) + 58px); right:calc(var(--safe-r) + 12px); }
+#hud:has(#touch:not([hidden])) .health {
+  width:112px; gap:0 7px; left:calc(var(--safe-l) + var(--health-x)); bottom:calc(var(--safe-b) + var(--health-y));
+}
+#hud:has(#touch:not([hidden])) .health strong { font-size:23px; }
+#hud:has(#touch:not([hidden])) .ammo {
+  left:calc(var(--safe-mid) - var(--ammo-x)); right:auto; transform:translateX(-50%); bottom:calc(var(--safe-b) + var(--ammo-y));
+  font-size:13px; gap:6px; white-space:nowrap;
+}
+#hud:has(#touch:not([hidden])) .ammo strong { font-size:32px; margin-left:2px; }
+#hud:has(#touch:not([hidden])) #reserve { font-size:15px; }
+#hud[data-fit=compact]:has(#touch:not([hidden])) { --ammo-x:39px; }
+#hud[data-fit=compact]:has(#touch:not([hidden])) .ammo { font-size:11px; gap:4px; }
+#hud[data-fit=compact]:has(#touch:not([hidden])) .ammo strong { font-size:25px; }
+#hud[data-fit=narrow]:has(#touch:not([hidden])) {
+  --score-w:140px; --health-x:12px; --health-y:239px; --ammo-y:238px;
+}
+#hud[data-fit=narrow]:has(#touch:not([hidden])) .score { top:calc(var(--safe-t) + 64px); }
+#hud[data-fit=narrow]:has(#touch:not([hidden])) #radar { --size:clamp(48px,16vw,74px); }
+#hud[data-fit=narrow]:has(#touch:not([hidden])) .ammo {
+  left:auto; right:calc(var(--safe-r) + 12px); transform:none; font-size:12px;
+}
+#hud[data-fit=narrow]:has(#touch:not([hidden])) #feed { top:calc(var(--safe-t) + 112px); }
+#hud[data-fit=narrow][data-short]:has(#touch:not([hidden])) {
+  --health-x:80px; --health-y:152px; --ammo-y:181px;
+}
+#hud[data-fit=narrow][data-short]:has(#touch:not([hidden])) #feed { display:none; }
+#hud[data-stick=right]:has(#touch:not([hidden])) .health { left:auto; right:calc(var(--safe-r) + var(--health-x)); }
+#hud[data-stick=right]:has(#touch:not([hidden])) #radar { left:auto; right:calc(var(--safe-r) + 12px); }
+#hud[data-stick=right]:has(#touch:not([hidden])) #feed { right:auto; left:calc(var(--safe-l) + 12px); align-items:flex-start; }
+#hud[data-stick=right][data-fit=compact]:has(#touch:not([hidden])) { --ammo-x:-39px; }
+#hud[data-stick=right][data-fit=narrow]:has(#touch:not([hidden])) .ammo { right:auto; left:calc(var(--safe-l) + 12px); }
+@media (max-width:540px) and (orientation:landscape) {
+  #hud:has(#touch:not([hidden])) .ammo { width:96px; flex-wrap:wrap; gap:0 6px; justify-content:center; font-size:11px; }
+  #hud:has(#touch:not([hidden])) .ammo div { display:flex; gap:5px; align-items:baseline; }
+  #hud:has(#touch:not([hidden])) .ammo b { font-size:12px; }
+  #hud:has(#touch:not([hidden])) .ammo strong { font-size:25px; }
+}
+#edit-layout { grid-column:1/-1; min-height:44px; padding:8px 14px; background:#223643; border:1px solid #7394a5a3;
+  text-align:left; font-weight:650; }
+#edit-layout::after { content:'›'; float:right; color:var(--gold); }
+#edit-layout:hover { border-color:var(--gold); }
+#control-options.editing-layout {
+  position:fixed; inset:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none;
+  border:0; background:#07151c55; overflow:hidden; touch-action:none;
+}
+#control-options.editing-layout::backdrop { background:#0b191f57; }
+#control-options.editing-layout form { display:none; }
+body:has(#control-options.editing-layout) main { visibility:hidden; }
+.layout-preview { position:absolute; inset:0; background:linear-gradient(90deg,#14283666 50%,transparent 50%); }
+.layout-preview.mirrored { background:linear-gradient(-90deg,#14283666 50%,transparent 50%); }
+.layout-preview::before { content:'+'; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:24px; }
+#layout-editor [data-control] { cursor:grab; }
+#layout-editor [data-control]:active { cursor:grabbing; }
+#layout-editor [data-control][aria-pressed=true] {
+  color:#ffe2a6; border-color:var(--gold); outline:2px solid var(--gold); outline-offset:2px; z-index:4;
+}
+.layout-tools {
+  position:absolute; z-index:5; top:6px; left:50%; transform:translateX(-50%); width:min(506px,100% - 12px);
+  padding:6px; border:1px solid #81a4b785; border-radius:7px; box-shadow:0 4px 16px #0005; background:#0c1b24f7;
+}
+#layout-editor.bottom .layout-tools { top:auto; bottom:6px; }
+.layout-bar { display:flex; flex-wrap:wrap; gap:4px; }
+.layout-bar button,.layout-bar select {
+  background:#223643; color:white; height:44px; font-size:13px; white-space:nowrap; flex:1 0 auto;
+  padding:0 8px; border-radius:3px;
+}
+.layout-bar select { width:88px; margin:0; }
+.layout-bar [data-touch-apply] { background:var(--gold); color:#121c21; font-weight:700; }
+.layout-tools [role=status] { color:var(--gold); font-size:12px; margin:6px 0 0; text-align:center; }
+.layout-props { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; margin-top:6px; }
+.layout-props label { display:grid; grid-template-columns:38px 1fr 38px; gap:5px; align-items:center; padding:3px 8px; }
+.layout-props input { width:100%; min-width:0; height:32px; margin:0; accent-color:var(--gold); }
+.layout-props output { color:var(--gold); text-align:right; }
+@media (max-width:480px) {
+  .layout-bar select { width:82px; }
+  .layout-bar button { padding:0 6px; font-size:12px; min-width:44px; }
+  .layout-props { grid-template-columns:1fr; }
+}

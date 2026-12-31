@@ -167,10 +167,20 @@ export function stackLayout({ children = [], className = "", doc } = {}) {
   return el("div", { doc, className: classes }, children);
 }
 
+// Keep the host's page factory when present. A DOM-only controller can mount
+// the same page under #ui and share the existing .page / .on transitions.
+function mountPage(menus, id, doc = menus.root?.ownerDocument) {
+  if (menus._page) return menus._page(id, "");
+  const page = el("section", { doc, id: "pg-" + id, className: "page" });
+  menus.pages[id] = page;
+  menus.root.append(page);
+  return page;
+}
+
 export function pageShell({
   menus, id, title, meta, metaId, metaClass, backAct, body, legend, doc,
 } = {}) {
-  const page = menus._page(id, "");
+  const page = mountPage(menus, id, doc);
   const ownerDoc = doc ?? page.ownerDocument ?? globalThis.document;
   const parts = [
     topBar({ title, backAct, meta, metaId, metaClass, doc: ownerDoc }),

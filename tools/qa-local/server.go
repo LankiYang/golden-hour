@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"github.com/LankiYang/golden-hour/internal/certutil"
 	"github.com/LankiYang/golden-hour/internal/game"
@@ -16,13 +17,38 @@ import (
 	"syscall"
 )
 
+// Approach on foot. Stadium partitions can stop a player even when a ray
+// passes straight through. Never force the guest inside a movement collider.
+func rescuePosition(world *game.World, start game.Vec) (game.Vec, bool) {
+	for _, input := range [...]game.Input{{Right: -1}, {Right: 1}, {Forward: 1}, {Forward: -1}} {
+		probe := game.Motion{Pos: start, Ground: true}
+		for i := 0; i < game.TickRate/2; i++ {
+			world.Move(&probe, input)
+			if !probe.Ground || math.Abs(probe.Pos.Y-start.Y) > .05 {
+				break
+			}
+			if math.Hypot(probe.Pos.X-start.X, probe.Pos.Z-start.Z) >= 1 {
+				return probe.Pos, true
+			}
+		}
+	}
+	return game.Vec{}, false
+}
+
 func main() {
+	field := flag.Bool("cordon-field", false, "include the optional stadium content and both cooperative playlists")
+	flag.Parse()
 	root, _ := os.Getwd()
 	cert, hash, _, err := certutil.Load("", "", root+"/.local")
 	if err != nil {
 		log.Fatal(err)
 	}
-	hub, err := game.NewLocalHub(root)
+	var hub *game.Hub
+	if *field {
+		hub, err = game.NewFieldHub(root)
+	} else {
+		hub, err = game.NewLocalHub(root)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -47,6 +73,44 @@ func main() {
 
 		if room == nil {
 			http.Error(w, "no room", 409)
+			return
+		}
+		if a.Action == "cordon-drill" {
+			mode := room.Mode.Info().ID
+			host := room.Players[a.Host]
+			if room.Map.ID != "cordon-field" || (mode != "cordon" && mode != "cordon-relay") ||
+				room.Phase != "live" || room.Host != a.Host || host == nil || !host.Alive {
+				http.Error(w, "no live stadium squad", 409)
+				return
+			}
+			guest := room.Players[a.Guest]
+			if a.Guest != 0 && (guest == nil || guest.ID == a.Host || !guest.Alive) {
+				http.Error(w, "no standing teammate", 409)
+				return
+			}
+			var position game.Vec
+			if guest != nil {
+				var ok bool
+				position, ok = rescuePosition(room.Map.World, host.Motion.Pos)
+				if !ok {
+					http.Error(w, "no reachable spot in rescue range", 409)
+					return
+				}
+			}
+			// Melee and gunfire cancel protection. Give the host enough HP
+			// to clear a wave, and protect the squad during photos/setup.
+			host.HP = 5000
+			for _, p := range room.Players {
+				if p.Alive {
+					p.ProtectedUntil = hub.Now + 120
+				}
+			}
+			if guest != nil {
+				// Let a real infected knock a teammate down in rescue range.
+				guest.Motion = game.Motion{Pos: position, Ground: true}
+				guest.HP, guest.HurtAt, guest.ProtectedUntil = 1, hub.Now, 0
+			}
+			json.NewEncoder(w).Encode(map[string]any{"ok": true})
 			return
 		}
 		if a.Action == "spectate" && room.Mode.Info().ID == "defusal" && room.Phase == "live" {

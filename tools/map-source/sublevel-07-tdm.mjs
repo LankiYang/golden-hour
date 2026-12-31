@@ -16,9 +16,17 @@ export const sublevelTdm = {
 };
 
 export function sublevelTdmGameplay() {
-  const rear = [[19.3, -6], [19.3, -2], [19.3, 2], [19.3, 6], [18.4, -7.6], [18.4, -4], [18.4, 4], [18.4, 7.6]];
+  // Each team has three slots facing each portal. Keep two more behind
+  // the equipment island for safe respawns if both lanes are occupied.
+  const rear = [[19.3, -6], [19.3, -2], [19.3, 2], [19.3, 6], [18.4, -7.6], [20.25, -7.95], [20.25, 7.95], [18.4, 7.6]];
   return {
-    spawns: [-1, 1].flatMap(side => rear.map(([x, z]) => ({ pos: [side * x, 0, z], yaw: side * Math.PI / 2, team: side < 0 ? 0 : 1 }))),
+    spawns: [-1, 1].flatMap(side => rear.map(([x, z]) => {
+      // Aim through the middle of the opening. From cover, first follow
+      // the edge of the cabinet to the turn, clear of the player's capsule.
+      const reserve = Math.abs(z) < 5.1;
+      const yaw = Math.atan2(side * (x - (reserve ? 18.1 : 13)), z - Math.sign(z) * 7.1);
+      return { pos: [side * x, 0, z], yaw, team: side < 0 ? 0 : 1, ...(reserve && { role: 'reserve' }) };
+    })),
     anchors: sublevelTdm.anchors,
   };
 }

@@ -1,6 +1,5 @@
 import { nativeScene, mapSceneAdapter } from './content-adapters.js';
 import { loadTrainingMap } from './maps/training-catalog.js';
-import { prepareTrainingFlight } from './maps/training-world.js';
 import { prepareTeamHud } from './modes/teams.js';
 import { disposeAdapter, queueSceneMount } from './room-scene.js';
 
@@ -22,7 +21,12 @@ export async function prepareClassicTraining({ engine, map, loading, signal }) {
       }));
       signal.throwIfAborted();
       loading.update(90, '正在准备人机路线');
-      release.push(adapter.prepareTrainingWorld?.(engine, mapData));
+      if (adapter.prepareTrainingWorld) {
+        release.push(await adapter.prepareTrainingWorld(engine, mapData, signal));
+        signal.throwIfAborted();
+      }
+      const { prepareTrainingFlight } = await import('./maps/training-world.js');
+      signal.throwIfAborted();
       release.push(prepareTrainingFlight(engine.training));
       release.push(prepareTeamHud({ engine, room: {
         mapId: map.id, mapName: map.name, modeName: classicTraining.name, scoreLimit: engine.ctx.match.scoreLimit || 40,

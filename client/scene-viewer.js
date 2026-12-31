@@ -1,4 +1,5 @@
-import { mountMapScene } from './maps/map-scene.js';
+import { releaseLostContext } from './scene-disposer.js';
+import { mountStandaloneScene } from './maps/standalone.js';
 import { createRenderSurface, qualityLevels } from './render-surface.js';
 export { qualityLevels };
 
@@ -41,9 +42,9 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
     if (world?.continuous || movementActive()) invalidate();
     else last = 0;
   }
+  const active = () => world && !lost && !signal.aborted && !document.hidden;
   function invalidate() {
-    if (request === null && world && !lost && !signal.aborted && !document.hidden)
-      request = requestAnimationFrame(tick);
+    if (request === null && active()) request = requestAnimationFrame(tick);
   }
   function stop() {
     keys.clear();
@@ -82,8 +83,8 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
     world = null;
     home = pose.slice();
     setCamera(home);
-    const next = await mountMapScene({ THREE, gfx, mapData: { ...map, mapId: map.id },
-      policy, signal: job.signal, onProgress: value => { if (!job.signal.aborted) onProgress?.(value); } });
+    const next = await mountStandaloneScene({ THREE, gfx, mapData: { ...map, mapId: map.id },
+      policy, signal: job.signal, onProgress: value => { if (!job.signal.aborted) onProgress?.(value); } }, { viewer: true });
     if (job.signal.aborted) {
       next.dispose();
       job.signal.throwIfAborted();
@@ -98,6 +99,7 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
     event.preventDefault();
     lost = true;
     stop();
+    releaseLostContext(scene);
     onStatus?.('lost');
   });
   on(canvas, 'webglcontextrestored', () => {
@@ -108,7 +110,7 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
     onStatus?.('restored');
   });
   on(canvas, 'pointerdown', event => {
-    if (event.button !== 0 || pointers.size === 2) return;
+    if (!active() || event.button !== 0 || pointers.size === 2) return;
     canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -133,13 +135,15 @@ export function createSceneViewer({ THREE, canvas, quality = 'high', policy, dpr
   });
   on(canvas, 'lostpointercapture', event => pointers.delete(event.pointerId));
   on(canvas, 'wheel', event => {
-    if (event.ctrlKey) return;
+    if (!active() || event.ctrlKey) return;
     event.preventDefault();
     camera.translateZ(Math.max(-3, Math.min(3, event.deltaY * (event.deltaMode ? .25 : .012))));
     invalidate();
   });
   on(window, 'keydown', event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.target.tagName === 'SELECT') return;
+    // RAF drives held movement. A repeat after blur or recovery must not
+    // re-arm a key that was cleared while the old view was suspended.
+    if (!active() || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target.tagName === 'SELECT') return;
     if (event.code === 'KeyR') reset();
     if (!/^Key[WASDQE]$/.test(event.code) && !/^Shift(Left|Right)$/.test(event.code)) return;
     keys.add(event.code);

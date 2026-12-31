@@ -1,0 +1,63 @@
+/* The hosted training HUD lives inside its own shadow root. The online
+   host retains its existing positioning and colours in pvp.css. */
+#hud #gh-hardpoint, #hud .ghhp-pin {
+  --accent:#e8f1fa;
+  position:absolute; display:flex; align-items:center; gap:5px;
+  color:#f2f7fc; white-space:nowrap; text-transform:none; letter-spacing:normal; pointer-events:none;
+  background:#0d151bee; border:1px solid #e8f1fa57; border-radius:3px;
+  font:650 12px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+#hud :is(#gh-hardpoint,.ghhp-pin)[data-tone=ally] { --accent:var(--cyan); }
+#hud :is(#gh-hardpoint,.ghhp-pin)[data-tone=enemy] { --accent:var(--red); }
+#hud :is(#gh-hardpoint,.ghhp-pin)[data-tone=contested] { --accent:var(--gold); }
+#hud #gh-hardpoint {
+  top:calc(var(--edge) + 54px); left:50%; transform:translateX(-50%);
+  margin:0; width:max-content; max-width:218px; border-left:3px solid var(--accent);
+  padding:4px 7px;
+}
+#hud .ghhp-badge { color:#11191f; text-shadow:none; background:var(--accent); padding:0 4px; border-radius:2px; font-weight:800; }
+#hud .ghhp-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#hud .ghhp-status { color:var(--accent); }
+#hud .ghhp-timer { border-left:1px solid #fff4; padding-left:5px; color:var(--gold); }
+#hud .ghhp-next {
+  position:absolute; top:calc(100% + 2px); left:50%; transform:translateX(-50%);
+  padding:2px 8px; border-radius:2px; font-size:11px; color:var(--gold); background:#0d151be6;
+}
+#hud .ghhp-pin {
+  top:0; left:0; gap:4px; color:var(--accent); border-color:var(--accent);
+  padding:2px 5px; background:#0c1218b8; font-size:11px; will-change:transform;
+}
+#hud .ghhp-pin.is-next { opacity:.84; border-style:dashed; font-size:10px; }
+#hud .ghhp-pin-dist { opacity:.88; }
+#hud:has(#score-toggle[aria-expanded=true]) :is(#gh-hardpoint,.ghhp-pin) { visibility:hidden; }
+
+/* Reserve a second line for the next point. On phones the score moves
+   below the utility buttons in portrait, with the feed below the objective. */
+#hud:has(#touch:not([hidden])) #gh-hardpoint { left:var(--safe-mid); top:calc(var(--safe-t) + 53px); }
+#hud:has(#gh-hardpoint:not([hidden])) #notice { top:max(25%,calc(var(--safe-t) + 112px)); }
+@media (max-height:560px), (max-width:620px) {
+  #hud #gh-hardpoint { top:calc(var(--edge) + 44px); font-size:11px; padding:2px 6px; gap:4px; }
+  #hud .ghhp-next { font-size:10px; padding:1px 6px; }
+  #hud .ghhp-pin { font-size:10px; gap:3px; padding:1px 4px; }
+}
+@media (orientation:landscape) {
+  #hud:has(#touch:not([hidden])):has(#gh-hardpoint:not([hidden])) #feed {
+    max-width:min(360px,calc((100% - var(--safe-l) - var(--safe-r)) / 2 - 128px));
+  }
+}
+@media (max-width:620px) and (orientation:portrait) {
+  #hud:has(#gh-hardpoint:not([hidden])) #feed { top:calc(var(--safe-t) + 104px); }
+  #hud:has(#gh-hardpoint:not([hidden])) #notice { top:max(34%,calc(var(--safe-t) + 173px)); }
+}
+#hud[data-fit=narrow]:has(#touch:not([hidden])) #gh-hardpoint { top:calc(var(--safe-t) + 109px); }
+#hud[data-fit=narrow]:has(#touch:not([hidden])):has(#gh-hardpoint:not([hidden])) #feed { top:calc(var(--safe-t) + 151px); }
+#hud[data-fit=narrow]:has(#touch:not([hidden])):has(#gh-hardpoint:not([hidden])) #notice { top:max(34%,calc(var(--safe-t) + 218px)); }
+@media (max-height:540px) and (orientation:portrait) {
+  #hud[data-fit=narrow]:has(#touch:not([hidden])):has(#gh-hardpoint:not([hidden])) #notice {
+    top:calc(var(--safe-t) + 171px); left:calc(var(--safe-l) + 8px); transform:translateY(-50%);
+    max-width:calc(50% - var(--safe-l) - 12px); padding:.15em .35em; gap:.3em; font-size:10px;
+  }
+  #hud[data-fit=narrow][data-stick=right]:has(#touch:not([hidden])):has(#gh-hardpoint:not([hidden])) #notice {
+    left:auto; right:calc(var(--safe-r) + 8px);
+  }
+}

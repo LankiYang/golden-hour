@@ -1,5 +1,7 @@
 import { roundView } from './defusal-view.js';
-import { prepareTeamHud } from './teams.js';
+import { prepareTeamHud, defusalLobby } from './teams.js';
+
+export { defusalLobby };
 
 export function prepareDefusalHud(context) {
   const { engine, mapData, room } = context;
@@ -110,8 +112,4 @@ function siteAt(sites, position) {
     }))) return name;
   }
   return null;
-}
-
-export function defusalLobby(room) {
-  return ['进攻方', '防守方'].map((name,id) => ({ name, id, capacity: room.teamSize || 5 }));
 }

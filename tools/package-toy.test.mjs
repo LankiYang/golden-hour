@@ -24,12 +24,36 @@ async function files(directory, prefix = "") {
   return result.sort();
 }
 
+async function checkOnlinePreview(base) {
+  const { previewOnlineEngine } = await import(new URL('client/online-presentation.js', base));
+  for (const host of ['www.bilibilitoy.com', 'localhost.example.com', '192.168.1.2', ''])
+    assert.equal(previewOnlineEngine(host, 'engine'), false, host + ' must not enable the preview');
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    for (const renderer of [null, 'native', 'standalone'])
+      assert.equal(previewOnlineEngine(host, renderer), false);
+    assert.equal(previewOnlineEngine(host, 'engine'), true);
+  }
+}
+
 async function checkTraining(base) {
   const { loadTrainingCatalog } = await import(new URL('client/maps/training-catalog.js', base));
+  const { usesTrainingEngine } = await import(new URL('client/hosted-training.js', base));
+  const { trainingAdapter } = await import(new URL('client/training-modes.js', base));
   const catalog = await loadTrainingCatalog(async url => {
     assert.equal(url.href, new URL('assets/maps/catalog.json', base).href);
     return new Response(await fs.readFile(url));
   });
+  for (const map of catalog.maps) {
+    for (const mode of map.training.modes) {
+      assert.equal(usesTrainingEngine({ map, mode, preview: true }), true, map.id + '/' + mode.id);
+      assert.equal(usesTrainingEngine({ map, mode }), false, 'production rollout requires opt-in');
+      assert.equal(usesTrainingEngine({ map, mode, preview: true, renderer: 'native' }), false);
+      const adapter = trainingAdapter(mode.id, map.training);
+      if (adapter.style) await fs.access(new URL('client/' + adapter.style + '.css', base));
+      if (adapter.view) assert.equal(typeof await adapter.view(), 'function');
+    }
+    assert.equal(usesTrainingEngine({ map, mode: { id: 'classic' }, preview: true }), false);
+  }
   for (const id of ['hotel', 'nuketown', 'sublevel-07', 'shipment', 'terminal', 'killhouse', 'rust', 'crash', 'favela']) {
     const map = catalog.maps.find(entry => entry.id === id);
     assert.deepEqual(map.training.modes[0], { id: 'tdm', name: '团队死斗' }, id);
@@ -38,10 +62,101 @@ async function checkTraining(base) {
   }
   for (const id of ['hotel', 'nuketown', 'terminal']) {
     const map = catalog.maps.find(entry => entry.id === id);
-    assert.deepEqual(map.training.modes.map(mode => mode.id), ['tdm', 'hardpoint']);
+    const modes = map.training.modes.map(mode => mode.id);
+    assert.deepEqual(modes.slice(0, 2), ['tdm', 'hardpoint']);
+    // The documented teamVariants example appends a release-specific mode.
+    for (const extra of modes.slice(2)) {
+      assert.equal(trainingAdapter(extra), undefined);
+      assert.equal(trainingAdapter(extra, map.training)?.clientAdapter, 'teams');
+    }
   }
   return catalog;
 }
+
+// Check sources without building a package, then apply the same checks to the
+// shipped files. Follow static imports, re-exports, lazy imports and worker URLs.
+async function checkBrowserModules(directory, names) {
+  const modules = new Map();
+  const scripts = names ?? await files(path.join(directory, 'client'), 'client/');
+  for (const name of scripts) {
+    if (!name.startsWith('client/') || !name.endsWith('.js') || name.endsWith('.test.js')) continue;
+    const source = await fs.readFile(path.join(directory, name), 'utf8');
+    const imports = [];
+    modules.set(name, { source, imports });
+    const dependencies = source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'`](\.[^"'`]+)["'`]/g);
+    const workers = source.matchAll(/\bnew URL\(\s*["'`](\.[^"'`]+\.js)(?:[?#][^"'`]*)?["'`]\s*,\s*import\.meta\.url/g);
+    for (const [, dependency] of [...dependencies, ...workers]) {
+      const target = path.posix.join(path.posix.dirname(name), dependency.split(/[?#]/)[0]);
+      if (target.endsWith('.js')) imports.push(target);
+      if (names) assert.ok(names.includes(target), `${name} imports missing public resource ${target}`);
+    }
+  }
+  function dependenciesOf(...entries) {
+    const seen = new Set(entries);
+    for (const entry of seen) {
+      if (entry === 'assets/training/wasm_exec.js') continue;
+      assert.ok(modules.has(entry), 'Missing entry ' + entry);
+      for (const dep of modules.get(entry).imports) seen.add(dep);
+    }
+    return seen;
+  }
+
+  const home = await fs.readFile(path.join(directory, 'index.html'), 'utf8');
+  assert.match(home, /<script\b[^>]*src=["']\.\/client\/bootstrap\.js["']/);
+  assert.doesNotMatch(home, /\bonline=engine\b|\bclient\/(?:online-game|network-match)\.js\b/i);
+  const menu = dependenciesOf('client/bootstrap.js');
+  for (const name of ['pvp', 'hosted-training', 'hosted-training-game'])
+    assert.ok(menu.has('client/' + name + '.js'), 'Menu missing ' + name);
+  assert.ok(!menu.has('client/training.js') && !menu.has('client/renderer.js'));
+
+  const report = dependenciesOf('client/ui/report-view.js', 'client/ui/report-animation.js');
+  for (const file of report) {
+    assert.doesNotMatch(file, /^client\/(?:native-|hosted-training|network-|online-|toy-|progress-ledger|rpk-challenges|bootstrap|pvp|net\.)/,
+      'Report rendering must not import a launcher, account, network or gunsmith installer');
+  }
+  assert.ok(report.has('client/weapon-challenges.js'));
+  const hostOnly = new Set(['engine', 'bootstrap', 'pvp', 'net', 'api-config', 'webrtc', 'socket-transport',
+    'match-view', 'match-pause-board',
+    'connection-policy', 'glass', 'weapon-recovery', 'training-kills', 'progress-ledger', 'telemetry']);
+  for (const page of ['training', 'renderer']) {
+    const html = await fs.readFile(path.join(directory, page + '.html'), 'utf8');
+    const entries = [];
+    for (const [tag] of html.matchAll(/<(?:script\b|link\b(?=[^>]*\b(?:modulepreload|script)\b))[^>]*>/gi)) {
+      const entry = tag.match(/\b(?:src|href)\s*=\s*["']\.\/([^"']+\.js)(?:[?#][^"']*)?["']/);
+      assert.ok(entry, page + '.html has an untracked script ' + tag);
+      entries.push(entry[1]);
+    }
+    assert.ok(entries.includes('client/' + page + '.js'));
+    const deps = dependenciesOf(...entries);
+    for (const name of deps) {
+      if (name === 'assets/training/wasm_exec.js') continue;
+      const message = page + '.html depends on ' + name;
+      assert.doesNotMatch(name, /^client\/(?:native-|hosted-training|online-|network-|toy-|room-|menu-|lobby|ui\/|maps\/(?:lobby-|operator-))/, message);
+      assert.ok(!hostOnly.has(path.posix.basename(name, '.js')), message);
+      const { source } = modules.get(name);
+      // A computed specifier would bypass the dependency traversal above.
+      assert.doesNotMatch(source, /\bimport\s*\((?!\s*["'`][^"'`$]+["'`]\s*\))/, name + ' has a computed import');
+      assert.doesNotMatch(source, /["'`][^"'\n`]*dist\/game\.js|\b(?:window|globalThis)\.(?:GH|toy)\b|\bnew (?:WebSocket|WebTransport|RTCPeerConnection)\b/, message);
+    }
+    assert.ok(deps.has('client/maps/hotel-standalone.js'));
+    if (page === 'training') {
+      assert.ok(!deps.has('client/renderer.js'));
+      for (const dep of ['solo-worker', 'modes/cordon-training', 'modes/hardpoint-view'])
+        assert.ok(deps.has('client/' + dep + '.js'), 'Training missing ' + dep);
+    } else {
+      for (const name of deps) assert.doesNotMatch(name, /^client\/(?:solo-|training\.js|standalone-match\.js|match-core\.js)/);
+    }
+  }
+  for (const name of dependenciesOf('client/match-core.js', 'client/training-session.js')) {
+    assert.doesNotMatch(name, /\/(?:maps|vendor)\/|\/(?:solo-.+|three-runtime|.*-view|training-(?:hud|scene|controls))\.js$/);
+  }
+  for (const name of dependenciesOf('client/actor-view.js', 'client/weapon-model.js'))
+    assert.doesNotMatch(name, /\/maps\/|\/(?:weapon-view|view-arms|first-person-grip|training-.+)\.js$/);
+}
+
+test('standalone pages stay independent of the original menu, accounts and real transports', async () => {
+  await checkBrowserModules(root);
+});
 
 // Exercise the package as a static host would, including a versioned Toy prefix.
 async function serve(t, directory) {
@@ -71,6 +186,7 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.equal(result.bundleHash, hash);
   assert.equal(html.match(/data-api-origin="([^"]*)"/)[1], "https://203.0.113.10:8008");
   assert.ok(!html.includes("data-share-url"));
+  assert.ok(!html.includes("data-local-dev"));
   assert.ok(!html.includes("__GH_BUNDLE_VERSION__"));
   for (const resource of ["./client/pointer-lock.js", "./client/locomotion.js", "./client/startup-geometry.js", "./client/packed-assets.js", "./assets/grips.json", "./client/progress-ledger.js", "./client/native-progress.js", "./client/toy-weapons.js"])
     assert.equal((await fetch(new URL(resource, pageURL))).status, 200, resource);
@@ -92,16 +208,16 @@ test("Toy package serves complete public resources below a versioned path with a
   assert.deepEqual(await fs.readFile(path.join(out, "assets/armoury.json")), await fs.readFile(path.join(root, "assets/armoury.json")));
   const names = await files(out);
   assert.equal(names.length, result.files);
-  // Every relative module dependency must ship too; otherwise the menu can
-  // disappear at module evaluation while the 3D canvas keeps rendering.
-  for (const name of names.filter(name => name.startsWith("client/") && name.endsWith(".js"))) {
-    const source = await fs.readFile(path.join(out, name), "utf8");
-    const dependencies = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'](\.[^"']+)["']/g)];
-    for (const [, dependency] of dependencies) {
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(name), dependency));
-      assert.ok(names.includes(target), `${name} imports missing public resource ${target}`);
-    }
-  }
+  await checkBrowserModules(out, names);
+  for (const name of ['client/hosted-training.js', 'client/hosted-training-game.js',
+    'client/actor-pool.js', 'client/match-view.js', 'client/match-pause-board.js',
+    'client/online-game.js', 'client/online-kit.js', 'client/online-builds.js', 'client/online-layer.js', 'client/online-match-view.js',
+    'client/network-match.js', 'client/network-mode.js', 'client/network-report.js',
+    'client/online-presentation.js', 'client/online-actor-view.js',
+    'client/online-viewmodel.js', 'client/online-weapon-motion.js', 'client/viewmodel-pass.js', 'client/optic-mark.css',
+    'client/actor-kit.js', 'client/maps/hotel-standalone.js', 'client/maps/hotel-standalone-materials.js',
+    'client/training.css', 'client/training-tactics.css', 'client/training-layout.css'])
+    assert.ok(names.includes(name), name);
   for (const name of names) {
     assert.ok(/^(?:(?:index|renderer|training)\.html|i18n-zh\.js|dist\/game\.js|assets\/(?:first-light\.mp3|armoury\.json|grips\.json|startup-pack\.bin|lobby-apron\.webp|hotel-wood-(?:color|surface)\.webp|models\/(?:hotel-operator|hotel-carbine|m200|rpk|acr|vector|scar|mk14)\.[0-9a-f]{16}\.bin)|assets\/training\/(?:solo\.bin|wasm_exec\.js|GO-LICENSE\.txt)|assets\/maps\/(?:catalog\.json|[a-z0-9-]+\/[A-Za-z0-9._-]+\/(?:manifest\.json|world\.json|gameplay\.json|scene\.[0-9a-f]{16}\.bin|build\.json|LICENSE\.txt))|client\/maps\/previews\/(?:hotel|sublevel-07|shipment|terminal|nuketown|killhouse|rust|crash|favela)\.webp|client\/(?:(?:maps|modes|ui|vendor)\/)?(?:[a-z0-9-]+\.(?:js|css)|(?:meshopt-)?LICENSE\.txt))$/.test(name), name);
     assert.ok(!/(?:test|\.pem|\.key|\.git|ops|internal|\.go$)/.test(name), name);
@@ -112,6 +228,7 @@ test("Toy package serves complete public resources below a versioned path with a
   const { fetchAsset, packedBuild } = await import(pathToFileURL(path.join(out, 'client/packed-assets.js')));
   assert.equal(packedBuild, true);
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  await checkOnlinePreview(base);
   const training = await checkTraining(base);
   assert.ok(!training.maps.some(map => map.id === 'cordon-field'));
   for (const name of ['assets/training/solo.bin', 'assets/training/wasm_exec.js', 'assets/training/GO-LICENSE.txt', 'client/solo-worker.js']) {
@@ -242,6 +359,7 @@ test('field candidate serves hashed actor URLs without exposing the second map',
   assert.ok(names.includes('client/maps/previews/cordon-field.webp'));
   const base = pathToFileURL((await fs.realpath(out)) + path.sep);
   const { fetchAsset } = await import(new URL('client/packed-assets.js', base));
+  await checkOnlinePreview(base);
   const catalog = await checkTraining(base);
   const field = catalog.maps.find(map => map.id === 'cordon-field');
   assert.ok(field);

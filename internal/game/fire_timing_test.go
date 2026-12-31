@@ -79,3 +79,38 @@ func TestReloadAfterBufferedShotSpendsTheLastRoundFirst(t *testing.T) {
 		t.Fatal("last shot must spend its round before reload starts")
 	}
 }
+
+// A 600 RPM interval is six ticks. The integer-nanosecond ticker rounds
+// one tick down, putting the second command just outside five exact steps.
+func TestShotBufferWindowAtTickBoundary(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		arrival, dispatch time.Duration
+		queued, fired     bool
+	}{
+		{"one tick", time.Second / 60, 100 * time.Millisecond, true, true},
+		{"too early", time.Second/60 - 2*time.Microsecond, 100 * time.Millisecond, false, false},
+		{"late by five ticks", time.Second / 60, 100*time.Millisecond + 5*time.Second/60 + time.Nanosecond, true, true},
+		{"expired", time.Second / 60, 100*time.Millisecond + 5*time.Second/60 + 2*time.Microsecond, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, a, _, r := pair(t)
+			live(h, r)
+			p := r.Players[a.ID]
+			p.Motion = Motion{Ground: true}
+			p.Weapon = 5 // RPK
+			p.Ammo[p.Weapon] = 2
+			base := h.Started.Add(10 * time.Second)
+			h.Handle(a, Command{Type: "shot", Weapon: "rpk", ShotSeq: 1, Pitch: 1.4})
+			h.Tick(base.Add(tt.arrival))
+			h.Handle(a, Command{Type: "shot", Weapon: "rpk", ShotSeq: 2, Pitch: 1.4})
+			if (p.pendingShot != nil) != tt.queued || p.Ammo[p.Weapon] != 1 {
+				t.Fatalf("expected queued=%v, got pending=%v ammo=%d", tt.queued, p.pendingShot != nil, p.Ammo[p.Weapon])
+			}
+			h.Tick(base.Add(tt.dispatch))
+			if p.pendingShot != nil || (p.Ammo[p.Weapon] == 0) != tt.fired {
+				t.Fatalf("expected fired=%v, got pending=%v ammo=%d", tt.fired, p.pendingShot != nil, p.Ammo[p.Weapon])
+			}
+		})
+	}
+}

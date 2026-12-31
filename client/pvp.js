@@ -3,15 +3,17 @@ import { installMenuScore } from "./menu-score.js";
 import { Connection } from "./net.js";
 import { Engine } from "./engine.js";
 import { installMenuPages } from './menu-layout.js';
+import { createNativeReports } from './native-report.js';
 import { loadApiConfig } from "./api-config.js";
 import { createOnlineLobby, difficultyLabel } from "./online-lobby.js";
+import { createHostedTraining, usesTrainingEngine } from "./hosted-training.js";
 import { createSoloSession } from "./solo-session.js";
+import { prepareOnlineActors, prepareOnlinePresentation, previewOnlineActors, previewOnlineEngine } from "./online-presentation.js";
 import { RoomSession } from "./room-session.js";
 import { mapLoader } from "./room-scene.js";
 import { MatchLoading } from './match-loading.js';
-import { MapPicker } from './maps/map-picker.js';
+import { createTrainingPicker } from "./training-picker.js";
 import { classicTraining, prepareClassicTraining } from './classic-training.js';
-import { loadTrainingCatalog, teamTraining } from './maps/training-catalog.js';
 import { ToyAccount } from "./toy-account.js";
 import { isLocalDevSession, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
@@ -23,18 +25,20 @@ import { installNativeProgress } from "./native-progress.js";
 import { installWeaponChallenges } from "./rpk-challenges.js";
 import { ToyWeaponAccess, installWeaponGate } from "./toy-weapons.js";
 import { DEFAULT_PRIMARY_WEAPON, WEAPON_DISPLAY_NAMES } from "./weapon-catalog.js";
-import { el, navButton, pageShell, stackLayout } from "./ui/primitives.js";
 import { createMenuRouter } from "./ui/menu-router.js";
 import { configureMenuSlots } from "./ui/menu-slots.js";
 import { installMWLobby } from "./ui/lobby-theme.js";
 
-export function startGame(runtime) {
+export async function startGame(runtime) {
   const net = new Connection();
   const engine = new Engine(net, { runtime });
   const account = new ToyAccount();
   const localDev = isLocalDevSession({ account });
   const onlineKills = new OnlineKills(account);
   const query = new URLSearchParams(location.search);
+  // A loopback QA server can still enforce Toy login for multiplayer.
+  // Selecting a renderer is entirely separate from granting an identity.
+  const trainingPreview = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
   const multiplayerEnabled = document.documentElement.dataset.apiOrigin !== "";
   let identityAuthBusy = false;
   const { ctx, devices, touch, game } = runtime;
@@ -61,7 +65,7 @@ export function startGame(runtime) {
       { key: "ranks", act: "toy-ranks", label: "击杀排行榜", hint: "Toy · 跨局累计 ›", visible: account.isToy },
     ],
     pause: [
-      { native: "resume" },
+      { key: "resume", native: "resume" },
       { key: "fullscreenResume", act: "fullscreen-resume", label: "全屏并继续", hint: "锁定鼠标 ›" },
       { native: "gunsmith" },
       { native: "settings" },
@@ -75,6 +79,15 @@ export function startGame(runtime) {
   const roomButton = menuSlots.pause.online;
   const dragButton = menuSlots.pause.drag;
   const fullscreenResume = menuSlots.pause.fullscreenResume;
+  const resumeButton = menuSlots.pause.resume;
+  const pauseActions = [resumeButton, fullscreenResume, dragButton];
+  const resumeLabel = resumeButton.querySelector("b");
+  let resumeText;
+  function showRecovery(active) {
+    for (const item of pauseActions) item.disabled = active;
+    if (active) resumeText = resumeLabel.textContent;
+    resumeLabel.textContent = active ? "正在重连…" : resumeText;
+  }
   function syncFullscreenResume() {
     fullscreenResume.hidden = devices?.effective !== "keyboard" ||
       !!(document.fullscreenElement || document.webkitFullscreenElement) ||
@@ -88,10 +101,24 @@ export function startGame(runtime) {
 
 
   const origin = document.documentElement.dataset.apiOrigin;
+  const previewScene = previewOnlineActors(location.hostname, query.get("online"));
+  const previewActors = previewScene || previewOnlineActors(location.hostname, query.get("actors"));
+  // The independent client takes over only the combat part of this room.
+  // Never give a renderer its own identity, transport, or progress account.
+  const previewGame = multiplayerEnabled && previewOnlineEngine(location.hostname, query.get("online"));
+  const online = previewGame ? new (await import('./online-game.js')).OnlineGame({
+    net, runtime, account, router, getProgression: () => progression,
+    changedAccount: () => onlineKills.changedAccount,
+    gate: { canEquipWeapon: id => challenges.canEquipWeapon(id) },
+    onError: error => session.fail(error),
+  }) : engine;
+  const matchActive = () => engine.active || online.active;
   const session = new RoomSession({
-    net, engine, account, onlineKills, loading: matchLoading, authorize: authorizePlayer,
+    preparePresentation: previewScene ? prepareOnlinePresentation : previewActors ? prepareOnlineActors : undefined,
+    net, engine: online, account, onlineKills, loading: matchLoading, authorize: authorizePlayer,
     getMap: mapLoader(origin, location.href),
     async config() {
+      if (online === engine) void nativeReports.prepare();
       const config = await loadApiConfig(origin, location.href);
       if (query.get("transport") === "webrtc" || document.documentElement.dataset.preferredTransport === "webrtc")
         config.preferredTransport = "webrtc";
@@ -100,11 +127,16 @@ export function startGame(runtime) {
     createUI(session) {
       return {
         ...createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled, session, authorizing: () => identityAuthBusy }),
-        joined: onJoined, left: onLeft,
+        joined: onJoined, left: onLeft, recovery: showRecovery,
       };
     },
   });
   const lobby = session.ui;
+  if (previewGame && $("online-room")) $("online-room").matchStats = () => online.stats();
+  else if (previewActors && $("online-room")) {
+    $("online-room").actorStats = () => engine.onlineActorView?.stats() ?? null;
+    if (previewScene) $("online-room").weaponStats = () => engine.onlineViewmodel?.stats() ?? null;
+  }
   const { page, onlinePicker, syncModeSelection, setJoinBusy, status, error, render: renderRoom, catalog: ensureCatalog } = lobby;
   function onJoined() {
     roomButton.hidden = false;
@@ -122,118 +154,27 @@ export function startGame(runtime) {
       status("连接未完成");
     } else {
       renderRoom();
-      menus.go("main");
+      if (menus.page !== "main") menus.go("main");
       status("已退出房间。空位由人机接替。");
     }
   }
-  let solo = null;
+  let solo = null, hosted = null;
   const inMatch = () => (solo ?? session).inMatch;
   const leave = () => (solo ?? session).leave();
   const command = value => session.command(value);
   const join = (...args) => session.join(...args);
 
-  const trainingPage = pageShell({
-    menus,
-    id: "training",
-    title: "单人训练",
-    meta: "离线 · 单人作战",
-    backAct: "training-back",
-    legend: [
-      { keys: ["↑", "↓"], label: "导航" },
-      { keys: ["←", "→"], label: "选择地图" },
-      { keys: ["ENTER"], label: "确认" },
-      { keys: ["ESC"], label: "返回" },
-    ],
-    body: stackLayout({
-      className: "training-layout",
-      children: [
-        el("h3", { className: "sech", id: "training-map-heading", text: "选择地图" }),
-        el("div", { id: "training-map", className: "map-grid", role: "radiogroup", "aria-labelledby": "training-map-heading" }),
-        el("p", { className: "map-notice", id: "training-status", role: "status" }),
-        el("div", { className: "training-actions" },
-          el("div", { id: "training-mode", className: "mw-training-diff", hidden: true },
-            el("span", { className: "mw-seg-label", text: "作战模式" }),
-            el("div", { id: "training-mode-tabs", className: "mw-seg-group", role: "radiogroup", "aria-label": "作战模式" })),
-          el("div", { className: "mw-training-diff" },
-            el("span", { id: "training-difficulty", className: "mw-seg-label", text: "人机难度" }),
-            el("div", { id: "training-difficulty-tabs", className: "mw-seg-group", role: "radiogroup", "aria-label": "人机难度" }),
-          ),
-          navButton({ id: "training-start", act: "training-start", label: "开始训练", hint: "部署演练 ▸", primary: true }),
-        ),
-      ],
-    }),
+  const trainingPicker = createTrainingPicker({
+    router, fallbackMap: runtime.trainingMap, getDifficulty: () => ctx.settings.difficulty,
+    difficultyLabel, onStart: startTraining,
+    onBack() {
+      if (hosted) return hosted.cancel();
+      if (trainingRequest) { cancelTraining(); return; }
+      if (solo) { void solo.leave(); return; }
+      menus.go("main");
+      training?.focus({ preventScroll: true });
+    },
   });
-  const trainingPicker = new MapPicker($('training-map'), 'training-map');
-  let selectedMode, soloTier = "normal";
-  function lockTrainingSelection(locked) {
-    trainingPicker.setDisabled(locked);
-    $('training-start').disabled = locked;
-    renderTrainingDifficultyTabs();
-  }
-
-  function renderTrainingDifficultyTabs() {
-    const profile = trainingPicker.selected?.training;
-    if (!profile) return;
-    const modes = profile.classic ? [...profile.modes, classicTraining] : profile.modes;
-    $("training-mode").hidden = !modes.length;
-    selectedMode = modes.find(m => m.id === selectedMode?.id) ?? modes[0];
-    if (profile.cooperative && !profile.difficulties.includes(soloTier)) soloTier = profile.defaultDifficulty;
-    $("training-mode-tabs").replaceChildren(...modes.map(mode => el("button", {
-      type:"button", role:"radio", text:mode.name, disabled:trainingPicker.disabled, "aria-checked":String(mode === selectedMode),
-      className:mode === selectedMode ? "mw-seg-btn is-active" : "mw-seg-btn",
-      on:{click:() => { selectedMode = mode; renderTrainingDifficultyTabs(); }},
-    })));
-    const container = $("training-difficulty-tabs");
-    if (!container) return;
-    const survival = profile.cooperative;
-    const currentTier = survival ? soloTier : ctx.settings.difficulty || "regular";
-    const tiers = profile.difficulties.map(id => ({id, label:difficultyLabel(id)}));
-    label("training-difficulty", profile.difficultyLabel + " · " + difficultyLabel(currentTier));
-    container.replaceChildren(...tiers.map(tier => {
-      const active = tier.id === currentTier;
-      return el("button", {
-        type: "button",
-        className: active ? "mw-seg-btn is-active" : "mw-seg-btn",
-        role: "radio",
-        "aria-checked": String(active),
-        disabled: trainingPicker.disabled,
-        text: tier.label,
-        on: {
-          click: () => {
-            if (survival) { soloTier = tier.id; renderTrainingDifficultyTabs(); return; }
-            const order = teamTraining.difficulties;
-            const delta = order.indexOf(tier.id) - Math.max(0, order.indexOf(currentTier));
-            if (delta !== 0) menus._act("difficulty", delta);
-            renderTrainingDifficultyTabs();
-          },
-        },
-      });
-    }));
-  }
-
-  let trainingCatalog;
-  function openTraining() {
-    menus.go('training');
-    if (trainingCatalog) {
-      renderTrainingDifficultyTabs();
-      return;
-    }
-    lockTrainingSelection(true);
-    label('training-status', '正在读取地图…');
-    trainingCatalog = loadTrainingCatalog().then(catalog => {
-      selectedMode = null;
-      trainingPicker.setMaps(catalog.maps, catalog.defaultMap);
-      label('training-status', '');
-    }).catch(() => {
-      trainingCatalog = null;
-      const fallback = { ...runtime.trainingMap, training: { ...teamTraining, modes: [classicTraining] } };
-      trainingPicker.setMaps([fallback], fallback.id);
-      label('training-status', `地图列表加载失败，仅可在${fallback.name}进行经典训练。返回后可重试。`);
-    }).finally(() => {
-      lockTrainingSelection(false);
-      if (menus.page === 'training') trainingPicker.focus();
-    });
-  }
 
   function cancelTraining() {
     const request = trainingRequest;
@@ -243,7 +184,7 @@ export function startGame(runtime) {
     request.abort();
     matchLoading.hide();
     engine.cancelDeployment();
-    label('training-status', '已取消加载');
+    trainingPicker.status('已取消加载');
   }
 
   function releaseTraining() {
@@ -251,28 +192,46 @@ export function startGame(runtime) {
     activeTraining = null;
   }
 
-  async function startTraining() {
-    const map = trainingPicker.selected;
-    if (!map || !selectedMode || trainingPicker.disabled || solo || trainingRequest || session.room || session.busy) return;
-    label('training-status', '');
+  async function startTraining({ map, mode, difficulty }) {
+    if (solo || hosted || trainingRequest || session.room || session.busy) return;
+    trainingPicker.status('');
     ctx.audio.init();
-    if (selectedMode !== classicTraining) {
-      solo = createSoloSession({engine, account, progression, loading:matchLoading, map, mode:selectedMode,
-        difficulty: map.training.cooperative ? soloTier : ctx.settings.difficulty || map.training.defaultDifficulty,
-        onExit(message) {
-          solo = null;
-          lockTrainingSelection(false);
-          dragButton.hidden = true;
-          menus.go('training', true);
-          label('training-status', message || '');
+    if (runtime.borrowCanvas && usesTrainingEngine({
+      map, mode, preview: trainingPreview, renderer: query.get('training'),
+    })) {
+      trainingPicker.setDisabled(true);
+      hosted = createHostedTraining({
+        runtime, account, progression, router, preview: trainingPreview, map, mode, difficulty, loading: matchLoading,
+        gate: { canEquipWeapon: id => challenges?.canEquipWeapon?.(id) ?? access.canUse(id) },
+        onExit(message, home) {
+          hosted = null;
+          trainingPicker.setDisabled(false);
+          ctx.hud.show('menu');
+          if (!home) menus.go('training', true);
+          trainingPicker.status(message || '');
+          toyMenus.render();
         },
       });
-      lockTrainingSelection(true);
+      return hosted.start();
+    }
+    void nativeReports.prepare();
+    if (mode !== classicTraining) {
+      solo = createSoloSession({
+        engine, account, progression, loading: matchLoading, map, mode, difficulty,
+        onExit(message) {
+          solo = null;
+          trainingPicker.setDisabled(false);
+          dragButton.hidden = true;
+          menus.go('training', true);
+          trainingPicker.status(message || '');
+        },
+      });
+      trainingPicker.setDisabled(true);
       return solo.join('quick');
     }
     const request = trainingRequest = new AbortController();
     const { signal } = request;
-    lockTrainingSelection(true);
+    trainingPicker.setDisabled(true);
     matchLoading.begin(map.name, classicTraining.name, { message: '正在读取地图配置', cancelLabel: '取消加载', onCancel: cancelTraining });
     // Reserve the user gesture for mouse capture like online deployment.
     engine.prepareDeployment();
@@ -282,7 +241,7 @@ export function startGame(runtime) {
       });
       signal.throwIfAborted();
       engine.deploymentRequested = false;
-      menus._act('deploy', 1);
+      router.act('deploy', 1);
       matchLoading.finish();
     } catch (failure) {
       releaseTraining();
@@ -291,28 +250,20 @@ export function startGame(runtime) {
         matchLoading.hide();
         ctx.hud.show('menu');
         menus.go('training', true);
-        label('training-status', failure.name === 'TimeoutError' ? '读取地图配置超时，请重试。' : failure.message || '加载失败，请重试。');
+        trainingPicker.status(failure.name === 'TimeoutError' ? '读取地图配置超时，请重试。' : failure.message || '加载失败，请重试。');
       }
     } finally {
       trainingRequest = null;
-      lockTrainingSelection(false);
-      if (menus.page === 'training') trainingPicker.focus();
+      trainingPicker.setDisabled(false);
+      trainingPicker.focus();
     }
   }
 
-  const originalKey = menus._key;
-  menus._key = function (event) {
-    const picker = this.page === 'online' ? onlinePicker : this.page === 'training' ? trainingPicker : null;
-    if (!event.altKey && !event.metaKey && !event.ctrlKey && picker &&
-        ['ArrowLeft', 'ArrowRight'].includes(event.code) &&
-        picker.move(document.activeElement, event.code === 'ArrowLeft' ? -1 : 1)) {
-      if (picker === onlinePicker) syncModeSelection(); else renderTrainingDifficultyTabs();
-      this.cb.sound('hover');
-      event.preventDefault();
-      return;
-    }
-    return originalKey.call(this, event);
-  };
+  router.registerHorizontal("online", (focused, delta) => {
+    if (!onlinePicker.move(focused, delta)) return false;
+    syncModeSelection();
+    return true;
+  });
 
   router.registerPage("online", {
     element: page,
@@ -328,17 +279,6 @@ export function startGame(runtime) {
     },
   });
 
-  router.registerPage("training", {
-    element: trainingPage,
-    onEnter() { trainingPicker.focus(); },
-    onBack() {
-      if (trainingRequest) { cancelTraining(); return; }
-      if (solo) { void solo.leave(); return; }
-      menus.go("main");
-      training?.focus({ preventScroll: true });
-    },
-  });
-
   if (multiplayerEnabled) {
     router.registerPrefix("online-room:", roomId => {
       const entry = [...$("online-list").querySelectorAll("button[data-act]")]
@@ -346,22 +286,21 @@ export function startGame(runtime) {
       join("listed", roomId, ["countdown", "live"].includes(entry?.dataset.phase));
     }, { sound: "click" });
   }
-  for (const picker of [onlinePicker, trainingPicker]) {
-    router.registerPrefix(picker.action + ":", mapId => {
-      if (picker.select(mapId)) {
-        menus.cb.sound("click");
-        if (picker === onlinePicker) syncModeSelection(); else renderTrainingDifficultyTabs();
-      }
-    });
-  }
+  router.registerPrefix(onlinePicker.action + ":", mapId => {
+    if (onlinePicker.select(mapId)) {
+      menus.cb?.sound?.("click");
+      syncModeSelection();
+    }
+  });
 
   const originalResume = menus.cb.onResume,
     originalQuit = menus.cb.onQuit,
     originalAgain = menus.cb.onAgain;
-  menus.cb.onResume = () => (engine.active ? resume() : originalResume());
+  menus.cb.onResume = () => hosted ? hosted.resume() : matchActive() ? resume() : originalResume();
   menus.cb.onQuit = () => {
+    if (hosted) return hosted.quit();
     if (solo && menus.page === "end") return leave().then(() => menus.go("main"));
-    if (engine.active) return leave();
+    if (matchActive()) return leave();
     try { originalQuit(); }
     finally {
       releaseTraining();
@@ -369,8 +308,9 @@ export function startGame(runtime) {
     }
   };
   menus.cb.onAgain = () => {
-    if (solo) return solo.leave().then(startTraining);
-    if (engine.active) {
+    if (hosted) return hosted.again();
+    if (solo) return solo.leave().then(trainingPicker.start);
+    if (matchActive()) {
       openRoom();
       return;
     }
@@ -379,17 +319,24 @@ export function startGame(runtime) {
   const progression = installNativeProgress({
     runtime, account,
     onLoadoutChange() {
-      if (engine.active && session.room) updateLoadout();
+      if (online.active && session.room) updateLoadout();
     },
   });
   const challenges = installWeaponChallenges({ runtime, progression, account });
   const access = new ToyWeaponAccess(account, undefined, { localDev });
   onlineKills.progression = progression;
-  const toyMenus = installToyMenus({ account, engine, progression, access, localDev, router });
+  const toyMenus = installToyMenus({
+    account, engine: { ctx, player: runtime.player, get active() { return matchActive(); } },
+    progression, access, localDev, router,
+  });
   installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize, router });
-  installMenuPages(menus, document, () => activeTraining?.mapName);
-  installMWLobby({ menus, account });
-  const trainingKills = installTrainingKills({ runtime, account, progression, isOnline: () => engine.active });
+  const nativeReports = createNativeReports({
+    runtime, engine, progression,
+    classic: () => activeTraining && { mapName: activeTraining.mapName, confirmedKills: trainingKills.confirmedKills },
+  });
+  installMenuPages(menus, document, () => hosted?.mapName ?? activeTraining?.mapName, nativeReports);
+  installMWLobby({ menus, account, router });
+  const trainingKills = installTrainingKills({ runtime, account, progression, isOnline: () => matchActive() || !!hosted });
   function saveKills() {
     trainingKills.sample();
     void account.flush();
@@ -408,24 +355,11 @@ export function startGame(runtime) {
       ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
     }
     label("online-loadout", (WEAPON_DISPLAY_NAMES[ctx.settings.primary] || WEAPON_DISPLAY_NAMES[DEFAULT_PRIMARY_WEAPON]) + " ›");
-    const loadout = engine.loadoutCommand(ctx.settings.primary);
-    const loadoutKey = JSON.stringify(loadout);
-    if (engine.active && session.room && net.writer && !session.busy && engine.loadoutKey !== loadoutKey) {
-      engine.loadoutKey = loadoutKey;
-      engine.primary = engine.supportedPrimary(ctx.settings.primary);
-      if (!inMatch()) {
-        engine.resetArsenal(engine.primary);
-        engine.applySpecs();
-      }
-      if (!inMatch()) command(loadout);
-      else {
-        const { type, weapon, ...fields } = loadout;
-        command({ type: "loadout", ...fields });
-      }
-    }
+    session.updateLoadout(ctx.settings.primary);
   }
   function openRoom() {
-    if (engine.active) {
+    if (previewGame && online.active) online.showRoom();
+    else if (engine.active) {
       engine.stopInput();
       engine.dragActive = false;
       engine.input.unlock();
@@ -448,7 +382,7 @@ export function startGame(runtime) {
     }
   }
   async function openOnlineLobby() {
-    if (session.room || engine.active) return openRoom();
+    if (session.room || online.active) return openRoom();
     openRoom();
     lobby.clearError();
     if (localDev) {
@@ -467,6 +401,9 @@ export function startGame(runtime) {
   }
   function resume(drag = false) {
     if (!inMatch()) return openRoom();
+    // Keyboard, controller and touch shortcuts can bypass disabled buttons.
+    if (!solo && !session.canResume) return;
+    if (previewGame && !solo) return online.resume(drag);
     solo?.net.setPaused(false);
     engine.lastUpdateAt = null;
     game.state = "playing";
@@ -482,18 +419,16 @@ export function startGame(runtime) {
   router.registerActions({
     "fullscreen-resume": () => {
       // Request lock first. Fullscreen may consume the click's activation.
-      if (menus.page !== "pause") return;
+      if (menus.page !== "pause" || session.recovering) return;
       menus.cb.onResume();
       void requestFullscreenElement().then(result => {
         if (!result.entered) ctx.hud.hint("当前窗口不允许全屏，可继续使用窗口模式。", 5);
       });
     },
     training: () => {
-      if (solo || session.room || session.busy) void leave().then(openTraining);
-      else openTraining();
+      if (solo || session.room || session.busy) void leave().then(trainingPicker.open);
+      else trainingPicker.open();
     },
-    "training-back": () => menus.back(),
-    "training-start": startTraining,
     ...(multiplayerEnabled ? {
       online: () => void openOnlineLobby(),
       "online-back": () => menus.back(),

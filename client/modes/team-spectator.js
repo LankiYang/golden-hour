@@ -1,3 +1,5 @@
+import { canSpectate, hideSpectated, restoreSpectated, samePlayer } from '../remote-actors.js';
+
 const eyeHeight = { stand: 1.62, crouch: 1.03, slide: .78 };
 
 export function prepareTeamSpectator(engine, canWatch = () => true) {
@@ -14,7 +16,7 @@ export function prepareTeamSpectator(engine, canWatch = () => true) {
   document.querySelector('#dresp').after(watch);
   const [back, label, next] = watch.children;
   const candidates = [];
-  let snapshot, viewing, focused, padMask = 0;
+  let viewing, focused, padMask = 0;
 
   const cycle = direction => {
     if (!focused || candidates.length < 2) return;
@@ -42,13 +44,10 @@ export function prepareTeamSpectator(engine, canWatch = () => true) {
   };
 
   function hide() {
-    viewing = snapshot = null;
+    viewing = null;
     candidates.length = 0;
     padMask = 0;
-    // A dispose or a round reset may run before the next remote render.
-    if (focused && engine.lastSnapshot?.players.some(p =>
-      p.alive && p.connected && engine.remotes.get(p.id) === focused))
-      focused.rig.root.visible = true;
+    restoreSpectated(focused);
     focused = null;
     if (watch.hidden) return;
     watch.hidden = true;
@@ -56,27 +55,32 @@ export function prepareTeamSpectator(engine, canWatch = () => true) {
   }
 
   engine.modeSpectate = () => {
-    const { player, lastSnapshot } = engine;
+    const { player, lastSnapshot, roster, remotes } = engine;
     if (engine.game.state !== 'playing' || engine.phase !== 'live' || player.alive || !lastSnapshot || !canWatch()) {
       hide();
       return;
     }
-    if (snapshot !== lastSnapshot) {
-      snapshot = lastSnapshot;
-      candidates.length = 0;
-      for (const p of snapshot.players)
-        if (p.id !== engine.net.id && p.team === player.team && p.alive && p.connected) candidates.push(p.id);
+    // A roster event may lead the snapshot, which in turn leads the drawn
+    // frame. Only list teammates that can actually be followed this frame.
+    restoreSpectated(focused);
+    candidates.length = 0;
+    const team = player.team, localID = Number(engine.net.id);
+    const self = roster?.get(localID);
+    if (self?.connected === false || (self?.team != null && self.team !== team)) return hide();
+    for (const p of lastSnapshot.players) {
+      if (samePlayer(p.id, localID)) {
+        if (p.team !== team || p.alive) return hide();
+        continue;
+      }
+      if (p.team !== team || !p.alive || !p.connected) continue;
+      const member = roster?.get(p.id);
+      if ((self && !member) || member?.connected === false || (member?.team != null && member.team !== team)) continue;
+      if (canSpectate(engine, remotes.get(p.id))) candidates.push(p.id);
     }
-    const ready = id => engine.remotes.get(id)?.rig.root.visible;
-    if (!candidates.includes(viewing) || !ready(viewing)) viewing = candidates.find(ready);
-    focused = engine.remotes.get(viewing);
-    if (!focused) {
-      hide();
-      return;
-    }
+    if (!candidates.includes(viewing)) viewing = candidates[0];
+    focused = remotes.get(viewing);
+    if (!hideSpectated(engine, focused)) return hide();
 
-    // The remote renderer restores rig visibility before this runs next frame.
-    focused.rig.root.visible = false;
     const { pos, yaw, pitch, stance } = focused.state;
     camera.position.copy(pos);
     camera.position.y += eyeHeight[stance];
@@ -102,6 +106,7 @@ export function prepareTeamSpectator(engine, canWatch = () => true) {
     const entered = mask & ~padMask;
     padMask = mask;
     if (entered === 1 || entered === 2) cycle(entered === 1 ? -1 : 1);
+    return true;
   };
 
   return () => {

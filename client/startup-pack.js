@@ -26,9 +26,9 @@ async function inflateRawBytes(compressed) {
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
 
-async function decodeWebPImage(bytes, { data = false, maxDim = 0 } = {}) {
+async function decodeWebPImage(bytes, { data = false, maxDim = 0, copyFallback = false } = {}) {
   if (typeof globalThis.createImageBitmap !== "function" || typeof globalThis.Blob !== "function") {
-    return { bytes, width: 0, height: 0, _rawWebp: true };
+    return { bytes: copyFallback ? bytes.slice() : bytes, width: 0, height: 0, _rawWebp: true };
   }
   const blob = new Blob([bytes], { type: "image/webp" });
   const opts = data ? { premultiplyAlpha: "none", colorSpaceConversion: "none" } : undefined;
@@ -109,11 +109,14 @@ export async function decodeStartupPack(buffer, expectedSource, { textureLimit =
         decodedChunks[idx] = await decodeWebPImage(slice, {
           data: !!chunk.data,
           maxDim: chunk.keepFullRes ? 0 : textureLimit,
+          copyFallback: armsOnly,
         });
       } else if (chunk.encoding === "deflate-raw") {
         decodedChunks[idx] = await inflateRawBytes(slice);
       } else if (chunk.encoding === "raw") {
-        decodedChunks[idx] = slice;
+        // A match keeps the 16 KiB sleeve noise alive for the whole round.
+        // Give partial reads their own chunks so the rest of the pack can be reclaimed.
+        decodedChunks[idx] = armsOnly ? slice.slice() : slice;
       } else {
         throw Error(`Unsupported chunk encoding: ${chunk.encoding}`);
       }

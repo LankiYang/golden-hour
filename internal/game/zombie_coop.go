@@ -3,6 +3,7 @@ package game
 import (
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -233,10 +234,6 @@ func roomDifficulty(r *Room) string {
 	return botDifficultyName(r.Difficulty)
 }
 
-func coopPrimary(slot int) bool {
-	return slot >= 0 && slot < numWeapons && slot != weaponSlots["pistol"]
-}
-
 func (z *zombieCoop) startingRounds(p *Player, slot int) int {
 	w := p.weapon(slot)
 	if z.cordon != nil {
@@ -267,7 +264,7 @@ func (z *zombieCoop) addSeat(h *Hub, r *Room, p *Player) {
 		h.spawnState(r, p)
 	}
 	primary := p.Weapon
-	if !coopPrimary(primary) {
+	if !isPrimarySlot(primary) {
 		primary = weaponSlots["ar"]
 	}
 	p.Weapon = primary
@@ -299,6 +296,13 @@ func (z *zombieCoop) onDeploymentReady(elapsed float64) {
 }
 
 func (z *zombieCoop) OnRoundStart(h *Hub, r *Room) {
+	// The last held slot can be the sidearm. Keep that seat's primary
+	// unless the player selected a different one in the postgame lobby.
+	for id, seat := range z.seats {
+		if p := r.Players[id]; p != nil && p.Weapon == weaponSlots["pistol"] && isPrimarySlot(seat.primary) {
+			p.Weapon = seat.primary
+		}
+	}
 	rules := z.rules
 	difficulty := rules.Difficulties[z.normalizeDifficulty(r.Difficulty)]
 	*z = zombieCoop{rules: rules, cordon: z.cordon, difficulty: difficulty, stage: 0, status: "整备", deadline: h.Now + 3 + rules.Timing.SetupSeconds,
@@ -418,6 +422,16 @@ func (z *zombieCoop) prepare(h *Hub, r *Room) {
 			statsKills, statsDeaths, statsScore := p.Kills, p.Deaths, p.Score
 			h.spawnState(r, p)
 			p.Ammo, p.Reserve, p.Weapon = ammo, reserve, weapon
+			// spawnState applies queued parts. Return any displaced rounds
+			// to the same gun's reserve within its existing carry limit.
+			// A larger magazine still needs a reload, even when holstered.
+			for _, slot := range [...]int{seat.primary, weaponSlots["pistol"]} {
+				if capacity := p.weapon(slot).Mag; p.Ammo[slot] > capacity {
+					excess := p.Ammo[slot] - capacity
+					p.Ammo[slot] = capacity
+					z.grantAmmo(p, slot, excess)
+				}
+			}
 			p.Kills, p.Deaths, p.Score = statsKills, statsDeaths, statsScore
 			p.HP = z.rules.Recovery.RespawnHP
 			seat.downUntil = 0
@@ -698,6 +712,22 @@ func (z *zombieCoop) Tick(h *Hub, r *Room) {
 				self = z.selfState(h, r, p, seat)
 			}
 			state["type"], state["round"], state["self"], state["remaining"] = "coop-state", r.Round, self, math.Max(0, z.deadline-h.Now)
+			// A late observer or resumed player may have missed the damage
+			// event. Only the casualty receives their own bleed-out timer.
+			var downed []uint32
+			for otherID, seat := range z.seats {
+				if otherID == id || seat.downUntil <= h.Now {
+					continue
+				}
+				other := r.Players[otherID]
+				if other != nil && other.Peer != nil && !other.Alive && other.Team == p.Team {
+					downed = append(downed, otherID)
+				}
+			}
+			if len(downed) > 0 {
+				slices.Sort(downed)
+				state["downed"] = downed
+			}
 			if z.cordon != nil && z.cordon.relay {
 				state["remaining"] = math.Max(0, r.EndAt-h.Now)
 			}
@@ -1418,12 +1448,12 @@ func (z *zombieCoop) equip(r *Room, p *Player, slot int) bool {
 	seat := z.seats[p.ID]
 	// Lobby and waiting players only select a primary. addSeat owns ammo.
 	if seat == nil || r.Phase == "lobby" || r.Phase == "over" {
-		return coopPrimary(slot)
+		return isPrimarySlot(slot)
 	}
 	if slot == weaponSlots["pistol"] || slot == seat.primary {
 		return true
 	}
-	if !coopPrimary(slot) || z.stage > 0 || z.status != "整备" {
+	if !isPrimarySlot(slot) || z.stage > 0 || z.status != "整备" {
 		return false
 	}
 	p.Ammo[seat.primary], p.Reserve[seat.primary] = 0, 0

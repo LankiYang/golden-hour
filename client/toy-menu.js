@@ -1,7 +1,7 @@
 import {
   STANDARD_LEGEND, actionButton, el, navButton, pageShell, sectionHeader, splitLayout,
 } from "./ui/primitives.js";
-import { createMenuRouter } from "./ui/menu-router.js";
+import { createMenuRouter, observeMainRefresh } from "./ui/menu-router.js";
 
 // Extend the native menu controller via shared UI primitives and the unified router.
 export function installToyMenus({ account, engine, progression, access, localDev = false, router }) {
@@ -161,12 +161,7 @@ export function installToyMenus({ account, engine, progression, access, localDev
     "toy-refresh": () => void ranks(true),
     "toy-sync": () => void account.retrySync().then(render),
   });
-  const originalRefresh = menus._refreshMain;
-  menus._refreshMain = function (...args) {
-    const result = originalRefresh.apply(this, args);
-    render();
-    return result;
-  };
+  observeMainRefresh(menus, { after: render });
   account.addEventListener("change", render);
   void account.prepare().then(render);
   render();

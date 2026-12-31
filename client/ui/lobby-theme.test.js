@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAIN_CARD_META, enhanceMainCard, installMWLobby } from "./lobby-theme.js";
+import { createMenuRouter } from "./menu-router.js";
 
 function createFakeMainDom() {
   class Node {
@@ -219,4 +220,28 @@ test("installMWLobby builds V2 top utility nav, 3-card dock with Armory loadcard
   // Legend switches to ←/→ and hides duplicate adjust hint
   assert.deepEqual(legend.children[0].querySelectorAll("kbd").map(k => k.textContent), ["←", "→"]);
   assert.equal(legend.children[2].classList.contains("mw-legend-adjust"), true);
+});
+
+test("desktop card navigation keeps the existing key adapter and skips disabled and hidden cards", () => {
+  const { doc, main, cards, loadcard } = createFakeMainDom();
+  const calls = [];
+  const menus = { page: "main", pages: { main }, _key(event) { calls.push(event.code); } };
+  const router = createMenuRouter(menus), key = menus._key;
+  router.registerAction("gunsmith", () => calls.push("armory"));
+  installMWLobby({ menus, router, doc });
+  assert.equal(installMWLobby({ menus, router, doc }), null);
+  assert.equal(menus._key, key);
+  cards[0].focus();
+  cards[1].disabled = true;
+  menus._key({ code: "KeyD" });
+  assert.equal(doc.activeElement, loadcard);
+  loadcard.dispatch("keydown", { code: "Space" });
+  cards[1].disabled = false;
+  cards[1].hidden = true;
+  menus._key({ code: "KeyA" });
+  assert.equal(doc.activeElement, cards[0]);
+  doc.body.classList.add("compact-menu");
+  menus._key({ code: "ArrowRight" });
+  assert.equal(doc.activeElement, cards[0]);
+  assert.deepEqual(calls, ["armory", "ArrowRight"]);
 });

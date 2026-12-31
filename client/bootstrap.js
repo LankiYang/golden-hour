@@ -7,7 +7,7 @@ import { installOperatorLobby } from "./maps/operator-lobby.js";
 import { preloadApron } from "./maps/lobby-apron.js";
 import { nativeScene } from "./maps/scene-registry.js";
 import { preloadLobbyCards } from "./ui/lobby-theme.js";
-import { installCombatModels, preloadDefaultWeapon } from "./combat-models.js";
+import { afterLobbyPaint, installCombatModels, preloadDefaultWeapon } from "./combat-models.js";
 import { installMenuLayout, presentInitialMenu } from "./menu-layout.js";
 import { installToyContainer } from "./toy-container.js";
 import { installDesktopInput } from "./desktop-input.js";
@@ -529,7 +529,8 @@ else if (usePrebakedAssets) {
   // Bound the wait on slow networks while the renderer downloads in parallel.
   await Promise.race([startupPackJob, new Promise(resolve => setTimeout(resolve, policy.mobile ? 700 : 350))]);
 }
-let runtime;
+let runtime, revealLobby;
+const afterLobby = useLobby && new Promise(resolve => { revealLobby = resolve; });
 const ghReadyMs = await presentInitialMenu(async () => {
   let load;
   const renderer = new Promise((resolve, reject) => {
@@ -559,7 +560,9 @@ const ghReadyMs = await presentInitialMenu(async () => {
     installOperatorGloves(runtime.models);
     installFieldKit(runtime.models);
     installOperatorMotion(runtime.models);
-    primary = installCombatModels(runtime.models, { load, schedule: callback => requestAnimationFrame(callback) });
+    primary = installCombatModels(runtime.models, {
+      load, afterLobby, mobile: policy.mobile, schedule: callback => requestAnimationFrame(callback),
+    });
   }
   await nativeScene.install(runtime);
   if (useLobby) {
@@ -569,14 +572,18 @@ const ghReadyMs = await presentInitialMenu(async () => {
       Promise.all([preloadApron(), primary]),
       new Promise(resolve => setTimeout(resolve, 450)),
     ]);
-    await installOperatorLobby(runtime.models, policy);
+    installOperatorLobby(runtime);
   }
   const desktop = installDesktopInput(runtime);
   runtime.devices?.bind(runtime, desktop.suspend);
   runtime.touch?.bind(runtime);
   installWebGLRecovery(runtime, desktop.suspend);
   return readyMs;
+}).catch(error => {
+  revealLobby?.(false);
+  throw error;
 });
+revealLobby?.(afterLobbyPaint());
 // Geometry actually used by the renderer owns its buffers. Release unused
 // optional data while keeping small runtime-reusable camo/weapon textures.
 boot.operators = null;

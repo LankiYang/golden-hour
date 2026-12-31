@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ToyAccount } from "./toy-account.js";
 import { isLocalDevSession, requireToyIdentity } from "./toy-play-auth.js";
+import { ToyWeaponAccess } from "./toy-weapons.js";
 
 test("online entry reuses an identity already authorized on this page", async () => {
   let calls = 0;
@@ -10,6 +12,49 @@ test("online entry reuses an identity already authorized on this page", async ()
   });
   assert.equal(uid, "toy-user-1");
   assert.equal(calls, 0);
+});
+
+test("online re-entry verifies a cached identity after a quiet exit without repeating login or restoring stale grants", async () => {
+  let host = "A", logins = 0, reads = 0, writes = 0, prompts = 0;
+  const sdk = {
+    async isSupport(key) { return key !== "submitScore"; },
+    async getUserProfile() {
+      if (host === "offline") throw Error("private SDK details");
+      if (!host) throw { type: "not_logged_in" };
+      return { toyOpenId: host, nickname: "same" };
+    },
+    async getCloudStorage() { reads++; return {}; },
+    async setCloudStorage() { writes++; },
+    async getAuthorRelation() { return { status: "ok", data: { isFollowing: false, isAuthor: host === "A" } }; },
+    async getVideoUserActions() { return { status: "ok", items: [] }; },
+  };
+  const account = new ToyAccount({ sdk, storage: null });
+  const access = new ToyWeaponAccess(account);
+  const join = () => requireToyIdentity({
+    account, authorize: () => { logins++; return account.authorize(); }, promptLogin: () => { prompts++; },
+  });
+  assert.equal(await join(), "A");
+  await access.check();
+  assert.equal(access.canUse("smg"), true);
+  await account.flush();
+  assert.equal(await join(), "A");
+  host = "offline";
+  await assert.rejects(join(), error => /联机身份确认失败/.test(error.message) && !error.message.includes("private"));
+  assert.equal(account.onlineIdentityKey, "A");
+  assert.equal(access.canUse("smg"), true);
+  host = "B";
+  await assert.rejects(join(), /账号已变化/);
+  assert.equal(account.onlineIdentityKey, null);
+  assert.equal(access.canUse("smg"), false);
+  assert.deepEqual([logins, reads, writes, prompts], [1, 1, 0, 0]);
+  assert.equal(await join(), "B");
+  assert.equal(account.state.total, 0);
+  host = null;
+  await assert.rejects(join(), /账号已变化/);
+  assert.equal(account.onlineIdentityKey, null);
+  assert.equal(await account.record("online", 1), false);
+  await account.flush();
+  assert.deepEqual([logins, reads, writes, prompts], [2, 2, 0, 0]);
 });
 
 test("online entry waits for the in-flight automatic authorization and cloud restore", async () => {

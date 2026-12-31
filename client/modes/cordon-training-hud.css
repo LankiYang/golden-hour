@@ -1,0 +1,134 @@
+/* The native strip still owns its score button. Keep the opening countdown,
+   but a downed player has a rescue window instead of a respawn clock. */
+#hud[data-cordon] .score > :not(#score-toggle,#gh-cordon),
+#hud[data-cordon=live] #respawn { display:none; }
+#gh-cordon {
+  display:grid; grid-template-columns:32% 40% 28%; width:216px; white-space:nowrap;
+  font-size:11px; font-weight:600; line-height:1.25; pointer-events:none;
+}
+#gh-cordon > span { display:grid; align-content:center; }
+#gh-cordon strong { font-weight:780; font-size:24px; line-height:1.15; }
+.cordon-center { height:49px; color:#d2dce2; }
+#gh-cordon .cordon-center strong { color:white; font-size:17px; line-height:1.5; }
+#gh-cordon .cordon-center.urgent strong,.cordon-left,.cordon-objective.blocked { color:var(--red); }
+.cordon-team { color:var(--cyan); }
+.cordon-team,.cordon-left { position:relative; padding-bottom:3px; }
+.cordon-team::after,.cordon-left::after {
+  content:''; position:absolute; bottom:0; left:0; width:100%; height:3px;
+  background:linear-gradient(to right,currentColor var(--progress),#ffffff20 var(--progress));
+}
+.cordon-left::after { transform:scaleX(-1); }
+.cordon-objective,.cordon-prompt {
+  grid-column:1/-1; height:22px; font-size:12px; background:#0d151bc9;
+}
+.cordon-objective { color:var(--cyan); }
+.cordon-prompt { color:var(--gold); }
+#hud[data-cordon] #notice { top:max(25%,calc(var(--edge) + 117px)); }
+
+#hud[data-spectating] :is(.health,.ammo,#wound,#incoming,#tip,#touch,#gh-cordon-interact) { display:none; }
+.gh-spectate-controls {
+  position:absolute; left:50%; transform:translateX(-50%); bottom:max(10%,var(--safe-b));
+  display:flex; align-items:center; gap:8px; background:#0d151bdb;
+  color:var(--cyan); font-size:clamp(12px,2.4vw,15px); font-weight:700; white-space:nowrap;
+}
+.gh-spectate-controls span { max-width:54vw; overflow:hidden; text-overflow:ellipsis; }
+.gh-spectate-controls button { width:44px; height:44px; pointer-events:auto; touch-action:manipulation; font-size:24px; }
+.gh-spectate-controls button:disabled { opacity:.4; }
+#hud:has(#score-toggle[aria-expanded=true]) .gh-spectate-controls { display:none; }
+
+#gh-cordon-interact {
+  --accent:#c1d1d8; --size:68px;
+  position:absolute; right:max(var(--edge),var(--safe-r)); bottom:calc(var(--edge) + 94px);
+  width:var(--size); height:var(--size); padding:0; border:1px solid #d7edf491; border-radius:50%;
+  display:grid; align-content:center; justify-items:center; color:white; font:680 13px/1.25 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; white-space:nowrap; text-shadow:var(--shadow);
+  background:radial-gradient(closest-side,#10212af2 calc(100% - 3px),transparent calc(100% - 2px)),
+    conic-gradient(var(--accent) var(--progress),#15212d99 var(--progress));
+  pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none;
+}
+#gh-cordon-interact strong { color:var(--accent); font-weight:800; }
+#gh-cordon-interact:enabled { --accent:var(--gold); border-color:var(--accent); }
+#gh-cordon-interact:enabled:active { filter:brightness(1.5); }
+#gh-cordon-interact.active { --accent:var(--cyan); }
+.cordon-key {
+  position:absolute; bottom:-13px; padding:1px 6px; border:1px solid #fff7; border-radius:3px;
+  font-size:12px; color:var(--gold); background:#121b20;
+}
+#hud:has(#score-toggle[aria-expanded=true]) #gh-cordon-interact { visibility:hidden; pointer-events:none; }
+#hud:has(#score-toggle[aria-expanded=true]) :is(.cordon-objective,.cordon-prompt) { display:none; }
+
+/* Reserve the unused upgrade position above melee on touch screens. Narrow
+   screens have the action below the utility keys, on the side away from radar. */
+#hud:has(#touch:not([hidden])) #gh-cordon { width:100%; font-size:10px; }
+#hud:has(#touch:not([hidden])) #gh-cordon strong { font-size:17px; }
+#hud:has(#touch:not([hidden])) #gh-cordon .cordon-center strong { font-size:14px; }
+#hud:has(#touch:not([hidden])) .cordon-center { height:41px; }
+#hud:has(#touch:not([hidden])) :is(.cordon-objective,.cordon-prompt) { height:18px; font-size:11px; }
+#hud:has(#touch:not([hidden])) #gh-cordon-interact {
+  --size:48px; bottom:calc(var(--safe-b) + 114px); right:calc(var(--safe-r) + 178px); font-size:11px;
+}
+#hud:has(#touch:not([hidden])) .cordon-key { display:none; }
+#hud[data-stick=right]:has(#touch:not([hidden])) #gh-cordon-interact {
+  right:auto; left:calc(var(--safe-l) + 178px);
+}
+#hud[data-cordon]:has(#touch:not([hidden])) #notice { top:max(25%,calc(var(--safe-t) + 104px)); }
+#hud[data-cordon][data-fit=narrow]:has(#touch:not([hidden])) #notice { top:max(32%,calc(var(--safe-t) + 163px)); }
+#hud[data-cordon][data-fit=narrow]:has(#touch:not([hidden])) #feed { top:calc(var(--safe-t) + 146px); }
+@media (max-height:560px), (max-width:620px) {
+  #hud[data-cordon] #notice { top:max(25%,calc(var(--edge) + 94px)); }
+}
+@media (max-width:450px) {
+  #hud[data-cordon]:not(:has(#touch:not([hidden]))) #feed { top:calc(var(--edge) + 90px); }
+  #hud[data-cordon]:not(:has(#touch:not([hidden]))) #radar {
+    left:var(--edge); top:calc(var(--edge) + 44px); --size:clamp(48px,16vw,74px);
+  }
+}
+#hud[data-cordon][data-fit=narrow]:has(#notice:not([hidden])) #feed { visibility:hidden; }
+@media (max-width:575px) {
+  #hud:has(#touch:not([hidden])) #gh-cordon-interact {
+    top:calc(var(--safe-t) + 58px); right:calc(var(--safe-r) + 12px); bottom:auto;
+  }
+  #hud[data-stick=right]:has(#touch:not([hidden])) #gh-cordon-interact { right:auto; left:calc(var(--safe-l) + 12px); }
+  #hud[data-cordon][data-fit=compact]:has(#touch:not([hidden])) #feed { top:calc(var(--safe-t) + 114px); }
+}
+
+/* On compact portrait windows, use two columns under the utility keys
+   to leave room for life and ammo below the objective. */
+@media (max-height:460px) {
+  #hud[data-cordon][data-fit=narrow]:has(#touch:not([hidden])) #radar { --size:50px; }
+  #hud[data-fit=narrow]:has(#touch:not([hidden])) #gh-cordon-interact {
+    top:calc(var(--safe-t) + 8px); left:calc(var(--safe-l) + 86px); right:auto; --size:44px;
+  }
+  #hud[data-cordon][data-fit=narrow]:has(#touch:not([hidden])) .score { left:calc(var(--safe-l) + 12px); }
+  #hud[data-cordon][data-fit=narrow]:has(#touch:not([hidden])) #notice {
+    top:calc(var(--safe-t) + 64px); left:auto; right:calc(var(--safe-r) + 12px); transform:translateY(-50%);
+    padding-inline:6px; font-size:11px;
+  }
+  #hud[data-fit=narrow][data-stick=right]:has(#touch:not([hidden])) #gh-cordon-interact {
+    left:auto; right:calc(var(--safe-r) + 86px);
+  }
+  #hud[data-cordon][data-fit=narrow][data-stick=right]:has(#touch:not([hidden])) .score {
+    left:auto; right:calc(var(--safe-r) + 12px);
+  }
+  #hud[data-cordon][data-fit=narrow][data-stick=right]:has(#touch:not([hidden])) #notice {
+    right:auto; left:calc(var(--safe-l) + 12px);
+  }
+  #hud[data-fit=narrow]:has(#touch:not([hidden])) .cordon-center { height:31px; }
+  #hud[data-fit=narrow]:has(#touch:not([hidden])) #gh-cordon strong { font-size:13px; line-height:1; }
+  #hud[data-fit=narrow]:has(#touch:not([hidden])) :is(.cordon-objective,.cordon-prompt) { height:13px; font-size:10px; }
+}
+@media (max-height:300px) {
+  #hud:has(#touch:not([hidden])) #gh-cordon-interact { --size:44px; }
+  #hud:has(#touch:not([hidden])) :is(.cordon-objective,.cordon-prompt) { height:14px; }
+  #hud[data-cordon]:has(#touch:not([hidden])) #notice { font-size:10px; padding-inline:4px; gap:.3em; }
+}
+@media (max-width:389px) and (max-height:360px) {
+  #hud[data-cordon]:has(#touch:not([hidden])) .ammo {
+    top:calc(var(--safe-t) + 76px); bottom:auto; width:auto; flex-wrap:nowrap; font-size:10px;
+  }
+  #hud[data-cordon]:has(#touch:not([hidden])) .ammo strong { font-size:14px; }
+  #hud[data-cordon]:has(#touch:not([hidden])) #reserve { font-size:11px; }
+  #hud[data-cordon]:has(#touch:not([hidden])) .health { width:72px; }
+  #hud[data-cordon]:has(#touch:not([hidden])) .health small { display:none; }
+}

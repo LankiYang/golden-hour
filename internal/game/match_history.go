@@ -69,18 +69,34 @@ type matchParticipation struct {
 
 type historyShot struct {
 	weapon   *historyWeaponStats
+	round    *roundShotStats
 	hit      bool
+	head     bool
 	hitHuman bool
 }
 
 func (s *historyShot) hitTarget(human, head bool) {
-	if s.weapon == nil {
+	if s.round == nil && s.weapon == nil {
 		return
 	}
-	stats := s.weapon
+	// Record the contact before damage can synchronously finish the match.
+	// Per-seat results and the optional history writer can run independently.
 	if !s.hit {
-		stats.HitShots++
+		if s.round != nil {
+			s.round.Hits++
+		}
+		if s.weapon != nil {
+			s.weapon.HitShots++
+		}
 		s.hit = true
+	}
+	if s.round != nil && head && !s.head {
+		s.round.Head++
+		s.head = true
+	}
+	stats := s.weapon
+	if stats == nil {
+		return
 	}
 	stats.PelletHits++
 	if head {

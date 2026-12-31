@@ -7,41 +7,30 @@
   <title>单人训练 · Golden Hour</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./client/training.css">
+  <link rel="stylesheet" href="./client/optic-mark.css">
+  <link rel="stylesheet" href="./client/training-tactics.css">
+  <link rel="stylesheet" href="./client/training-keys.css">
+  <link rel="stylesheet" href="./client/training-layout.css">
   <link rel="modulepreload" href="./client/vendor/three-module-180.js">
   <link rel="modulepreload" href="./client/vendor/three-core-180.js">
   <script type="module" src="./client/training.js"></script>
 </head>
 <body>
   <canvas tabindex="-1" aria-label="第一人称团队死斗"></canvas>
-  <div id="hud" hidden>
-    <div id="wound"></div>
-    <div class="score"><b id="our">0</b><div><time id="time">08:00</time><small id="goal"></small></div><b id="their">0</b></div>
-    <div id="feed"></div>
-    <div id="reticle"><i></i><i></i><i></i><i></i></div>
-    <div id="hit"></div>
-    <div id="notice" role="status"></div>
-    <div id="respawn" hidden>等待重新部署</div>
-    <div class="health"><small>生命值</small><strong id="health">100</strong><div><i></i></div></div>
-    <div class="ammo"><div><span id="weapon"></span><small><kbd>G</kbd> 手雷 <b id="frags">2</b></small></div>
-      <strong id="ammo"></strong><span id="reserve"></span>
-    </div>
-    <div id="reload" hidden>更换弹匣<div><i></i></div></div>
-    <div id="tip" hidden>按住左键射击 · 右键拖动瞄准</div>
-    <button id="pause" type="button" aria-label="暂停"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2h3v12H3zM10 2h3v12h-3z"/></svg></button>
-    <div id="touch" hidden>
-      <div id="move"><i></i></div>
-      <button data-key="fire">开火</button><button data-key="ads">瞄准</button><button data-key="reload">换弹</button>
-      <button data-key="jump">跳</button><button data-key="grenade">雷</button><button data-key="crouch">蹲</button>
-    </div>
-  </div>
   <main>
     <header>
       <div class="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <path d="M3 18a13 13 0 0 1 26 0M1 19h30M6 24h20M12 29h8" stroke="currentColor" stroke-width="2.6"/>
         <path d="M8 15a8.3 8.3 0 0 1 16 0Z" fill="currentColor"/>
       </svg> GOLDEN HOUR <span>单人训练</span></div>
-      <nav><button id="sound" aria-pressed="true">音效开启</button><a id="viewer" href="./renderer.html">场景漫游 ↗</a></nav>
+      <nav><button id="controls-open" type="button" aria-label="操作设置" aria-haspopup="dialog">操作</button><button id="sound" aria-pressed="true">音效开启</button><a id="viewer" href="./renderer.html">场景漫游 ↗</a></nav>
     </header>
+    <div id="inspection" hidden>
+      <div id="turntable" tabindex="0" role="group" aria-label="旋转武器，拖动或使用方向键，双击复位">
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <div id="rotate-tip">↔　拖动查看　 ·　 双击复位</div>
+    </div>
     <section>
       <small class="eyebrow" id="tag">TEAM DEATHMATCH　 /　 5 V 5</small>
       <h1>团队死斗</h1>
@@ -51,14 +40,62 @@
         <label>人机难度<select id="difficulty"><option value="recruit">新兵</option><option value="regular" selected>普通</option><option value="hardened">老兵</option><option value="veteran">精英</option></select></label>
         <label>画质<select id="quality"><option value="low">低</option><option value="medium">中</option><option value="high" selected>高</option><option value="ultra">极高</option></select></label>
       </div>
+      <fieldset id="loadouts" aria-label="训练配装" disabled>
+        <div id="weapons" role="group" aria-label="出场武器"></div>
+        <div id="pair"><span id="paired-weapon"></span><span id="fire-mode"></span>
+          <button type="button" id="smith-open" aria-controls="workshop" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 5h5m4 0h7M2 14h8m4 0h4"/><circle cx="9" cy="5" r="2.2"/><circle cx="12" cy="14" r="2.2"/></svg>枪匠</button>
+        </div>
+        <div id="optics" role="group" aria-label="瞄准镜" hidden></div>
+        <div id="magazines" role="group" aria-label="弹匣"></div>
+        <div id="workshop" hidden>
+          <div class="smith-heading"><span class="eyebrow">枪匠　 /　 <span id="slot-count"></span></span>
+            <button type="button" id="smith-reset">恢复原厂</button>
+          </div>
+          <h2 id="smith-name"></h2>
+          <div id="slots" role="group" aria-label="配件位置"></div>
+          <div id="parts" role="group" aria-label="可选配件"></div>
+          <dl id="performance" aria-live="polite"></dl>
+        </div>
+      </fieldset>
       <div class="actions">
+        <button type="button" id="smith-back" hidden>返回配装</button>
         <button id="start" disabled><span>正在准备</span><svg viewBox="0 0 26 22" fill="none"><path d="M1 11h22M14 2l9 9-9 9" stroke="currentColor" stroke-width="2.5"/></svg></button>
         <button id="exit" hidden>退出对战</button>
       </div>
       <div id="loading" role="status"><i></i><output>初始化渲染器</output></div>
     </section>
-    <footer><span><kbd>W A S D</kbd> 移动</span><span><kbd>左键</kbd> 射击</span><span><kbd>右键</kbd> 瞄准</span><span><kbd>R</kbd> 换弹</span><span><kbd>G</kbd> 手雷</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>C</kbd> 蹲伏</span><span><kbd>Shift</kbd> 冲刺</span><span><kbd>Esc</kbd> 暂停</span></footer>
+    <footer><span><kbd>W A S D</kbd> 移动</span><span><kbd>左键</kbd> 射击</span><span><kbd>右键</kbd> 瞄准</span><span><kbd>R</kbd> 换弹</span><span><kbd>Q</kbd> 切枪</span><span><kbd>G</kbd> 手雷</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>C</kbd> 蹲伏</span><span><kbd>Shift</kbd> 冲刺</span><span><kbd>Esc</kbd> 暂停</span></footer>
     <div class="touch-guide">左手移动 · 右手滑动转向 · 横屏体验更佳</div>
   </main>
+  <dialog id="control-options" aria-labelledby="controls-title">
+    <form method="dialog">
+      <div class="control-title"><h2 id="controls-title">操作设置</h2><button aria-label="完成" value="done">完成</button></div>
+      <div class="control-grid">
+        <label>操作方式<select id="input-device">
+          <option value="auto">自动识别</option><option value="keyboard">鼠标键盘</option>
+          <option value="touch">屏幕触摸</option><option value="gamepad">手柄</option>
+        </select></label>
+        <label>调整开镜偏好<select id="input-profile">
+          <option value="keyboard">鼠标键盘</option><option value="touch">屏幕触摸</option><option value="gamepad">手柄</option>
+        </select></label>
+        <label>开镜方式<select id="aim-mode"><option value="hold">按住开镜</option><option value="toggle">点按切换</option></select></label>
+        <label class="check"><input type="checkbox" id="aim-auto">开火时自动开镜</label>
+        <div id="touch-controls" class="control-grid" hidden>
+          <label>陀螺仪<select id="gyro-mode"><option value="off">关闭</option><option value="ads">只在开镜时</option><option value="always">始终开启</option></select></label>
+          <label>陀螺仪灵敏度 <output id="gyro-value"></output><input id="gyro-sensitivity" type="range" min=".25" max="3" step=".05"></label>
+          <small id="gyro-status" role="status"></small>
+        </div>
+        <div id="pad-controls" class="control-grid" hidden>
+          <label>转向灵敏度 <output id="pad-value"></output><input id="pad-sensitivity" type="range" min=".25" max="3" step=".05"></label>
+          <label>摇杆死区 <output id="pad-dead-value"></output><input id="pad-deadzone" type="range" min=".08" max=".35" step=".01"></label>
+          <label class="check"><input type="checkbox" id="pad-invert">反转纵向视角</label>
+          <small>LT 瞄准 · RT 开火 · Y 切枪 · View 战绩</small>
+        </div>
+        <small id="keys-help">按住 Tab 查看战绩，按 Esc 暂停。</small>
+        <button id="edit-keys" type="button">自定义键位</button>
+      </div>
+      <small class="scope-note">本页调整在刷新后还原。</small>
+    </form>
+  </dialog>
 </body>
 </html>

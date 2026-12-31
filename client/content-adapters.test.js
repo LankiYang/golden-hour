@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   filterClientCatalog,
   mapSceneAdapter,
@@ -8,6 +9,141 @@ import {
   registerModeAdapter,
 } from "./content-adapters.js";
 import { prepareGltfSceneWith, limitSceneTextures, prepareMapLighting, createSceneDisposer } from "./maps/gltf-scene.js";
+import { prepareClassicTraining } from "./classic-training.js";
+
+test("menu and independent entry points defer scene, mode and classic training modules until selection", () => {
+  // Bootstrap always imports these three entry modules alongside the native
+  // bundle. Follow static imports and re-exports, excluding dynamic import().
+  const entries = ["bootstrap", "telemetry", "pvp", "native-runtime", "renderer", "training",
+    "hosted-training-game", "online-game", "online-actor-view", "online-viewmodel"];
+  const url = name => new URL("./" + name + ".js", import.meta.url).href;
+  const startup = new Set(entries.map(url));
+  for (const file of startup) {
+    const source = readFileSync(new URL(file), "utf8");
+    for (const [, path] of source.matchAll(/\b(?:import|from)\s*["'](\.[^"']+\.js)["']/g))
+      startup.add(new URL(path, file).href);
+  }
+  for (const name of ["maps/gltf-scene", "maps/map-scene", "maps/map-hud", "maps/static-batch",
+    "maps/training-world", "modes/hardpoint", "modes/hardpoint-view", "modes/defusal", "modes/defusal-view",
+    "modes/team-spectator", "modes/zombies", "modes/infected-view", "modes/cordon-supplies", "modes/cordon-hud"])
+    assert.ok(!startup.has(url(name)), name + " is loaded before a map or mode is chosen");
+});
+
+test("lazy adapters provide synchronous lobby metadata and respect cancellation during import", async () => {
+  const scene = mapSceneAdapter("gltf"), mode = modeAdapter("zombies");
+  assert.equal(typeof scene.prepareTrainingWorld, "function");
+  assert.equal(scene.sharedActorLayer, true);
+  assert.ok(mode.cooperative && mode.independentActors && mode.switchMap);
+  assert.deepEqual(mode.actions, ["interact"]);
+  for (const modeId of ["cordon", "cordon-relay", "zombie-coop"]) {
+    const name = modeId === "zombie-coop" ? "灰港行动小队" : "抗感染小队";
+    assert.deepEqual(mode.lobby({ modeAdapter: "zombies", modeId }), [{ id: 0, name, capacity: 4 }]);
+  }
+  const hardpoint = modeAdapter("hardpoint"), defusal = modeAdapter("defusal");
+  assert.equal(hardpoint.independentActors, true);
+  assert.deepEqual(hardpoint.lobby({ capacity: 8 }), modeAdapter("teams").lobby({ capacity: 8 }));
+  assert.deepEqual(defusal.actions, ["interact"]);
+  for (const teamSize of [undefined, 4]) {
+    assert.deepEqual(defusal.lobby({ teamSize }), [
+      { id: 0, name: "进攻方", capacity: teamSize ?? 5 },
+      { id: 1, name: "防守方", capacity: teamSize ?? 5 },
+    ]);
+  }
+  for (const cancelled of [false, true]) {
+    const controller = new AbortController();
+    if (cancelled) controller.abort();
+    const jobs = [scene, mode, hardpoint, defusal].map(adapter => adapter.prepare({ signal: controller.signal }));
+    jobs.push(scene.prepareTrainingWorld(null, null, controller.signal));
+    controller.abort();
+    await Promise.all(jobs.map(job => assert.rejects(job, { name: "AbortError" })));
+  }
+});
+
+test("a hardpoint room can mount and release the normal HUD after a cancelled import", async () => {
+  const mode = modeAdapter("hardpoint"), room = { modeId: "hardpoint", scoreLimit: 150 };
+  const start = () => {}, frame = () => {};
+  const hud = { matchStart: start, board() {} };
+  const engine = { ctx: { hud }, modeFrame: frame };
+  const controller = new AbortController();
+  const cancelled = mode.prepare({ engine, room, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled.then(release => release()), { name: "AbortError" });
+  assert.equal(engine.modeFrame, frame);
+  assert.equal(hud.matchStart, start);
+  const release = await mode.prepare({ engine, room });
+  try {
+    assert.notEqual(engine.modeFrame, frame);
+    assert.notEqual(hud.matchStart, start);
+  } finally { release(); }
+  assert.equal(engine.modeFrame, frame);
+  assert.equal(hud.matchStart, start);
+});
+
+test("selecting defusal mounts the bomb and spectator controls, then restores the previous HUD", async t => {
+  const three = await import("three");
+  const { document, window } = globalThis;
+  t.after(() => Object.assign(globalThis, { document, window }));
+  const element = () => Object.assign(new EventTarget(), {
+    children: [new EventTarget(), {}, new EventTarget()],
+    append() {}, after() {}, remove() {}, querySelector: () => ({ append() {} }),
+  });
+  const score = { textContent: "原规则" }, names = [{ textContent: "先锋" }, { textContent: "余烬" }];
+  const body = { dataset: { modeId: "teams" } };
+  globalThis.window = new EventTarget();
+  globalThis.document = {
+    body, createElement: element, querySelector: name => name === "#slim" ? score : element(),
+    querySelectorAll: () => names,
+  };
+  const scene = new three.Scene(), update = () => {}, frame = () => {};
+  const hud = { matchStart() {}, board() {}, map: { root: element(), update } };
+  const engine = { three, ctx: { gfx: { scene }, hud }, modeFrame: frame };
+  const room = { modeId: "defusal", scoreLimit: 5 };
+  const release = await modeAdapter("defusal").prepare({ engine, room, signal: new AbortController().signal });
+  try {
+    assert.equal(body.dataset.modeId, "defusal");
+    assert.equal(score.textContent, "先赢 5 回合");
+    assert.deepEqual(names.map(node => node.textContent), ["进攻", "防守"]);
+    assert.equal(scene.children.length, 1);
+    assert.equal(typeof engine.modeSpectate, "function");
+  } finally { release(); }
+  assert.equal(scene.children.length, 0);
+  assert.equal(hud.map.update, update);
+  assert.equal(engine.modeFrame, frame);
+  assert.equal(engine.modeSpectate, undefined);
+  assert.equal(body.dataset.modeId, "teams");
+  assert.equal(score.textContent, "原规则");
+  assert.deepEqual(names.map(node => node.textContent), ["先锋", "余烬"]);
+});
+
+test("classic training unwinds a cancelled or failed mount and can retry the same map", async t => {
+  const scene = mapSceneAdapter("hotel"), map = scene.trainingMap;
+  const launch = () => {}, step = () => {}, start = () => {};
+  const physics = { throwGrenade: launch, _step: step };
+  const hud = { matchStart: start, board() {} };
+  const engine = { training: { physics }, ctx: { hud, match: {} } };
+  let releases = 0;
+  t.mock.method(scene, "prepare", async () => () => { releases++; });
+  const enter = (controller, update = () => {}) =>
+    prepareClassicTraining({ engine, map, signal: controller.signal, loading: { update } });
+  const controller = new AbortController();
+  await assert.rejects(enter(controller, () => queueMicrotask(() => controller.abort())), { name: "AbortError" });
+  assert.equal(releases, 1);
+  assert.equal(physics.throwGrenade, launch);
+  scene.prepareTrainingWorld = async () => { throw Error("bad world"); };
+  try { await assert.rejects(enter(new AbortController()), /bad world/); }
+  finally { delete scene.prepareTrainingWorld; }
+  assert.equal(releases, 2);
+  const session = await enter(new AbortController());
+  assert.notEqual(physics.throwGrenade, launch);
+  assert.notEqual(physics._step, step);
+  assert.notEqual(hud.matchStart, start);
+  session.dispose();
+  session.dispose();
+  assert.equal(releases, 3);
+  assert.equal(physics.throwGrenade, launch);
+  assert.equal(physics._step, step);
+  assert.equal(hud.matchStart, start);
+});
 
 test("client catalog exposes only maps and modes with registered adapters", () => {
   const catalog = {

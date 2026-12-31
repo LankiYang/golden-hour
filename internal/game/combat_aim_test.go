@@ -1,7 +1,9 @@
 package game
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"testing"
 )
 
@@ -55,6 +57,40 @@ func TestShotgunPatternRotatesWithAim(t *testing.T) {
 	for _, yaw := range []float64{math.Pi / 2, math.Pi, -math.Pi / 2} {
 		if got := shot(yaw); got <= 0 || math.Abs(got-want) > 1e-8 {
 			t.Fatalf("yaw %v: damage %v, expected %v", yaw, got, want)
+		}
+	}
+}
+
+// The browser tests consume this same fixture for its local impact visuals.
+// Keep human shots separate from the random bot pattern.
+func TestClientShotPattern(t *testing.T) {
+	var samples []struct {
+		Yaw, Pitch, Spread, Range float64
+		Muzzle, Underbarrel       string
+		Rays                      [][3]float64
+	}
+	data, err := os.ReadFile("testdata/shot-pattern.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &samples); err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 4 {
+		t.Fatalf("got %d patterns", len(samples))
+	}
+	for i, s := range samples {
+		p := Player{WeaponBuilds: map[string]WeaponBuild{"shotgun": {Muzzle: s.Muzzle, Underbarrel: s.Underbarrel}}}
+		w := p.weapon(weaponSlots["shotgun"])
+		if w.Spread != s.Spread || w.Range != s.Range || w.Pellets != len(s.Rays) {
+			t.Fatalf("pattern %d, spec changed: %+v", i, w)
+		}
+		aim := newAimFrame(s.Yaw, s.Pitch)
+		for j, r := range s.Rays {
+			d := aim.pellet(j, w.Pellets, w.Spread, nil)
+			if math.Abs(d.X-r[0])+math.Abs(d.Y-r[1])+math.Abs(d.Z-r[2]) > 1e-12 {
+				t.Fatalf("pattern %d pellet %d: %+v, expected %v", i, j, d, r)
+			}
 		}
 	}
 }

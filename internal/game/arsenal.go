@@ -115,6 +115,9 @@ func (p *Player) standardWeapon(w Weapon) Weapon {
 	case "fast":
 		w.Reload *= .8
 	}
+	if p.shellReload && !p.Bot && w.ID == "shotgun" {
+		w.ReloadStep = w.Reload / float64(w.Mag)
+	}
 	switch b.Muzzle {
 	case "suppressor":
 		w.FalloffStart *= .92

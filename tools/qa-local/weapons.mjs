@@ -1,6 +1,6 @@
 // Local QA only: synthetic identities and isolated Toy cloud; no production SDK writes.
 import { waitForMenu, configureGraphics, readRoomDiagnostics, startRoom } from './browser.mjs';
-const { chromium, webkit } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
 import { rpkChallengeCatalog } from '../../client/rpk-challenges.js';
 import { ProgressLedger } from '../../client/progress-ledger.js';
 import assert from 'node:assert/strict';
@@ -20,13 +20,20 @@ async function open(label,mobile=false,seed={}) {
    getCloudStorage:()=>__cloud('read'),setCloudStorage:v=>__cloud('write',v),getMyRank:async()=>({ranked:false}),
    submitScore:async()=>{},getRankList:async()=>[],getAuthorRelation:async()=>({status:'ok',data:{isFollowing:true,isAuthor:false}}),
    getVideoUserActions:async()=>({status:'ok',items:[{bvid:'BV1drWB6wEyr',aid:117609609626997,status:'ok',liked:true,coinCount:1,favorited:true}]}),navigate:async()=>{}};
-  window.qa={events:[],end:0};const dispatch=EventTarget.prototype.dispatchEvent;
-  EventTarget.prototype.dispatchEvent=function(event){if(event.type==='event'&&event.detail?.type){qa.net=this;qa.events.push({...event.detail,at:performance.now()});}return dispatch.call(this,event);};
+  window.qa={events:[]};const dispatch=EventTarget.prototype.dispatchEvent;
+  EventTarget.prototype.dispatchEvent=function(event){
+   if(event.type==='event'&&event.detail?.type==='welcome'&&this.writer)qa.net=this;
+   if(this===qa.net){
+    if(event.type==='event')qa.events.push({...event.detail,at:performance.now()});
+    if(event.type==='snapshot')qa.latest=event.detail.players.find(p=>p.id===this.id);
+   }
+   return dispatch.call(this,event);
+  };
  },label);
  p.on('pageerror',e=>report.errors.push(e.stack));
  await p.goto(base+(mobile?'/?transport=webrtc':'/'),{referer:'https://www.bilibili.com/toy/golden-hour/index.html'});
  await waitForMenu(p);
- await p.evaluate(()=>{GH.debug.gfx.setQuality('low');const hud=GH.debug.ctx.hud, end=hud.matchEnd;hud.matchEnd=function(...args){qa.end++;return end.apply(this,args);};});
+ await p.evaluate(()=>GH.debug.gfx.setQuality('low'));
  return p;
 }
 async function syncIdentity(p) {
@@ -39,7 +46,6 @@ const profile=p=>p.evaluate(()=>GHProgress.readProfile());
 const hall=async p=>{await p.evaluate(()=>GH.debug.ctx.hud.menus._act('online'));await p.waitForFunction(()=>GH.debug.ctx.hud.menus.page==='online');};
 const live=async p=>p.waitForFunction(()=>GH.G.state==='playing'&&GH.debug.match.state==='live'&&document.querySelector('#match-loading').hidden,null,{timeout:60000});
 const leave=async p=>{await p.evaluate(()=>GH.debug.ctx.hud.menus._act('online-leave'));await p.waitForFunction(()=>!document.body.classList.contains('online-session'));};
-const control=async value=>{const r=await fetch('http://127.0.0.1:18096/control',{method:'POST',body:JSON.stringify(value)});assert.equal(r.status,200,await r.clone().text());return r.json();};
 
 try {
  const { kills, headshots } = rpkChallengeCatalog().attachments.rpk75.need;
@@ -90,19 +96,25 @@ try {
   await hall(fresh);await fresh.locator('#online-map [data-map=hotel]').click();await fresh.locator('#online-create').click();
   await startRoom(fresh);await live(fresh);return room(fresh);
  })();
- // The live snapshot can arrive well before the first-draw animation
- // finishes. Measure the shot only after the native arsenal accepts input.
- await fresh.waitForFunction(()=>GH.debug.ctx.arsenal.def.id==='rpk' &&
+ // A locked desktop or an embedded browser may reject automatic pointer
+ // capture. Follow the visible pause menu instead of forcing the trigger.
+ await fresh.waitForFunction(()=>GH.debug.input.enabled ||
+  document.querySelector('#pg-pause [data-act=online-drag]')?.hidden===false,null,{timeout:10000});
+ if(!await fresh.evaluate(()=>GH.debug.input.enabled)){
+  await fresh.keyboard.press('Escape');
+  await fresh.locator('#pg-pause [data-act=online-drag]').click({timeout:8000});
+  report.aim='drag';
+ }else report.aim='automatic';
+ await fresh.waitForFunction(()=>GH.debug.input.enabled && GH.debug.ctx.arsenal.def.id==='rpk' &&
   GH.debug.ctx.arsenal.slot.ammo===75 && GH.debug.ctx.arsenal.state==='ready' &&
-  GH.debug.input.enabled, null, {timeout:45000});
- console.log('verified live RPK drum, 75 rounds, trigger enabled');
- await fresh.evaluate(()=>{
-  qa.net.addEventListener('snapshot',({detail})=>qa.latest=detail.players.find(p=>p.id===qa.net.id));
-  const held=GH.debug.input.held;qa.fire=true;GH.debug.input.held=function(key){if(key==='Mouse0')return qa.fire;return held.call(this,key);};
-  const send=qa.net.send;qa.net.send=function(c){if(c.type==='shot')qa.fire=false;return send.call(this,c);};
- });
- await fresh.waitForFunction(()=>qa.latest?.weapon==='rpk'&&qa.latest.shotAck>0&&qa.latest.ammo===74&&GH.debug.ctx.arsenal.slot.ammo===74,null,{timeout:10000});
- console.log('verified first RPK shot, 74 rounds in the snapshot and HUD model');
+  qa.latest?.weapon==='rpk' && qa.latest.ammo===75 && qa.latest.alive &&
+  +document.querySelector('#mag').textContent===75,null,{timeout:15000});
+ const ack=await fresh.evaluate(()=>qa.latest.shotAck);
+ console.log('verified live RPK drum, 75 rounds, trigger enabled',report.aim);
+ await fresh.mouse.click(640,360);
+ await fresh.waitForFunction(ack=>qa.latest?.weapon==='rpk'&&qa.latest.shotAck===ack+1&&
+  qa.latest.ammo===74&&GH.debug.ctx.arsenal.slot.ammo===74&&+document.querySelector('#mag').textContent===74,ack,{timeout:10000});
+ console.log('verified first RPK shot, 74 rounds in snapshot, arsenal and visible HUD');
  await leave(fresh);
  const old=await open('O',false,{gh_growth_legacy_v1:JSON.stringify({v:1,p:{xp:10000,matches:20,wins:10,kills:900,weapons:{ar:{kills:900,headshots:30}}}})});
  await syncIdentity(old);
@@ -113,7 +125,8 @@ try {
  report.failure=String(error);
  report.diagnostics=await Promise.all(pages.map(async page => {
   const details = await page.evaluate(async () => ({
-   inputEnabled: GH.debug.input.enabled, arsenal: GH.debug.ctx.arsenal.state, triggerHeld:qa.fire,
+   inputEnabled: GH.debug.input.enabled, arsenal: GH.debug.ctx.arsenal.state, displayAmmo:document.querySelector('#mag')?.textContent,
+   activeLock:!!document.pointerLockElement, dragOffered:document.querySelector('[data-act=online-drag]')?.hidden===false,
    ack:qa.latest?.shotAck, serverAmmo:qa.latest?.ammo, primary: GH.debug.ctx.settings.primary, vm: GH.debug.vm.id, root: GH.debug.vm.gun?.root.name,
    models: await GH.combatModels, loadout: GHProgress.readLoadout(), rpk: GHProgress.readProfile().weapons.rpk,
    status: document.querySelector('#training-status')?.textContent,

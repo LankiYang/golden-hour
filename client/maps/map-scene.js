@@ -1,11 +1,14 @@
 // Shared GLB world pipeline. The host supplies Three and a graphics context,
 // owns the renderer + frame loop, and may provide a fallback environment.
 import { bindThree } from '../three-runtime.js';
+import { createSceneDisposer, scopeSceneShadows } from '../scene-disposer.js';
 import { createMapMaterials } from './map-materials.js';
 import { prepareStaticMap } from './static-batch.js';
 import { mapProfile } from './map-profiles.js';
 import { createWetGround } from "./cordon-water.js";
 import { downloadSceneBuffer } from './scene-download.js';
+
+export { createSceneDisposer };
 
 const assetBase = new URL('../../', import.meta.url);
 
@@ -33,51 +36,6 @@ export async function limitSceneTextures(root, limit, resize = globalThis.create
     for (const source of refs) { source.data = scaled; source.needsUpdate = true; }
     image.close?.();
   }
-}
-
-// Capture original assets before adapters replace materials, then also collect
-// runtime additions on release. Alternate GLTF scenes can share these assets.
-export function createSceneDisposer(result) {
-  const roots = new Set([...(result?.scenes || []), result?.scene || result].filter(root => root?.traverse));
-  const geometries = new Set();
-  const materials = new Set();
-  const textures = new Set();
-  const extras = new Set();
-  const textureValues = value => {
-    if (value?.isTexture) textures.add(value);
-    else if (Array.isArray(value)) for (const entry of value) textureValues(entry);
-  };
-  const capture = () => {
-    for (const root of roots) root.traverse(object => {
-      if (object.geometry) geometries.add(object.geometry);
-      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        if (!material) continue;
-        materials.add(material);
-        for (const value of Object.values(material)) textureValues(value);
-        for (const uniform of Object.values(material.uniforms || {})) textureValues(uniform?.value);
-      }
-      if (object.shadow) extras.add(object.shadow);
-      if (object.skeleton) extras.add(object.skeleton);
-      if (object.isInstancedMesh) extras.add(object);
-    });
-  };
-  capture();
-  let disposed = false;
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    capture();
-    const images = new Set(), failures = [];
-    // Read the current image: mobile texture limiting may have closed and
-    // replaced the original ImageBitmap since the first asset capture.
-    for (const texture of textures) if (texture.source?.data?.close) images.add(texture.source.data);
-    for (const resource of [...extras, ...textures, ...materials, ...geometries]) {
-      try { resource.dispose?.(); } catch (failure) { failures.push(failure); }
-    }
-    for (const image of images) { try { image.close(); } catch (failure) { failures.push(failure); } }
-    for (const resources of [roots, extras, textures, materials, geometries]) resources.clear();
-    if (failures.length) throw new AggregateError(failures, '地图资源释放失败。');
-  };
 }
 
 // A static viewer can cache per-light shadow maps. Game sessions also
@@ -167,20 +125,119 @@ export function createMapLighting(root, gfx, THREE, { policy, staticShadows, bef
   };
 }
 
+// GLTFLoader r180 slices the whole BIN chunk before decoding its views.
+// Our map exporter writes a JSON chunk, then a single embedded BIN with
+// raw images and Meshopt sources. Point these ranges into the verified
+// download instead. Leave other layouts to the standard binary parser.
+function embeddedMapJSON(buffer) {
+  if (buffer.byteLength < 28) return;
+  const header = new DataView(buffer);
+  const word = offset => header.getUint32(offset, true);
+  if (word(0) !== 0x46546c67 || word(4) !== 2 || word(8) !== buffer.byteLength || word(16) !== 0x4e4f534a) return;
+  const length = word(12), start = 28 + length;
+  if (length % 4 || start > buffer.byteLength || word(start - 4) !== 0x004e4942) return;
+  const size = word(start - 8);
+  if (size % 4 || start + size !== buffer.byteLength) return;
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, length)));
+  if (!Array.isArray(json.buffers) || json.buffers.length !== 2 || !Array.isArray(json.bufferViews) ||
+      !json.extensionsRequired?.includes('EXT_meshopt_compression')) return;
+  const [bin, fallback] = json.buffers;
+  if (bin?.uri != null || bin?.byteLength !== size || fallback?.uri != null ||
+      fallback?.extensions?.EXT_meshopt_compression?.fallback !== true) return;
+  for (const view of json.bufferViews) {
+    if (view.extensions && Object.keys(view.extensions).some(key => key !== 'EXT_meshopt_compression')) return;
+    const compressed = view.extensions?.EXT_meshopt_compression;
+    if (view.buffer !== (compressed ? 1 : 0) || (compressed && compressed.buffer !== 0)) return;
+    // The decompressed fallback offsets remain relative to buffer 1.
+    const source = compressed ?? view;
+    const offset = source.byteOffset ?? 0;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(source.byteLength) ||
+        source.byteLength < 1 || offset + source.byteLength > size) throw Error('地图模型数据超出范围。');
+    source.byteOffset = start + offset;
+  }
+  bin.byteLength = buffer.byteLength;
+  return json;
+}
+
+// GLTFLoader r180 revokes embedded image URLs only on success. Track each
+// parse separately so cancelling one map never tears down another loader's
+// requests, caller-supplied blob URLs or reusable HTTP cache entries.
+function sceneImages(THREE) {
+  const manager = new THREE.LoadingManager();
+  const pending = new Set(), borrowed = new Set();
+  let stopped = false, sources, definitions;
+  const temporary = url => url.startsWith('blob:') && !borrowed.has(url);
+  const forget = url => {
+    // ImageBitmapLoader caches the promise, then the bitmap after decode.
+    // Neither is reusable once this one-off URL has been revoked.
+    THREE.Cache.remove('image-bitmap:' + url);
+    THREE.Cache.remove('image:' + url);
+  };
+  function revoke(url) {
+    if (pending.delete(url)) URL.revokeObjectURL(url);
+  }
+  manager.setURLModifier(url => {
+    if (temporary(url)) pending.add(url);
+    if (stopped) {
+      revoke(url);
+      throw new DOMException('Map load cancelled', 'AbortError');
+    }
+    return url;
+  });
+  manager.onError = revoke;
+  manager.onProgress = url => {
+    pending.delete(url);
+    if (temporary(url)) forget(url);
+  };
+  return {
+    manager,
+    track(parser) {
+      sources = parser.sourceCache;
+      definitions = parser.json.images ?? [];
+      for (const image of definitions) if (image.uri) borrowed.add(image.uri);
+      for (const buffer of parser.json.buffers ?? []) if (buffer.uri) borrowed.add(buffer.uri);
+    },
+    cancel() {
+      stopped = true;
+      manager.abort();
+      for (const url of pending) { revoke(url); forget(url); }
+      // There is no scene to dispose on failure. The parser tracks one
+      // promise per image, even for multiple samplers and late decodes.
+      for (const [index, source] of Object.entries(sources ?? {})) {
+        if (THREE.Cache.enabled && definitions[index]?.uri) continue;
+        source.then(texture => texture.image?.close?.()).catch(() => {});
+      }
+    },
+  };
+}
+
 // Meshopt's default async decoder runs WASM in microtasks. Yield between
 // buffer views so a large map cannot monopolize the entire loading screen.
-function sceneLoader(GLTFLoader, decoder, signal, onProgress) {
-  const loader = new GLTFLoader();
+async function decodeScene(THREE, GLTFLoader, decoder, buffer, path, signal, onProgress) {
+  signal?.throwIfAborted();
+  const images = sceneImages(THREE);
+  const loader = new GLTFLoader(images.manager);
+  const json = embeddedMapJSON(buffer);
   let total = 0, decoded = 0, last = -1, sliceStart = 0;
   let queue = Promise.resolve();
   loader.register(parser => {
+    images.track(parser);
     for (const view of parser.json.bufferViews || []) {
       const ext = view.extensions?.EXT_meshopt_compression;
       if (ext) total += ext.count * ext.byteStride;
     }
-    return { name: 'mapDecodeProgress' };
+    return {
+      name: 'mapDecodeProgress',
+      beforeRoot() {
+        signal?.throwIfAborted();
+        // r180 clears its dependency cache just before calling beforeRoot.
+        // Only this parser borrows the original file. Each decoded view
+        // still gets its own buffer and can outlive the parser.
+        if (json) parser.cache.add('buffer:0', Promise.resolve(buffer));
+      },
+    };
   });
-  return loader.setMeshoptDecoder({
+  loader.setMeshoptDecoder({
     ...decoder,
     decodeGltfBufferAsync(count, stride, ...args) {
       queue = queue.then(async () => {
@@ -192,6 +249,7 @@ function sceneLoader(GLTFLoader, decoder, signal, onProgress) {
         }
         signal?.throwIfAborted();
         const bytes = await decoder.decodeGltfBufferAsync(count, stride, ...args);
+        signal?.throwIfAborted();
         decoded += count * stride;
         const step = total ? Math.min(7, Math.floor(decoded * 7 / total)) : 0;
         if (step !== last) {
@@ -204,10 +262,26 @@ function sceneLoader(GLTFLoader, decoder, signal, onProgress) {
       return queue;
     },
   });
+  // A bitmap can still be decoding after the last geometry callback. Do
+  // not hold the next room's mount behind an uncancellable browser decode.
+  let abort;
+  try {
+    const parsing = loader.parseAsync(json ?? buffer, path);
+    if (!signal) return await parsing;
+    const cancelled = new Promise((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+    return await Promise.race([parsing, cancelled]);
+  } catch (failure) {
+    images.cancel();
+    throw failure;
+  } finally { if (abort) signal.removeEventListener('abort', abort); }
 }
 
-export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, policy,
-  fallbackEnvironment, beforeWorld, hostShadowType, staticShadows = false }) {
+// Both ordinary glTF maps and authored material pipelines consume the same
+// verified bytes. The caller owns the resulting glTF, including on cancellation.
+export async function parseMapScene({ THREE, mapData, signal, onProgress }) {
   signal?.throwIfAborted();
   const expected = `assets/maps/${mapData?.mapId}/${mapData?.version}/scene.glb`;
   if (mapData?.sceneAsset !== expected) throw Error("地图场景资源路径与版本不匹配。");
@@ -234,9 +308,15 @@ export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, po
   const [buffer, [{ GLTFLoader }, { MeshoptDecoder }]] = await Promise.all([verified, modules]);
   signal?.throwIfAborted();
   onProgress?.({ stage: 'parse' });
-  const loader = sceneLoader(GLTFLoader, MeshoptDecoder, signal, onProgress);
-  const gltf = await loader.parseAsync(buffer, new URL('.', url).href);
-  const disposeScene = createSceneDisposer(gltf);
+  return decodeScene(THREE, GLTFLoader, MeshoptDecoder, buffer, new URL('.', url).href, signal, onProgress);
+}
+
+export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, policy,
+  fallbackEnvironment, beforeWorld, hostShadowType, staticShadows = false }) {
+  // Keep the scene graph alive without retaining the GLB parser and its
+  // source buffers through the render and disposal callbacks.
+  const { scene: root, scenes, animations } = await parseMapScene({ THREE, mapData, signal, onProgress });
+  const disposeScene = createSceneDisposer({ scene: root, scenes });
   let wetGround, mixer, lighting, disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -244,30 +324,30 @@ export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, po
     try {
       try { wetGround?.dispose(); } finally { lighting?.dispose(); }
     } finally {
-      try { mixer?.stopAllAction(); mixer?.uncacheRoot(gltf.scene); }
+      try { mixer?.stopAllAction(); mixer?.uncacheRoot(root); }
       finally { disposeScene(); }
     }
   };
   try {
-    if (!gltf.scene?.traverse) throw Error('地图 GLB 中没有可显示的场景。');
+    if (!root?.traverse) throw Error('地图 GLB 中没有可显示的场景。');
     signal?.throwIfAborted();
     const profile = mapProfile(mapData.mapId, mapData.version);
     if (profile.tileYaw) {
       // This bundle kept the source renderer's tile coordinates. Its collision,
       // spawn points and added scenery already use the game's coordinate frame.
-      const sourceTiles = gltf.scene.children.filter(node => /^(?:fence_)?tile_/.test(node.name));
+      const sourceTiles = root.children.filter(node => /^(?:fence_)?tile_/.test(node.name));
       const sourceFrame = new THREE.Group();
       sourceFrame.name = mapData.mapId + '-source-render-frame';
       sourceFrame.rotation.y = profile.tileYaw;
       sourceFrame.add(...sourceTiles);
-      gltf.scene.add(sourceFrame);
+      root.add(sourceFrame);
     }
     onProgress?.({ stage: 'textures' });
     if (policy?.mobile)
-      await limitSceneTextures(gltf.scene, policy.textureLimit || 512, globalThis.createImageBitmap, signal);
-    const hemisphere = gltf.scene.userData.ghHemisphere ?? profile.hemisphere;
+      await limitSceneTextures(root, policy.textureLimit || 512, globalThis.createImageBitmap, signal);
+    const hemisphere = root.userData.ghHemisphere ?? profile.hemisphere;
     if (profile.sun) {
-      gltf.scene.traverse(node => {
+      root.traverse(node => {
         if (node.isDirectionalLight) {
           node.color.setHex(profile.sun.color);
           node.intensity = profile.sun.intensity;
@@ -277,13 +357,13 @@ export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, po
     for (const [x, z, color] of profile.lights ?? []) {
       const light = new THREE.PointLight(color, 48, 13);
       light.position.set(x, 4.5, z);
-      gltf.scene.add(light);
+      root.add(light);
     }
-    if (hemisphere) gltf.scene.add(new THREE.HemisphereLight(new THREE.Color(...hemisphere.sky),
+    if (hemisphere) root.add(new THREE.HemisphereLight(new THREE.Color(...hemisphere.sky),
       new THREE.Color(...hemisphere.ground), profile.hemisphere?.intensity ?? hemisphere.intensity));
     const paddedMapGeos = new WeakSet();
     const materials = createMapMaterials(THREE, gfx, policy);
-    gltf.scene.traverse(object => {
+    root.traverse(object => {
       Object.assign(object, object.userData.ghRender || {});
       if (object.isInstancedMesh) {
         if (object.geometry?.attributes?.position) {
@@ -319,21 +399,24 @@ export async function loadMapScene({ THREE, gfx, mapData, signal, onProgress, po
         }
       }
     });
-    mixer = gltf.animations.length ? new THREE.AnimationMixer(gltf.scene) : null;
-    for (const clip of gltf.animations) mixer.clipAction(clip).play();
+    mixer = animations.length ? new THREE.AnimationMixer(root) : null;
+    for (const clip of animations) mixer.clipAction(clip).play();
     onProgress?.({ stage: 'lighting' });
     staticShadows = staticShadows && !mixer;
-    lighting = createMapLighting(gltf.scene, gfx, THREE, { policy, staticShadows, beforeWorld, hostShadowType });
-    if (!mixer) prepareStaticMap(gltf.scene, THREE, profile.trimBatches, !policy?.mobile);
-    if (profile.wetGround) wetGround = createWetGround(THREE, gltf.scene, gfx);
-    const shadows = lighting?.quality || (() => configureShadows(gltf.scene, gfx, policy, staticShadows));
+    lighting = createMapLighting(root, gfx, THREE, { policy, staticShadows, beforeWorld, hostShadowType });
+    // A reflection and the main view visit the same large batches from
+    // different angles. Trim each draw range without streaming indices twice.
+    if (!mixer) prepareStaticMap(root, THREE, profile.trimBatches, !policy?.mobile && !profile.wetGround);
+    scopeSceneShadows(THREE, root);
+    if (profile.wetGround) wetGround = createWetGround(THREE, root, gfx, policy);
+    const shadows = lighting?.quality || (() => configureShadows(root, gfx, policy, staticShadows));
     onProgress?.({ stage: 'mount' });
     signal?.throwIfAborted();
     return {
-      root: gltf.scene,
-      continuous: !!(mixer || wetGround),
+      root,
+      get continuous() { return !!(mixer || wetGround?.active); },
       get environment() {
-        return lighting?.environment || (gltf.scene.userData.ghEnvironment === 'outdoor' ? fallbackEnvironment?.() : null);
+        return lighting?.environment || (root.userData.ghEnvironment === 'outdoor' ? fallbackEnvironment?.() : null);
       },
       background: hex => hex ? new THREE.Color('#' + hex) : null,
       fog: (hex, density) => hex && density > 0 ? new THREE.FogExp2('#' + hex, density) : null,
@@ -418,7 +501,8 @@ export async function mountMapScene(options) {
     try { world.dispose(); } finally { throw failure; }
   }
   return {
-    root: world.root, continuous: world.continuous,
+    root: world.root,
+    get continuous() { return world.continuous; },
     frame(dt = 0) {
       if (disposed) return;
       world.update(dt);

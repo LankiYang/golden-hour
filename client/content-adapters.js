@@ -1,13 +1,6 @@
 import { defusalRules, cooperativeRules } from "./round-hud.js";
 import { mapSceneAdapter, registerMapScene } from "./maps/scene-registry.js";
-import { prepareGltfScene } from "./maps/gltf-scene.js";
-import { prepareTrainingWorld } from "./maps/training-world.js";
-import { prepareMapHud } from "./maps/map-hud.js";
-import { prepareTeamHud, teamLobby } from './modes/teams.js';
-import { prepareHardpointHud } from './modes/hardpoint.js';
-import { prepareDefusalHud, defusalLobby } from './modes/defusal.js';
-
-import { prepareZombies, zombieLobby } from './modes/zombies.js';
+import { prepareTeamHud, teamLobby, defusalLobby } from './modes/teams.js';
 
 export { nativeScene, mapSceneAdapter, registerMapScene } from "./maps/scene-registry.js";
 
@@ -43,18 +36,53 @@ export function filterClientCatalog(catalog) {
   };
 }
 
-registerMapScene("gltf", { prepareTrainingWorld, async prepare(context) {
+// The menu needs capabilities and team labels synchronously. Only a selected
+// map or mode needs its renderer, and the room may close during the import.
+function lazyMode(load) {
+  return async context => {
+    context.signal?.throwIfAborted();
+    const prepare = await load();
+    context.signal?.throwIfAborted();
+    return prepare(context);
+  };
+}
+
+function zombieLobby(room) {
+  return [{ id: 0, name: room?.modeAdapter === 'zombies' && room.modeId !== 'zombie-coop' ? '抗感染小队' : '灰港行动小队', capacity: 4 }];
+}
+
+async function prepareTrainingWorld(engine, mapData, signal) {
+  signal?.throwIfAborted();
+  const world = await import("./maps/training-world.js");
+  signal?.throwIfAborted();
+  return world.prepareTrainingWorld(engine, mapData);
+}
+
+registerMapScene("gltf", { sharedActorLayer: true, prepareTrainingWorld, async prepare(context) {
+  context.signal?.throwIfAborted();
+  const [{ prepareGltfScene }, { prepareMapHud }] = await Promise.all([
+    import("./maps/gltf-scene.js"), import("./maps/map-hud.js"),
+  ]);
+  context.signal?.throwIfAborted();
   const sceneCleanup = await prepareGltfScene(context);
   try {
+    context.signal?.throwIfAborted();
     const hudCleanup = prepareMapHud(context);
     return () => { try { hudCleanup(); } finally { sceneCleanup(); } };
   } catch (failure) { sceneCleanup(); throw failure; }
 } });
-registerModeAdapter("teams", { async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
-registerModeAdapter("hardpoint", { async prepare(context) { return prepareHardpointHud(context); }, lobby: teamLobby });
-registerModeAdapter("defusal", { actions: ["interact"], prepare: prepareDefusalHud, lobby: defusalLobby, roundHud: defusalRules });
+registerModeAdapter("teams", { independentActors: true, async prepare(context) { return prepareTeamHud(context); }, lobby: teamLobby });
+registerModeAdapter("hardpoint", {
+  independentActors: true, lobby: teamLobby,
+  prepare: lazyMode(() => import('./modes/hardpoint.js').then(m => m.prepareHardpointHud)),
+});
+registerModeAdapter("defusal", {
+  actions: ["interact"], lobby: defusalLobby, roundHud: defusalRules,
+  prepare: lazyMode(() => import('./modes/defusal.js').then(m => m.prepareDefusalHud)),
+});
 registerModeAdapter('zombies', {
-  actions: ['interact'], prepare: prepareZombies, lobby: zombieLobby, roundHud: cooperativeRules, cooperative: true, switchMap: true,
+  actions: ['interact'], independentActors: true, lobby: zombieLobby, roundHud: cooperativeRules, cooperative: true, switchMap: true,
+  prepare: lazyMode(() => import('./modes/zombies.js').then(m => m.prepareZombies)),
   hint(id) {
     if (id === 'cordon-relay') return '3 分钟内依次守住 A、B、C。圈内有感染者时暂停上传，波间整备 3 秒。';
     if (id === 'cordon') return '1–4 人合作 · 尸潮随人数增强，清场后整备 5 秒。';

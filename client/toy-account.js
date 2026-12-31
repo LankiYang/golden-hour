@@ -135,6 +135,7 @@ export class ToyAccount extends EventTarget {
     this._identity = null;
     this._component = null;
     this._own = { online: 0, training: 0 };
+    this._unsavedKills = new Map();
     this._cloud = new Map();
     this._score = null;
     this._needsScore = false;
@@ -191,17 +192,30 @@ export class ToyAccount extends EventTarget {
   }
   _readLocal() {
     const key = this._localKey();
-    if (!key || !this._storage) return this._own;
+    const pending = this._unsavedKills.get(key);
+    const own = pending ? merge(this._own, pending) : this._own;
+    if (!key || !this._storage) return own;
     let raw;
     try { raw = this._storage.getItem(key); } catch {
       this._warning = "本地读取失败，未同步击杀仅在当前页面保留。";
-      return this._own;
+      return own;
     }
-    return raw === null ? this._own : merge(this._own, counts(JSON.parse(raw)));
+    return raw === null ? own : merge(own, counts(JSON.parse(raw)));
   }
   _persist() {
     const key = this._localKey();
-    if (key && this._storage) this._storage.setItem(key, JSON.stringify(this._own));
+    if (!key) return;
+    // Retain only unconfirmed counts when local storage is absent or throws.
+    let saved = false;
+    try {
+      if (this._storage) {
+        this._storage.setItem(key, JSON.stringify(this._own));
+        saved = true;
+      }
+    } finally {
+      if (!saved && this._killsPending()) this._unsavedKills.set(key, this._own);
+      else this._unsavedKills.delete(key);
+    }
   }
   _totals(own = this._own) {
     let online = own.online, training = own.training;
@@ -213,6 +227,9 @@ export class ToyAccount extends EventTarget {
     return counts({ online, training });
   }
   _showCounts(patch = {}) {
+    // Earlier records may finish saving to their original local key while a
+    // new login waits in the queue. Only the restore may publish counts then.
+    if (!this.state.authenticated && !patch.authenticated) return;
     const { online, training } = this._totals();
     this._change({ online, training, total: online + training,
       progress: this.progress.ready ? this.progress.snapshot() : null,
@@ -246,18 +263,88 @@ export class ToyAccount extends EventTarget {
   // The host can change accounts while a match is running. The cloud API
   // operates on the host session, not on our per-account local storage key.
   async _verifyOwner(identity) {
-    const current = profileOpenID(await this._sdk.getUserProfile());
+    let current;
+    try { current = profileOpenID(await this._sdk.getUserProfile()); }
+    catch (error) {
+      if (requiresLogin(error) || error?.type === "user_denied") throw new ChangedAccount();
+      throw error;
+    }
     if (!current || current !== identity.openId) throw new ChangedAccount();
   }
-  _stopForAccountChange() {
-    this._identity = null;
-    this._cloud = new Map();
-    this._own = { online: 0, training: 0 };
-    this.progress.reset();
+  _owns(identity) {
+    // authorize() drops authentication synchronously, before the replacement
+    // identity can be installed by the serialized restore.
+    return !!identity && identity === this._identity && this.state.authenticated;
+  }
+  verifyOnlineIdentity() {
+    const identity = this._identity;
+    return this._enqueue(async () => {
+      const changed = Error("B站账号已变化，请重新同步身份后进入房间。");
+      if (!this._owns(identity)) throw changed;
+      try { await this._verifyOwner(identity); }
+      catch (error) {
+        if (!this._owns(identity)) throw changed;
+        if (!(error instanceof ChangedAccount)) throw Error(errorText("联机身份确认", error));
+        this._stopForAccountChange();
+        throw changed;
+      }
+      if (!this._owns(identity)) throw changed;
+      return identity.uid;
+    });
+  }
+  // The host may have changed while waiting for a lock or upload. Check at
+  // dispatch as well as after reads, before merging any account-scoped data.
+  // The SDK cannot bind an in-flight request to a specific OpenID.
+  async _requestAs(identity, request, { restoring = false } = {}) {
+    const current = () => restoring ? identity === this._identity : this._owns(identity);
+    if (!current()) throw new ChangedAccount();
+    await this._verifyOwner(identity);
+    if (!current()) throw new ChangedAccount();
+    try {
+      const result = await request();
+      if (!current()) throw new ChangedAccount();
+      return result;
+    } catch (error) {
+      if (requiresLogin(error)) throw new ChangedAccount();
+      throw error;
+    }
+  }
+  async _readCloudForSync(identity) {
+    const data = await this._requestAs(identity, () => this._sdk.getCloudStorage());
+    await this._verifyOwner(identity);
+    if (!this._owns(identity)) throw new ChangedAccount();
+    return data;
+  }
+  // A rank failure is recoverable after a good cloud read. An owner mismatch
+  // is not. Verify after the last SDK read even when no score needs uploading.
+  async _readPersonalRank(identity) {
+    let mine, error;
+    try { mine = await this._sdk.getMyRank({ board: 1, period: "all" }); }
+    catch (cause) {
+      if (requiresLogin(cause)) throw new ChangedAccount();
+      error = cause || Error("rank unavailable");
+    }
+    if (identity !== this._identity) throw new ChangedAccount();
+    await this._verifyOwner(identity);
+    return { mine, error };
+  }
+  _stopForAccountChange({ deferReset = false } = {}) {
+    const identity = this._identity;
+    const reset = () => {
+      if (identity !== this._identity) return;
+      this._identity = null;
+      this._cloud = new Map();
+      this._own = { online: 0, training: 0 };
+      this.progress.reset();
+    };
+    // A manual rank refresh runs outside the save queue. Let earlier records
+    // finish on their original local key, but revoke permission to write now.
+    const stopped = deferReset ? this._enqueue(reset) : reset();
     this._rankCache = null;
     this._change({ status: "error", authenticated: false, loginRequired: false, uid: null, nickname: "",
       online: 0, training: 0, total: 0, progress: null, loadout: null, sync: "error", progressSync: "error",
       message: "B站账号已变化，已停止同步。请重新同步身份。" });
+    return stopped;
   }
   // Only an explicit menu retry may repeat a failed baseline read.
   retrySync() {
@@ -272,10 +359,11 @@ export class ToyAccount extends EventTarget {
       try { profile = Promise.resolve(this._sdk.getUserProfile()); } catch (error) { profile = Promise.reject(error); }
       profile.catch(() => {});
     }
-    this._change({ status: "authorizing", missingContext: false, authenticated: false, loginRequired: false, nickname: "", online: 0, training: 0, total: 0,
+    this._rankCache = null;
+    this._change({ status: "authorizing", missingContext: false, authenticated: false, loginRequired: false, uid: null, nickname: "", online: 0, training: 0, total: 0,
       progress: null, loadout: null, progressSync: "loading", message: "正在读取 Toy 身份与成长云档…" });
     this._authorization = this._enqueue(async () => {
-      let stage = "Toy 授权";
+      let stage = "Toy 授权", player, rank;
       try {
         if (!this._prepared) await this.prepare();
         if (!this._prepared) throw Error("SDK unavailable");
@@ -287,6 +375,7 @@ export class ToyAccount extends EventTarget {
         const previous = this._identity;
         const cloudIdentity = openId ?? uid;
         const retained = cloudIdentity && previous?.openId === cloudIdentity ? this._own : { online: 0, training: 0 };
+        if (previous?.openId !== cloudIdentity) this.progress.reset();
         this._identity = { uid, openId: cloudIdentity };
         this._own = retained;
         this._cloud = new Map();
@@ -296,12 +385,14 @@ export class ToyAccount extends EventTarget {
         this._warning = !this._storage ? "浏览器存储不可用，未同步击杀仅在当前页面保留。"
           : !cloudIdentity ? "平台未提供稳定用户标识，未同步击杀仅在当前页面保留。" : "";
         this._retryAfter = 0;
-        this._change({ authenticated: true, loginRequired: false, uid, nickname: user.nickname, online: 0, training: 0, total: 0 });
+        player = { authenticated: true, loginRequired: false, uid, nickname: user.nickname };
         await this._componentID();
         stage = "云档读取";
         await this._accountLock(async () => {
-          const data = await this._sdk.getCloudStorage();
-          await this._verifyOwner(this._identity);
+          const data = await this._requestAs(this._identity, () => this._sdk.getCloudStorage(), { restoring: true });
+          // Verify after the last read before installing either result.
+          if (this._scoreWritable) rank = await this._readPersonalRank(this._identity);
+          else await this._verifyOwner(this._identity);
           this._cloud = cloudComponents(data);
           this.progress.open({ identity: cloudIdentity, component: this._component, data });
           this._own = merge(this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }, this._readLocal());
@@ -310,9 +401,10 @@ export class ToyAccount extends EventTarget {
         });
         // Restore the actual board high-water mark, including a component upload whose score submission failed.
         stage = "个人榜位读取";
-        this._score = this._scoreWritable ? this._rankScore(await this._sdk.getMyRank({ board: 1, period: "all" })) : 0;
+        if (rank?.error) throw rank.error;
+        this._score = rank ? this._rankScore(rank.mine) : 0;
         this._needsScore = this._scoreWritable && this._totals().online + this._totals().training > this._score;
-        this._showCounts({ status: "ready", nickname: user.nickname, sync: this._writable ? (this._pending() ? "pending" : "synced") : "readonly",
+        this._showCounts({ ...player, status: "ready", sync: this._writable ? (this._pending() ? "pending" : "synced") : "readonly",
           message: this._writable ? this._warning : "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
       } catch (error) {
         if (error instanceof ChangedAccount) {
@@ -320,6 +412,7 @@ export class ToyAccount extends EventTarget {
           return this.state;
         }
         if (stage === "Toy 授权") {
+          player = null;
           this._identity = null;
           this._own = { online: 0, training: 0 };
           this._cloud = new Map();
@@ -330,17 +423,21 @@ export class ToyAccount extends EventTarget {
         const ready = stage === "个人榜位读取";
         const missingContext = String(error?.message || "").includes("toy id not available") &&
           this._window?.location?.pathname?.startsWith("/toy/preview/") === true;
-        this._change({ status: ready ? "ready" : "error", missingContext,
+        const failure = { ...player, status: ready ? "ready" : "error", missingContext,
           loginRequired: !missingContext && stage === "Toy 授权" && requiresLogin(error), sync: "error",
-          message: errorText(stage, error) + (!ready && this.state.authenticated ? " 云档尚未就绪，击杀暂不计入排行榜；成长以本地试玩保存，可在恢复后选择导入。" : "") });
-        if (ready) this._showCounts();
+          message: errorText(stage, error) + (!ready && player ? " 云档尚未就绪，击杀暂不计入排行榜；成长以本地试玩保存，可在恢复后选择导入。" : "") };
+        if (ready) this._showCounts(failure);
+        else this._change(failure);
       }
       return this.state;
     }).finally(() => { this._authorization = null; });
     return this._authorization;
   }
+  _killsPending() {
+    return !equal(this._own, this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 });
+  }
   _pending() {
-    return !equal(this._own, this._cloud.get(CLOUD_PREFIX + this._component) ?? { online: 0, training: 0 }) || this._needsScore || this.progress.pending();
+    return this._killsPending() || this._needsScore || this.progress.pending();
   }
   _progressOperation(operation) {
     if (this.state.status !== "ready" || !this.progress.ready) return Promise.resolve(false);
@@ -349,7 +446,8 @@ export class ToyAccount extends EventTarget {
       if (this._identity !== identity) return false;
       try {
         await this._accountLock(() => operation(this.progress));
-        this._showCounts({ sync: this._writable ? "pending" : "readonly", message: this.progress.warning || this._warning });
+        const sync = !this._writable ? "readonly" : this._pending() ? "pending" : "synced";
+        this._showCounts({ sync, message: this.progress.warning || this._warning });
         return true;
       } catch (error) {
         this._change({ sync: "error", progressSync: "error", message: errorText("成长存档保存", error) });
@@ -402,7 +500,7 @@ export class ToyAccount extends EventTarget {
     if (this.state.status !== "ready") return Promise.resolve(this.state);
     const identity = this._identity;
     const promise = this._enqueue(async () => {
-      if (this._identity !== identity || Date.now() < this._retryAfter) return this.state;
+      if (!this._owns(identity) || Date.now() < this._retryAfter) return this.state;
       if (!this._writable) {
         this._change({ sync: "readonly", message: "当前 Toy 环境只读，不能保存击杀或提交排行榜。" });
         return this.state;
@@ -413,8 +511,7 @@ export class ToyAccount extends EventTarget {
           this._own = this._readLocal();
           if (!this._pending()) return;
           this._change({ sync: "syncing", message: "正在同步成长云档与战绩…" });
-          const data = await this._sdk.getCloudStorage();
-          await this._verifyOwner(identity);
+          const data = await this._readCloudForSync(identity);
           this._cloud = cloudComponents(data);
           this.progress.mergeCloud(data);
           this.progress.mergeLocal();
@@ -422,20 +519,20 @@ export class ToyAccount extends EventTarget {
           this._own = merge(this._own, this._cloud.get(key) ?? { online: 0, training: 0 });
           try { this._persist(); } catch { this._warning = "本地保存失败，未同步击杀仅在当前页面保留。"; }
           const writes = this.progress.writes();
-          if (!equal(this._own, this._cloud.get(key) ?? { online: 0, training: 0 })) writes[key] = JSON.stringify(this._own);
+          if (this._killsPending()) writes[key] = JSON.stringify(this._own);
           if (Object.keys(writes).length) {
             stage = "云档保存";
-            await this._sdk.setCloudStorage(writes);
+            await this._requestAs(identity, () => this._sdk.setCloudStorage(writes));
             this._needsScore = this._scoreWritable;
             stage = "云档汇总读取";
-            const confirmedData = await this._sdk.getCloudStorage();
-            await this._verifyOwner(identity);
+            const confirmedData = await this._readCloudForSync(identity);
             this._cloud = cloudComponents(confirmedData);
             this.progress.mergeCloud(confirmedData);
             if (this.progress.pending()) throw Error("growth write not confirmed");
             this.progress.persist();
             const confirmed = this._cloud.get(key);
             if (writes[key] && (!confirmed || confirmed.online < this._own.online || confirmed.training < this._own.training)) throw Error("cloud write not confirmed");
+            if (writes[key]) this._unsavedKills.delete(this._localKey());
             if (confirmed) this._own = merge(this._own, confirmed);
           }
           const { online, training } = this._totals();
@@ -443,20 +540,22 @@ export class ToyAccount extends EventTarget {
           if (this._scoreWritable && (this._score === null || total > this._score)) {
             this._needsScore = true;
             stage = "个人榜位读取";
-            this._score = Math.max(this._score ?? 0, this._rankScore(await this._sdk.getMyRank({ board: 1, period: "all" })));
-          }
-          if (this._scoreWritable && total > this._score) {
-            stage = total > MAX_SCORE ? "排行榜提交（累计击杀超出平台上限 16777215）" : "排行榜提交";
-            if (total > MAX_SCORE) throw Error("score exceeds platform range");
-            await this._verifyOwner(identity);
-            await this._sdk.submitScore({ board: 1, score: total });
-            this._score = total;
+            const { mine, error } = await this._readPersonalRank(identity);
+            if (error) throw error;
+            this._score = Math.max(this._score ?? 0, this._rankScore(mine));
+            if (total > this._score) {
+              stage = total > MAX_SCORE ? "排行榜提交（累计击杀超出平台上限 16777215）" : "排行榜提交";
+              if (total > MAX_SCORE) throw Error("score exceeds platform range");
+              await this._requestAs(identity, () => this._sdk.submitScore({ board: 1, score: total }));
+              this._score = total;
+            }
           }
           this._needsScore = false;
           this._rankCache = null;
           this._showCounts({ sync: "synced", message: this.progress.warning || this._warning || (!this._scoreWritable ? "成长云档已保存；当前环境不支持提交排行榜。" : "") });
         });
       } catch (error) {
+        if (!this._owns(identity)) return this.state;
         if (error instanceof ChangedAccount) {
           this._stopForAccountChange();
           return this.state;
@@ -476,6 +575,7 @@ export class ToyAccount extends EventTarget {
     if (this._rankRequest) return this._rankRequest;
     const identity = this._identity;
     const authorized = this.state.authenticated;
+    const current = () => identity === this._identity && authorized === this.state.authenticated;
     this._rankRequest = (async () => {
       await this.prepare();
       try {
@@ -483,13 +583,20 @@ export class ToyAccount extends EventTarget {
         const list = await this._sdk.getRankList({ board: 1, period: "all", limit: 20 });
         if (!Array.isArray(list) || !list.every((entry) => Number.isInteger(entry.rank) && entry.rank > 0 &&
           Number.isInteger(entry.score) && typeof entry.nickname === "string" && typeof entry.avatar === "string")) throw Error("invalid rank list");
-        const mine = authorized ? await this._sdk.getMyRank({ board: 1, period: "all" }) : null;
+        if (!current()) throw new ChangedAccount();
+        const { mine, error } = authorized ? await this._readPersonalRank(identity) : { mine: null };
+        if (error) throw error;
         if (mine) this._rankScore(mine);
         const result = { list, mine };
-        if (identity !== this._identity || authorized !== this.state.authenticated) throw Error("identity changed");
+        if (!current()) throw new ChangedAccount();
         this._rankCache = result;
         return result;
       } catch (error) {
+        if (!current()) throw Error("账号已切换，请重新读取排行榜。");
+        if (error instanceof ChangedAccount) {
+          await this._stopForAccountChange({ deferReset: true });
+          throw Error("账号已切换，请重新读取排行榜。");
+        }
         this._change({ message: errorText("排行榜读取", error) });
         throw Error(this.state.message);
       }

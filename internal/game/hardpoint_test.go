@@ -34,6 +34,13 @@ func TestHardpointCatalogAndScoringRules(t *testing.T) {
 		t.Fatalf("expected 5 Terminal Hardpoint hills, got %v", len(hp.hills))
 	}
 
+	if remaining := hp.Snapshot(r)["remaining"].(float64); math.Abs(remaining-59) > .1 {
+		t.Fatalf("first hill lost time to deployment or countdown, %.1fs after one second of play", remaining)
+	}
+	if next := hp.Snapshot(r)["nextRadius"]; next != hp.hills[1].Radius {
+		t.Fatalf("preview radius %v should match next hill (%v)", next, hp.hills[1].Radius)
+	}
+
 	// Freeze bots off the hill so we can deterministically verify control, vertical separation, contest & rotation
 	for _, p := range r.Players {
 		p.Alive = false

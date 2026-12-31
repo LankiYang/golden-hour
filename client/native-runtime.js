@@ -57,6 +57,7 @@ export function bindNativeModels(host) {
 // those on demand at spawn/loadout time rather than caching missing functions.
 export function bindNativeRuntime(gh, {
   nativeScene, policy, devices = globalThis.GHInput, touch = globalThis.GHTouch,
+  getProgressBridge = () => globalThis.GHProgress,
 } = {}) {
   const { debug, G: game, three } = gh;
   const { ctx, player, input, gfx, match, physics, world, nav, hotel, glass, fx } = debug || {};
@@ -68,9 +69,17 @@ export function bindNativeRuntime(gh, {
   const training = { world, nav, physics, glass, match, fx, player, gfx, hotel };
   const models = bindNativeModels(gh);
   const sceneLayers = nativeSceneLayers(training, nativeScene, models);
+  let progressBridge;
   return {
     game, ctx, player, input, three, sceneLayers, devices, touch, gfx, policy,
     models, training,
+    // Never transfer or close the lobby-owned camo bitmaps.
+    get swatches() { return debug.swatches; },
+    // The lobby stage is installed after the menu actions are wired up.
+    get borrowCanvas() { return models.borrowLobby?.bind(models); },
+    // The renderer can publish saves late. Both installers must then share
+    // the same bridge, including the account's persistence hook.
+    get progressBridge() { return progressBridge ??= getProgressBridge(); },
     diagnostics: {
       game, gfx, ctx, physics, boot: debug.boot,
       get network() { return debug.network; },

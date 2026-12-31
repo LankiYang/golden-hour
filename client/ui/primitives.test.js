@@ -1,13 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createMenuNavigation } from "./menu-router.js";
+import { createOnlineLobby } from "../online-lobby.js";
+import { createTrainingPicker } from "../training-picker.js";
+import { teamTraining } from "../training-modes.js";
 import {
   STANDARD_LEGEND, actionButton, el, fieldRow, keyLegend,
   modalDialog, navButton, pageShell, sectionHeader, selectControl, splitLayout, stackLayout,
 } from "./primitives.js";
 
 function createFakeDoc() {
+  const nodes = [];
   class FakeNode {
     constructor(tag) {
+      this.ownerDocument = doc;
       this.tagName = tag.toUpperCase();
       this.className = "";
       this.id = "";
@@ -22,6 +28,21 @@ function createFakeDoc() {
       this.parentNode = null;
       this.removed = false;
     }
+    classList = {
+      contains: name => this.className.split(" ").includes(name),
+      add: name => this.classList.toggle(name, true),
+      remove: name => this.classList.toggle(name, false),
+      toggle: (name, on) => {
+        const classes = new Set(this.className.split(" ").filter(Boolean));
+        if (on) classes.add(name); else classes.delete(name);
+        this.className = [...classes].join(" ");
+      },
+    };
+    get options() { return this.children; }
+    contains(node) { return this.children.includes(node); }
+    focus() { if (!this.disabled) doc.activeElement = this; }
+    querySelector(selector) { return doc.getElementById(selector.slice(1)); }
+    replaceChildren(...items) { this.children = []; this.append(...items); }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     getAttribute(k) { return this.attrs[k]; }
     append(...nodes) {
@@ -39,10 +60,18 @@ function createFakeDoc() {
     }
     remove() { this.removed = true; }
   }
-  return {
-    createElement: tag => new FakeNode(tag),
+  const doc = {
+    createElement(tag) {
+      const node = new FakeNode(tag);
+      nodes.push(node);
+      return node;
+    },
     createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    getElementById: id => nodes.find(node => node.id === id),
+    documentElement: { dataset: {} },
+    addEventListener() {},
   };
+  return doc;
 }
 
 test("navButton, actionButton, sectionHeader, fieldRow, selectControl build accessible DOM safely", () => {
@@ -116,6 +145,56 @@ test("pageShell, splitLayout, stackLayout, and keyLegend compose standard page f
   const stack = stackLayout({ doc, className: "training-layout", children: [el("div", { doc })] });
   assert.equal(stack.className, "page-stack training-layout");
   assert.equal(keyLegend(STANDARD_LEGEND, { doc }).children[0].children[0].tagName, "KBD");
+});
+
+test("training and online pickers mount and switch on the existing UI root without the native controller", async t => {
+  const doc = createFakeDoc();
+  for (const [key, value] of Object.entries({ document: doc, location: { href: "http://localhost/" } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; });
+  }
+  const menus = { root: el("div", { id: "ui" }), pages: {} };
+  const router = createMenuNavigation(menus);
+  const starts = [];
+  const maps = ["a", "b"].map(id => ({ id, name: id, training: teamTraining }));
+  const training = createTrainingPicker({
+    router, getDifficulty: () => "regular", difficultyLabel: id => id,
+    loadCatalog: async () => ({ maps, defaultMap: "a" }),
+    onStart: ({ map }) => starts.push(map.id),
+  });
+  const { page, onlinePicker } = createOnlineLobby({ menus, router, multiplayerEnabled: false });
+  router.registerPage("online", { element: page });
+  router.registerHorizontal("online", (focus, delta) => onlinePicker.move(focus, delta));
+  assert.deepEqual(menus.root.children.map(node => node.id), ["pg-training", "pg-online"]);
+  assert.deepEqual(Object.keys(menus), ["root", "pages"]);
+  await training.open();
+  assert.equal(menus.pages.training.className, "page on");
+  router.key({ code: "ArrowRight" });
+  const start = doc.getElementById("training-start");
+  const click = button => menus.pages.training.dispatch("click", { target: { closest: () => button } });
+  click(start);
+  click(doc.getElementById("training-map").children[0]);
+  click(start);
+  training.setDisabled(true);
+  click(start);
+  assert.deepEqual(starts, ["b", "a"]);
+  onlinePicker.setMaps(maps, "b");
+  router.go("online", { returnTo: "training" });
+  assert.equal(menus.pages.training.className, "page");
+  assert.equal(page.className, "page on");
+  onlinePicker.focus();
+  router.key({ code: "ArrowLeft" });
+  assert.equal(onlinePicker.value, "a");
+  training.setDisabled(false);
+  router.back();
+  assert.equal(doc.activeElement.dataset.map, "a");
+  assert.equal(doc.activeElement, doc.getElementById("training-map").children[0]);
+  assert.equal(page.className, "page");
+  router.hide();
+  assert.ok(menus.root.classList.contains("hidden"));
+  router.go("training");
+  assert.ok(!menus.root.classList.contains("hidden"));
 });
 
 test("modalDialog handles aria metadata, link/button actions, backdrop click, and Escape close", () => {

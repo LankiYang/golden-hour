@@ -134,7 +134,9 @@ test("native growth, loadout, explicit legacy import and leaderboard kills share
   assert.equal(toy.calls.reads, reads); assert.equal(toy.calls.writes.length, 0, "kills never send individual SDK writes");
   await ledger.flush();
   assert.equal(toy.calls.writes.length, 1);
-  assert.equal(Object.keys(toy.calls.writes[0].items).length, 4);
+  const batch = toy.calls.writes[0].items;
+  assert.equal(Object.keys(batch).length, 5);
+  assert.deepEqual(JSON.parse(batch[Object.keys(batch).find(key => key.startsWith("gh_unlocks_v1_"))]), { v: 1 });
   const anotherDevice = account(toy.sdk()); await anotherDevice.authorize();
   assert.equal(anotherDevice.state.progress.xp, 1200);
   assert.equal(anotherDevice.state.progress.kills, 5);
@@ -186,7 +188,7 @@ test("anonymous play and invalid deltas never enter an authenticated ledger", as
   const activation = ledger.authorize();
   assert.equal(ledger.authorize(), activation, "concurrent requests share one login");
   await activation;
-  assert.equal(toy.calls.profiles, 2, "authorize and verify the owner of the returned baseline");
+  assert.equal(toy.calls.profiles, 3, "authorize and verify the owner before and after the baseline read");
   assert.equal(toy.calls.reads, 1);
   for (const [mode, delta] of [["training", 0], ["online", -1], ["training", 1.5], ["other", 3]]) {
     assert.equal(await ledger.record(mode, delta), false);
@@ -457,6 +459,110 @@ test("personal rank read failure does not discard loaded kills or authenticated 
   assert.equal(toy.user("first").score, 2);
 });
 
+test("rank success and failure during sign-in both require the original cloud owner", async () => {
+  for (const fail of [false, true]) {
+    const toy = platform(), sdk = toy.sdk("A"), disk = storage();
+    const ledger = account(sdk, { storage: disk });
+    const saved = { ...emptyProfile(), xp: 13200 };
+    toy.user("A").cloud.gh_growth_v1_previous = JSON.stringify({ v: 1, p: saved });
+    const read = sdk.getMyRank;
+    sdk.getMyRank = async () => {
+      sdk.id = "B";
+      if (fail) throw Error("rank unavailable");
+      return read();
+    };
+    const seen = [];
+    ledger.addEventListener("change", () => {
+      if (ledger.state.authenticated || ledger.state.progress) seen.push(ledger.state);
+    });
+    await ledger.authorize();
+    assert.equal(ledger.onlineIdentityKey, null);
+    assert.deepEqual(seen, []);
+    assert.equal(ledger.state.status, "error");
+    assert.equal(toy.calls.profiles, 3);
+    assert.equal(toy.calls.writes.length, 0);
+    assert.equal(toy.calls.scores.length, 0);
+    sdk.getMyRank = read;
+    sdk.id = "A";
+    await ledger.authorize();
+    assert.deepEqual(ledger.state.progress, saved);
+  }
+});
+
+test("a higher rank from another account cannot mark a pending score synced", async () => {
+  const toy = platform(), sdk = toy.sdk("A"), disk = storage(), ledger = account(sdk, { storage: disk });
+  await ledger.authorize();
+  await ledger.record("training", 1);
+  toy.user("B").score = 10;
+  const read = sdk.getMyRank;
+  sdk.getMyRank = async () => { sdk.id = "B"; return read(); };
+  await ledger.flush();
+  assert.equal(ledger.onlineIdentityKey, null);
+  assert.equal(ledger.state.sync, "error");
+  assert.equal(toy.calls.scores.length, 0);
+  assert.deepEqual(toy.user("B"), { cloud: {}, score: 10 });
+  const restored = account(toy.sdk("A"), { storage: disk });
+  await restored.authorize();
+  await restored.flush();
+  assert.equal(toy.calls.writes.length, 1);
+  assert.deepEqual(toy.calls.scores, [{ id: "A", score: 1 }]);
+});
+
+test("signing out during rank lookup hides the previous identity without retrying authorization", async () => {
+  for (const stage of ["rank", "profile"]) {
+    const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+    sdk.getMyRank = async () => {
+      if (stage === "rank") throw { type: "not_logged_in" };
+      sdk.getUserProfile = async () => { toy.calls.profiles++; throw { code: "-101" }; };
+      return { ranked: false };
+    };
+    await ledger.authorize();
+    assert.equal(ledger.onlineIdentityKey, null);
+    assert.equal(ledger.state.nickname, "");
+    assert.equal(ledger.state.progress, null);
+    assert.equal(toy.calls.profiles, stage === "rank" ? 2 : 3);
+    assert.equal(toy.calls.writes.length, 0);
+  }
+});
+
+test("manual rank refresh cannot show the replacement player's rank or lose unsynced progress", async () => {
+  const toy = platform(), disk = storage(), sdk = toy.sdk("A"), ledger = account(sdk, { storage: disk });
+  await ledger.authorize();
+  await ledger.record("online", 3);
+  await ledger.recordProgress({ ...emptyProfile(), xp: 1700 });
+  const prior = new Map(disk.values);
+  toy.user("B").score = 10;
+  const read = sdk.getMyRank;
+  sdk.getMyRank = async () => { sdk.id = "B"; return read(); };
+  await assert.rejects(ledger.ranks({ refresh: true }));
+  assert.equal(ledger.onlineIdentityKey, null);
+  assert.equal(ledger.state.progress, null);
+  assert.deepEqual(disk.values, prior);
+  assert.equal(toy.calls.writes.length, 0);
+  assert.equal(toy.calls.scores.length, 0);
+  const restored = account(toy.sdk("A"), { storage: disk });
+  await restored.authorize();
+  assert.equal(restored.state.online, 3);
+  assert.equal(restored.state.progress.xp, 1700);
+});
+
+test("a late manual rank reply does not sign out or overwrite a newly authorized player", async () => {
+  const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+  await ledger.authorize();
+  const started = deferred(), release = deferred(), read = sdk.getMyRank;
+  sdk.getMyRank = async () => { started.resolve(); await release.promise; return read(); };
+  const request = ledger.ranks({ refresh: true });
+  await started.promise;
+  sdk.getMyRank = read;
+  sdk.id = "B";
+  await ledger.authorize();
+  const before = ledger.state;
+  release.resolve();
+  await assert.rejects(request);
+  assert.equal(ledger.onlineIdentityKey, "B");
+  assert.equal(ledger.state, before);
+});
+
 test("anonymous ranks cache until explicit refresh, and read errors are not fabricated empty rankings", async () => {
   const toy = platform(), ledger = account(toy.sdk());
   toy.user("first").score = 7;
@@ -620,6 +726,240 @@ test("switching SDK accounts before settlement cannot upload another player's pe
   assert.equal(restored.state.progress.xp, 1550);
   await restored.flush();
   assert.equal(toy.user("A").score, 4);
+});
+
+test("cloud reads check the host after acquiring the lock and after an upload, even if it switches back before the reply", async () => {
+  for (const stage of ["baseline", "flush", "confirmation"]) {
+    const toy = platform(), sdk = toy.sdk("A"), disk = storage();
+    disk.setItem("gh_toy_component_v1", "device_abc");
+    const other = toy.user("B").cloud;
+    other.gh_kills_v1_device_abc = JSON.stringify({ online: 12, training: 0 });
+    other.gh_growth_v1_device_abc = JSON.stringify({ v: 1, p: { ...emptyProfile(), kills: 12, xp: 9000 } });
+    let switchAtLock = stage === "baseline";
+    const ledger = account(sdk, { storage: disk, locks: {
+      request(name, options, run) {
+        if (switchAtLock && name.startsWith("gh-toy-kills-v1:")) {
+          switchAtLock = false;
+          sdk.id = "B";
+        }
+        return run();
+      },
+    } });
+    const read = sdk.getCloudStorage, write = sdk.setCloudStorage;
+    sdk.getCloudStorage = async () => {
+      const data = await read();
+      sdk.id = "A"; // A post-read check alone would attribute B's reply to A.
+      return data;
+    };
+    sdk.setCloudStorage = async items => {
+      await write(items);
+      if (stage === "confirmation") sdk.id = "B";
+    };
+    await ledger.authorize();
+    if (stage !== "baseline") {
+      await ledger.record("online", 2);
+      await ledger.recordProgress({ ...emptyProfile(), xp: 700, kills: 2 });
+      switchAtLock = stage === "flush";
+      await ledger.flush();
+    }
+    assert.equal(ledger.onlineIdentityKey, null, stage);
+    assert.equal(toy.calls.reads, { baseline: 0, flush: 1, confirmation: 2 }[stage]);
+    assert.deepEqual(toy.calls.scores, []);
+    sdk.id = "A";
+    await ledger.authorize();
+    assert.equal(ledger.state.online, stage === "baseline" ? 0 : 2);
+    assert.equal(ledger.state.progress.xp, stage === "baseline" ? 0 : 700);
+  }
+});
+
+test("a host logout reported by cloud or score operations revokes the session and preserves the original local save", async () => {
+  for (const stage of ["read", "write", "score"]) {
+    const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+    await ledger.authorize();
+    await ledger.record("online", 2);
+    await ledger.recordProgress({ ...emptyProfile(), xp: 700, kills: 2 });
+    toy.faults[stage] = { type: "not_logged_in" };
+    await ledger.flush();
+    assert.equal(ledger.onlineIdentityKey, null, stage);
+    assert.equal(ledger.state.progress, null);
+    assert.equal(toy.user("A").score, 0);
+    toy.faults[stage] = null;
+    await ledger.authorize();
+    assert.equal(ledger.state.online, 2);
+    assert.equal(ledger.state.progress.xp, 700);
+    await ledger.flush();
+    assert.equal(toy.user("A").score, 2);
+  }
+});
+
+test("old queued records cannot populate the replacement player's failed restore", async () => {
+  const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+  await ledger.authorize();
+  const kill = ledger.record("training", 2);
+  const award = ledger.recordProgress({ ...emptyProfile(), xp: 700, kills: 2 });
+  sdk.id = "B";
+  toy.faults.read = Error("offline");
+  const changes = [];
+  ledger.addEventListener("change", () => changes.push(ledger.state));
+  await ledger.authorize();
+  assert.equal(await kill, true);
+  assert.equal(await award, true);
+  assert.equal(ledger.state.uid, "B");
+  assert.equal(ledger.state.status, "error");
+  assert.equal(ledger.progress.ready, false);
+  assert.ok(changes.every(state => state.total === 0 && state.progress === null && state.loadout === null));
+  toy.faults.read = null;
+  await ledger.retrySync();
+  assert.equal(ledger.state.progress.xp, 0);
+  sdk.id = "A";
+  await ledger.authorize();
+  assert.equal(ledger.state.total, 2);
+  assert.equal(ledger.state.progress.xp, 700);
+});
+
+test("without browser storage, only the original player recovers unsynced kills and XP after reauthorization", async () => {
+  for (const disk of [null, storage()]) {
+    const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk, { storage: disk });
+    await ledger.authorize();
+    if (disk) disk.setItem = () => { throw Error("quota"); };
+    await ledger.record("training", 2);
+    await ledger.recordProgress({ ...emptyProfile(), xp: 700, kills: 2 });
+    toy.faults.write = Error("offline");
+    await ledger.flush();
+    assert.equal(ledger.state.sync, "error");
+    toy.faults.write = null;
+    for (const id of ["A", "B", "A"]) {
+      sdk.id = id;
+      await ledger.authorize();
+      if (id === "B") {
+        assert.equal(ledger.state.total, 0);
+        assert.deepEqual(ledger.state.progress, emptyProfile());
+        await ledger.flush();
+        assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+      } else {
+        assert.equal(ledger.state.training, 2);
+        assert.equal(ledger.state.progress.xp, 700);
+        assert.equal(ledger.state.progressSync, "pending");
+      }
+    }
+    await ledger.retrySync();
+    assert.equal(ledger.state.sync, "synced");
+    assert.equal(toy.user("A").score, 2);
+    assert.deepEqual(toy.calls.scores, [{ id: "A", score: 2 }]);
+    // Once confirmed, an empty cloud must not revive a temporary backup.
+    sdk.id = "B";
+    await ledger.authorize();
+    toy.user("A").cloud = {};
+    sdk.id = "A";
+    await ledger.authorize();
+    assert.equal(ledger.state.total, 0);
+    assert.deepEqual(ledger.state.progress, emptyProfile());
+  }
+});
+
+test("a delayed profile from an earlier read cannot authorize a cloud write or score for a different player", async () => {
+  for (const stage of ["cloud", "leaderboard"]) {
+    const toy = platform(), disk = storage(), sdk = toy.sdk("A");
+    const ledger = account(sdk, { storage: disk });
+    await ledger.authorize();
+    await ledger.record("online", 1);
+    await ledger.recordProgress({ ...emptyProfile(), kills: 1, xp: 700, wins: 1, matches: 1 });
+    const checking = deferred(), release = deferred(), read = sdk.getUserProfile;
+    sdk.getUserProfile = async () => {
+      // This reply describes the user at request time. Subsequent operations
+      // run in whichever account the host selected before the reply arrived.
+      const captured = await read();
+      if (stage === "cloud" ? toy.calls.reads > 1 : toy.calls.mine > 1) {
+        sdk.getUserProfile = read;
+        checking.resolve();
+        await release.promise;
+      }
+      return captured;
+    };
+    const pending = ledger.flush();
+    await checking.promise;
+    sdk.id = "B";
+    release.resolve();
+    await pending;
+    assert.equal(ledger.onlineIdentityKey, null);
+    assert.equal(toy.calls.writes.length, stage === "cloud" ? 0 : 1);
+    assert.equal(toy.calls.scores.length, 0);
+    assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+    await ledger.authorize();
+    assert.equal(ledger.state.total, 0);
+    assert.deepEqual(ledger.state.progress, emptyProfile());
+    const restored = account(toy.sdk("A"), { storage: disk });
+    await restored.authorize();
+    assert.equal(restored.state.progress.xp, 700);
+    assert.equal(restored.state.progress.matches, 1);
+    await restored.flush();
+    assert.deepEqual(toy.calls.scores, [{ id: "A", score: 1 }]);
+    assert.equal(toy.calls.writes.length, 1);
+  }
+});
+
+test("starting a replacement login while the final write check is pending invalidates the old reply", async () => {
+  const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+  await ledger.authorize();
+  await ledger.record("online", 1);
+  await ledger.recordProgress({ ...emptyProfile(), xp: 700 });
+  const checking = deferred(), release = deferred(), read = sdk.getUserProfile;
+  let requests = 0;
+  sdk.getUserProfile = async () => {
+    const captured = await read();
+    if (toy.calls.reads > 1 && ++requests === 2) {
+      checking.resolve();
+      await release.promise;
+    }
+    return captured;
+  };
+  const pending = ledger.flush();
+  await checking.promise;
+  sdk.id = "B";
+  const login = ledger.authorize();
+  assert.equal(ledger.state.status, "authorizing");
+  release.resolve();
+  await Promise.all([pending, login]);
+  assert.equal(ledger.onlineIdentityKey, "B");
+  assert.deepEqual(ledger.state.progress, emptyProfile());
+  assert.equal(toy.calls.writes.length, 0);
+  assert.equal(toy.calls.scores.length, 0);
+});
+
+test("a concurrent rank refresh can revoke a delayed final check before a cloud write or score", async () => {
+  for (const stage of ["cloud", "score"]) {
+    const toy = platform(), sdk = toy.sdk("A"), ledger = account(sdk);
+    await ledger.authorize();
+    await ledger.record("online", 2);
+    await ledger.recordProgress({ ...emptyProfile(), xp: 700, kills: 2 });
+    const checking = deferred(), release = deferred(), read = sdk.getUserProfile;
+    let checks = 0;
+    sdk.getUserProfile = async () => {
+      const captured = await read();
+      const afterRead = stage === "cloud" ? toy.calls.reads > 1 : toy.calls.mine > 1;
+      if (afterRead && ++checks === 2) {
+        checking.resolve();
+        await release.promise;
+      }
+      return captured;
+    };
+    const pending = ledger.flush();
+    await checking.promise;
+    sdk.id = "B";
+    const ranking = assert.rejects(ledger.ranks({ refresh: true }), /账号已切换/);
+    await new Promise(resolve => setImmediate(resolve));
+    const revoked = ledger.onlineIdentityKey === null;
+    release.resolve();
+    await Promise.all([pending, ranking]);
+    assert.equal(revoked, true, stage);
+    assert.equal(toy.calls.writes.length, stage === "cloud" ? 0 : 1);
+    assert.deepEqual(toy.calls.scores, []);
+    assert.deepEqual(toy.user("B"), { cloud: {}, score: 0 });
+    sdk.id = "A";
+    await ledger.authorize();
+    assert.equal(ledger.state.progress.xp, 700);
+    assert.equal(ledger.state.online, 2);
+  }
 });
 
 test("a failed baseline read can be retried from the profile without saving an empty profile", async () => {

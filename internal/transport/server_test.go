@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -142,13 +143,42 @@ func isShotPacketFrom(packet []byte, id uint32) bool {
 		packet[2] == 1 && packet[3] == 3 && binary.LittleEndian.Uint32(packet[4:]) == id
 }
 
-func runTransportMatch(t *testing.T, mixed bool) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// A free TCP port can already be in use by UDP. Keep both sockets open
+// until the HTTPS and WebTransport servers have taken ownership of them.
+type testListeners struct {
+	tcp net.Listener
+	udp net.PacketConn
+}
+
+func reserveTestListeners(t *testing.T) testListeners {
+	t.Helper()
+	for range 32 {
+		tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+		if err == nil {
+			t.Cleanup(func() { _ = tcp.Close(); _ = udp.Close() })
+			return testListeners{tcp: tcp, udp: udp}
+		}
+		_ = tcp.Close()
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatal(err)
+		}
 	}
-	addr := listener.Addr().String()
-	listener.Close()
+	t.Fatal("could not reserve a shared loopback TCP and UDP port")
+	return testListeners{}
+}
+
+func (l testListeners) run(ctx context.Context, s *Server) error {
+	return s.run(ctx, func() error { return s.WT.Serve(l.udp) },
+		func() error { return s.TCP.ServeTLS(l.tcp, "", "") })
+}
+
+func runTransportMatch(t *testing.T, mixed bool) {
+	listeners := reserveTestListeners(t)
+	addr := listeners.tcp.Addr().String()
 	origin := "https://" + addr
 	cert, hash, _, err := certutil.Load("", "", t.TempDir())
 	if err != nil {
@@ -163,10 +193,10 @@ func runTransportMatch(t *testing.T, mixed bool) {
 	w := &game.World{Colliders: []game.Collider{{Min: [3]float64{-100, -1, -100}, Max: [3]float64{100, 0, 100}}}}
 	w.Build()
 	hub := game.NewHub(w)
-	s := bundledServer(t, hub, Config{Addr: addr, PublicURL: origin, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin, toyTestOrigin}})
+	s := bundledServer(t, hub, Config{Addr: addr, RTCAddr: "127.0.0.1:0", PublicURL: origin, CertHash: hash, Dev: true, TLS: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, Origins: []string{origin, toyTestOrigin}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- s.Run(ctx) }()
+	go func() { done <- listeners.run(ctx, s) }()
 	defer func() {
 		cancel()
 		select {

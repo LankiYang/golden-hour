@@ -8,7 +8,7 @@
 // 2 pool floaties, fire pit & shower emitters, and live twilight skyline).
 import { fetchAsset } from '../packed-assets.js';
 import { readSceneBuffer } from './scene-download.js';
-import { limitSceneTextures } from './gltf-scene.js';
+import { limitSceneTextures } from './map-scene.js';
 
 const assetBase = new URL('../../', import.meta.url);
 
@@ -259,12 +259,11 @@ function combineOpaqueRGBAndAlpha(THREE, rgbTex, alphaTex, reuseCanvas, maxAniso
   return dt;
 }
 
-function attachSurface2Shader(mat, spec, sharedTex, shaders, THREE, liteDefault = false) {
+function attachSurface2Shader(mat, spec, sharedTex, shaders, THREE, lite = false) {
   if (!shaders?.Aj || !sharedTex.macro) return;
   // On mobile GPUs and Low/Medium (Auto/Default) tiers, drop extra triplanar detail &
   // procedural wear passes on all 39 Hotel surface2 materials (saving ~40-50% fragment cost)
   // while keeping full PBR albedo + normal + ORM + 3D GI light volume.
-  const lite = Boolean(globalThis.GH_MAT_LITE || globalThis.GHBoot?.policy?.mobile || liteDefault);
   mat.defines = mat.defines || {};
   if (spec.defines) {
     for (const [k, v] of Object.entries(spec.defines)) {
@@ -501,12 +500,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   const bundle = await prefetchedPromise;
   if (!bundle) return null;
   const { manifest, worldJson, glbBuffer, baseUrl, decoderMod } = bundle;
-  const {
-    scene, world, glass, physics, fx, gfx, sky, THREE,
-    Ii, pb, HM, Ir, w$, QM, NavCtor, G, audio, onChandelier, shaders, setLoading,
-  } = env;
-
-  setLoading?.(0.14, 'LOADING HOTEL');
+  env.setLoading?.(0.14, 'LOADING HOTEL');
   const [{ GLTFLoader }, { MeshoptDecoder }] = injected.loader
     ? [injected.loader, injected.decoder]
     : await Promise.all([
@@ -516,9 +510,22 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   await MeshoptDecoder.ready;
 
   const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(glbBuffer, baseUrl);
-  if (globalThis.GHBoot?.policy?.mobile && typeof globalThis.createImageBitmap === 'function') {
-    await limitSceneTextures(gltf.scene, globalThis.GHBoot.policy.textureLimit || 512, globalThis.createImageBitmap);
+  const boot = globalThis.GHBoot;
+  const result = await hydrateBakedHotel(gltf, { ...env, worldJson, policy: boot?.policy, lite: globalThis.GH_MAT_LITE });
+  if (boot?.stats) boot.stats.hotel = `prebaked-v${manifest.version}-1to1`;
+  return result;
+}
+
+// Both renderers consume the same geometry, packed texture channels and
+// animated dressing. Only the native renderer owns a mutable collision world.
+export async function hydrateBakedHotel(gltf, {
+  scene, world, worldJson, glass, physics, fx, gfx, sky, THREE, policy, lite, signal,
+  Ii, pb, HM, Ir, w$, QM, NavCtor, G, audio, onChandelier, shaders,
+}) {
+  if (policy?.mobile) {
+    await limitSceneTextures(gltf.scene, policy.textureLimit || 512, globalThis.createImageBitmap, signal);
   }
+  signal?.throwIfAborted();
 
   const meta = gltf.scene.userData?.ghHotel;
   if (!meta || (meta.schema !== 1 && meta.schema !== 2)) throw Error('Baked hotel GLB is missing ghHotel metadata');
@@ -550,7 +557,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   }
 
   // 2. Extract shared gh-surface2 linear textures, companion data-alpha maps, & material references.
-  const anisoCap = globalThis.GHBoot?.policy?.mobile ? 2 : 8;
+  const anisoCap = policy?.mobile ? 2 : 8;
   const maxAniso = gfx?.renderer?.capabilities?.getMaxAnisotropy
     ? Math.min(anisoCap, gfx.renderer.capabilities.getMaxAnisotropy())
     : anisoCap;
@@ -585,6 +592,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   const matRefs = new Map();
   const dataAlphaTexByKey = new Map();
   const rawShaderTex = new Map();
+  const packedInputs = new Set();
   const shaderTexGroup = gltf.scene.getObjectByName('hotel-shader-textures');
   if (shaderTexGroup) {
     for (const child of [...shaderTexGroup.children]) {
@@ -621,10 +629,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       sharedTex.details.set(name, finalTex);
       if (!sharedTex.anyDetail) sharedTex.anyDetail = finalTex;
     }
-    if (alphaTex) {
-      rgbTex.dispose?.();
-      alphaTex.dispose?.();
-    }
+    if (alphaTex && finalTex !== rgbTex) packedInputs.add(rgbTex).add(alphaTex);
   }
 
   // 3. Extract instanced mesh prototypes (slat screens & bar bottles) before mounting static scene.
@@ -661,7 +666,9 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   // Hydrate material flags & attach gh-surface2 / special shaders ONCE per material instance.
   const hydratedMats = new WeakSet();
   const recombinedDataTexCache = new Map();
-  const supersededRgbTexes = new Set();
+  const liveImages = new WeakSet();
+  const keepImage = tex => { if (tex?.isTexture && tex.image) liveImages.add(tex.image); };
+  for (const tex of [envInTex, envOutTex, sharedTex.macro, ...sharedTex.details.values()]) keepImage(tex);
 
   const hydrateMaterial = mat => {
     if (!mat || hydratedMats.has(mat)) return;
@@ -690,7 +697,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
           combined = combineOpaqueRGBAndAlpha(THREE, rgbTex, alphaTex, reuseCanvas, maxAniso);
           recombinedDataTexCache.set(cKey, combined);
         }
-        supersededRgbTexes.add(rgbTex);
+        if (combined !== rgbTex) packedInputs.add(rgbTex);
         mat[slot] = combined;
       }
     }
@@ -699,11 +706,13 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     }
     if (mat.userData?.ghSurface2) {
       const liteBoot = Boolean(gfx?.quality === 'low' || gfx?.quality === 'medium' || gfx?.quality === 'auto');
-      attachSurface2Shader(mat, mat.userData.ghSurface2, sharedTex, shaders, THREE, liteBoot);
+      attachSurface2Shader(mat, mat.userData.ghSurface2, sharedTex, shaders, THREE, lite || policy?.mobile || liteBoot);
     }
     if (mat.userData?.ghShader) {
       attachSpecialShader(mat, mat.userData.ghShader, Ii, THREE);
     }
+    for (const tex of Object.values(mat)) keepImage(tex);
+    for (const uniform of Object.values(mat.uniforms || {})) keepImage(uniform?.value);
     trackMat(mat);
   };
 
@@ -765,7 +774,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       const isWoodFrame = obj.material?.name === 'gh-hotel-wood-frame';
       ensureReliableBounds(obj, { disableCulling: false, needBox: isWoodFrame });
       if (obj.userData?.ghWorldMesh) {
-        world.meshes.push(obj);
+        world?.meshes.push(obj);
       }
     }
     obj.matrixAutoUpdate = false;
@@ -777,7 +786,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
 
   // 6. Hydrate authoritative colliders (preserving exact indices for interactive bindings) + pool water + glass.
   const worldCols = [];
-  for (const c of worldJson.colliders) {
+  for (const c of worldJson?.colliders ?? []) {
     const col = world.addCollider(c.min[0], c.min[1], c.min[2], c.max[0], c.max[1], c.max[2], c.surf || 'concrete', {
       noMove: !!c.noMove,
       noRay: !!c.noRay,
@@ -785,7 +794,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     worldCols.push(col || world.cols[world.cols.length - 1]);
   }
   const pool = meta.pool;
-  world.addCollider(pool.x0, pool.water - 0.05, pool.z0, pool.x1, pool.water, pool.z1, 'water', {
+  world?.addCollider(pool.x0, pool.water - 0.05, pool.z0, pool.x1, pool.water, pool.z1, 'water', {
     noMove: true,
     water: true,
   });
@@ -1091,7 +1100,6 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   // 12a. Shootable Lamps, Sconces, Exit Signs.
   for (const lamp of inter.lamps || []) {
     const col = worldCols[lamp.colliderIndex];
-    if (!col) continue;
     const bulbMeshes = [];
     const origMats = [];
     let clonedMats = null;
@@ -1108,6 +1116,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
       });
       scene.add(node);
     }
+    if (!col) continue;
     const pos = new THREE.Vector3(...lamp.pos);
     let broken = false;
     const kill = () => {
@@ -1770,14 +1779,20 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     hotel.update.push(dt => { if (vistaVisible) updateVista(dt); });
   }
 
-  // Release superseded raw RGB & companion alpha WebP textures once DataTextures are built.
-  for (const tex of supersededRgbTexes) {
-    tex?.image?.close?.();
-    tex?.dispose?.();
+  // UV variants can share a source. Only retire images no final material
+  // samples, and detach them from the original GLB textures so the scene
+  // disposer cannot close the same bitmap again on exit or cancellation.
+  for (const tex of dataAlphaTexByKey.values()) packedInputs.add(tex);
+  const retired = new Set();
+  for (const tex of packedInputs) {
+    if (liveImages.has(tex.image)) continue;
+    if (tex.image) retired.add(tex.image);
+    tex.image = null;
+    tex.dispose();
   }
-  for (const tex of dataAlphaTexByKey.values()) {
-    tex?.image?.close?.();
-    tex?.dispose?.();
+  for (const image of retired) {
+    pixelExtractCache.delete(image);
+    image.close?.();
   }
   dataAlphaTexByKey.clear();
 
@@ -1799,12 +1814,12 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   if (QM && gfx?.camera) {
     planar = new QM(scene, gfx.camera);
     if (sky?.flare) planar.hide.push(sky.flare);
-    for (const [name, cfg] of Object.entries(meta.floorReflections || {})) {
-      for (const mat of matsByName.get(name) || []) {
-        planar.add(mat, { k: cfg.k, blur: cfg.blur, rough: cfg.rough });
-        if (cfg.envIntensity !== null && cfg.envIntensity !== undefined) {
-          floorEnvMats.push([mat, cfg.envIntensity]);
-        }
+  }
+  for (const [name, cfg] of Object.entries(meta.floorReflections || {})) {
+    for (const mat of matsByName.get(name) || []) {
+      planar?.add(mat, { k: cfg.k, blur: cfg.blur, rough: cfg.rough });
+      if (cfg.envIntensity !== null && cfg.envIntensity !== undefined) {
+        floorEnvMats.push([mat, cfg.envIntensity]);
       }
     }
   }
@@ -1831,7 +1846,7 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
     let committed = false;
     try {
       if (useCube) {
-        const cubeSize = globalThis.GHBoot?.policy?.cubeSize || 256;
+        const cubeSize = policy?.cubeSize || 256;
         cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize, {
           type: THREE.HalfFloatType,
           generateMipmaps: false,
@@ -1942,11 +1957,8 @@ export async function loadBakedHotel(env, prefetchedPromise, injected = {}) {
   };
 
   const nav = NavCtor ? hydrateBakedNav(NavCtor, world, worldJson.nodes || []) : null;
-  if (globalThis.GHBoot?.stats) {
-    globalThis.GHBoot.stats.hotel = `prebaked-v${manifest.version}-1to1`;
-  }
   return {
-    hotel, nav, planar, floorEnvMats, outdoorEnvMats,
+    hotel, nav, planar, floorEnvMats, outdoorEnvMats, sharedTex,
     envInTex, envOutTex, restoreEnvironment, root: gltf.scene,
   };
 }

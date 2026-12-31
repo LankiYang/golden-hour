@@ -162,13 +162,24 @@ export class TouchControls {
     document.body.classList.toggle("touch-device", enabled || this.handheld);
     this.resize();
   }
+  // The independent scene owns its own input and clock while the native
+  // match is idle. Reuse this single orientation decision and exit button.
+  watchMatchOrientation(listener, signal) {
+    signal.throwIfAborted();
+    this.matchOrientation = listener;
+    signal.addEventListener("abort", () => {
+      if (this.matchOrientation === listener) this.matchOrientation = null;
+    }, { once: true });
+  }
   resize() {
     const portrait = (this.enabled || this.handheld) && innerHeight > innerWidth;
-    if (portrait && !this.portrait) {
+    const changed = portrait !== this.portrait;
+    if (portrait && changed) {
       this.suspend();
       void this.tryAutoLandscape({ interactive: false });
     } else if (this.pointers.size) this.reset();
     this.portrait = portrait;
+    if (changed) this.matchOrientation?.(portrait);
     if (!portrait && this.rotateStatus) this.rotateStatus.textContent = "";
     this.gyro.reset();
     document.body.classList.toggle("touch-portrait", portrait);
@@ -291,7 +302,7 @@ export class TouchControls {
     const rotationHidden = !this.portrait;
     if (this.rotate.hidden !== rotationHidden) this.rotate.hidden = rotationHidden;
     if (this.rotateQuitButton) {
-      const quitHidden = !(playing || paused);
+      const quitHidden = !(playing || paused || this.matchOrientation);
       if (this.rotateQuitButton.hidden !== quitHidden) this.rotateQuitButton.hidden = quitHidden;
     }
     const alive = player.alive;

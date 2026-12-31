@@ -1,5 +1,5 @@
 import { SOLO_TIMING } from './session-timing.js';
-import { decodeSnapshot } from './net.js';
+import { decodeSnapshot } from './snapshot-codec.js';
 import { WEAPON_PROTOCOL_LIMITS } from './weapon-catalog.js';
 
 // Same session/scene lifecycle as multiplayer. The transport is a disposable

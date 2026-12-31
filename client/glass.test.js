@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { OnlineGlass, attachRotatedTrainingGlass, glassCollider, mountMapGlass, validGlass } from './glass.js';
+import * as glassState from './glass-state.js';
+import * as legacy from './glass.js';
 import { World } from './simulation.js';
+
+const { OnlineGlass, attachRotatedTrainingGlass, glassCollider, mountMapGlass, validGlass } = legacy;
 
 const def = { id: 0, axis: 2, pos: -2, a0: -2, a1: 2, y0: 0, y1: 3, nx: 20, ny: 15, support: 'frame' };
 const room = (round = 1, panes = [], revision = 0) => ({ type: 'room', room: 'test', mapId: 'hotel', mapVersion: '1', round, glass: { revision, panes } });
@@ -21,6 +24,20 @@ function fixture() {
   const state = { id: 0, broken: false, mask: mask.toString('base64') };
   return { sync, native, pane, boxes, state, calls, original };
 }
+test('legacy glass exports share the renderer-independent state and mask decoder', () => {
+  for (const key of ['GlassState', 'decodeGlassMask', 'glassCollider', 'paneRotated', 'validGlass'])
+    assert.equal(legacy[key], glassState[key], key);
+  const state = new glassState.GlassState();
+  const pane = { id: 0, broken: false, mask: Buffer.alloc(38, 1).toString('base64') };
+  state.receive(room(1, [pane], 4));
+  assert.equal(glassState.decodeGlassMask(def, state.states.get(0)).length, 38);
+  assert.equal(glassState.decodeGlassMask(def, { mask: 'AA==' }), null);
+  state.receive({ type: 'glass', round: 1, revision: 3, pane: { id: 0, broken: true } });
+  assert.equal(state.states.get(0), pane);
+  state.receive({ ...room(), room: 'next' });
+  assert.equal(state.states.size, 0);
+});
+
 test('glass validation and movement geometry have a bounded map-authored schema', () => {
   assert.ok(validGlass([def]));
   assert.equal(validGlass([{ ...def, nx: 1e8 }]), false);

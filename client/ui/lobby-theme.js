@@ -7,6 +7,7 @@
 //   - Preserves proven touch grids via CSS display:contents with zero missing buttons.
 
 import { WEAPON_IDS } from "../weapon-catalog.js";
+import { createMenuRouter } from "./menu-router.js";
 import { el } from "./primitives.js";
 
 export const MAIN_CARD_META = Object.freeze({
@@ -100,9 +101,10 @@ export function enhanceMainCard(button, doc = button?.ownerDocument ?? globalThi
   return button;
 }
 
-export function installMWLobby({ menus, account, doc = globalThis.document } = {}) {
+export function installMWLobby({ menus, account, router, doc = globalThis.document } = {}) {
   const main = menus?.pages?.main;
   if (!main || main.dataset?.mwLobby === "1") return null;
+  const navigation = router ?? createMenuRouter(menus);
   const ownerDoc = doc ?? main.ownerDocument ?? globalThis.document;
   main.dataset.mwLobby = "1";
   main.classList?.add?.("mw-lobby");
@@ -172,7 +174,7 @@ export function installMWLobby({ menus, account, doc = globalThis.document } = {
       className: "mw-top-btn",
       dataset: { act: "toy-ranks" },
       text: "排行榜",
-      on: { click: () => { setMasteryOpen(false); menus._act?.("toy-ranks"); } },
+      on: { click: () => { setMasteryOpen(false); navigation.act("toy-ranks"); } },
     }));
   }
   topNav.append(el("button", {
@@ -181,7 +183,7 @@ export function installMWLobby({ menus, account, doc = globalThis.document } = {
     className: "mw-top-btn",
     dataset: { act: "settings" },
     text: "系统设置",
-    on: { click: () => { setMasteryOpen(false); menus._act?.("settings"); } },
+    on: { click: () => { setMasteryOpen(false); navigation.act("settings"); } },
   }));
 
   if (lockup && !main.querySelector?.(".mw-top-header")) {
@@ -220,43 +222,26 @@ export function installMWLobby({ menus, account, doc = globalThis.document } = {
     loadcard.addEventListener?.("keydown", event => {
       if (event.code === "Enter" || event.code === "Space") {
         event.preventDefault?.();
-        menus._act?.("gunsmith");
+        navigation.act("gunsmith");
       }
     });
   }
 
   // 4. Desktop horizontal ←/→ navigation across the 3 active bottom cards (Online, Training, Armory #loadcard)
-  if (typeof menus._key === "function" && !menus._mwKeyBound) {
-    menus._mwKeyBound = true;
-    const prevKey = menus._key;
-    menus._key = function (event) {
-      const compact = ownerDoc?.body?.classList?.contains?.("compact-menu");
-      if (
-        this.page === "main" && !compact &&
-        !event.altKey && !event.metaKey && !event.ctrlKey &&
-        ["ArrowLeft", "ArrowRight", "KeyA", "KeyD"].includes(event.code)
-      ) {
-        const dockCards = [];
-        for (const btn of vnav?.querySelectorAll?.(".nv:not([hidden]):not(:disabled)") ?? []) {
-          if (["online", "training"].includes(btn.dataset?.act)) dockCards.push(btn);
-        }
-        if (loadcard && !loadcard.hidden) dockCards.push(loadcard);
-        if (dockCards.length > 0) {
-          const active = ownerDoc?.activeElement;
-          const idx = dockCards.indexOf(active);
-          const delta = (event.code === "ArrowRight" || event.code === "KeyD") ? 1 : -1;
-          const next = idx < 0
-            ? (delta > 0 ? 0 : dockCards.length - 1)
-            : (idx + delta + dockCards.length) % dockCards.length;
-          dockCards[next].focus?.({ preventScroll: true });
-          this.cb?.sound?.("hover");
-          event.preventDefault?.();
-          return;
-        }
-      }
-      return prevKey.call(this, event);
-    };
-  }
+  navigation.registerHorizontal("main", (focused, delta) => {
+    if (ownerDoc.body.classList.contains("compact-menu")) return false;
+    const cards = [];
+    for (const button of vnav?.querySelectorAll(".nv") ?? []) {
+      if (!button.hidden && !button.disabled && ["online", "training"].includes(button.dataset.act)) cards.push(button);
+    }
+    if (loadcard && !loadcard.hidden) cards.push(loadcard);
+    if (!cards.length) return false;
+    const index = cards.indexOf(focused);
+    const next = index < 0 ? (delta > 0 ? 0 : cards.length - 1)
+      : (index + delta + cards.length) % cards.length;
+    cards[next].focus({ preventScroll: true });
+    return true;
+  }, { letters: true });
 
   // 5. Clean conflict-free desktop legend (remove duplicate ← → adjust hint)
   const legend = main.querySelector?.(".legend");

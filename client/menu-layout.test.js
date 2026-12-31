@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { menuLayout, installMenuLayout, presentInitialMenu } from "./menu-layout.js";
+import { menuLayout, installMenuLayout, installMenuPages, presentInitialMenu } from "./menu-layout.js";
 
 function initialMenu() {
   const body = {};
@@ -142,4 +142,24 @@ test("menu overlays and mobile panels do not blur the live game behind them", as
     const css = await readFile(new URL(path, import.meta.url), "utf8");
     assert.doesNotMatch(css, /(?:backdrop-)?filter\s*:[^;{}]*\bblur\s*\(/i, path);
   }
+});
+
+test("a frame sampled before opening the results cannot freeze XP or restart a completed award", () => {
+  const menus = {
+    pages: {}, endT: 0, completed: 0,
+    _endFrame(dt) {
+      if (this.endT < 0) return;
+      this.endT += dt;
+      if (this.endT >= 3.1) { this.endT = -1; this.completed++; }
+    },
+  };
+  installMenuPages(menus, {});
+  menus._endFrame(-0.0227);
+  assert.equal(menus.endT, 0);
+  menus._endFrame(0.016);
+  assert.equal(menus.endT, 0.016);
+  for (let n = 0; n < 200; n++) menus._endFrame(0.05);
+  menus._endFrame(-0.0044);
+  assert.equal(menus.endT, -1);
+  assert.equal(menus.completed, 1);
 });

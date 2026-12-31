@@ -50,3 +50,7 @@ export function teamLobby(room) {
     capacity: room.teamSize || Math.floor(room.capacity / (room.teamCount || 2)),
   }));
 }
+
+export function defusalLobby(room) {
+  return ['进攻方', '防守方'].map((name,id) => ({ name, id, capacity: room.teamSize || 5 }));
+}

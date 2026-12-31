@@ -120,7 +120,21 @@ next:
 	for i := range options {
 		options[i].score += .05 * float64((i+start)%len(options)) / float64(len(options))
 	}
-	slices.SortFunc(options, func(a, b option) int { return cmp.Compare(b.score, a.score) })
+	// A level may keep extra points behind cover for respawns. During
+	// deployment prefer a clear route out, still checking occupancy and
+	// sightlines before falling back to those points. Live scoring is unchanged.
+	slices.SortFunc(options, func(a, b option) int {
+		if r.Phase == "countdown" {
+			ar, br := spawns[a.index].Role == "reserve", spawns[b.index].Role == "reserve"
+			if ar != br {
+				if ar {
+					return 1
+				}
+				return -1
+			}
+		}
+		return cmp.Compare(b.score, a.score)
+	})
 	var fallback Spawn
 	var found bool
 	var standing Player

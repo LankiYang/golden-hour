@@ -1,6 +1,6 @@
 # 随时随地cod · Golden Hour
 
-[进入 B 站正式版](https://www.bilibili.com/toy/golden-hour/index.html) · [FPS 引擎扩展指南](docs/engine.md) · [地图和模式](docs/maps-and-modes.md)
+[进入 B 站正式版](https://www.bilibili.com/toy/golden-hour/index.html) · [FPS 引擎扩展指南](docs/engine.md) · [原菜单训练与引擎迁移](docs/standalone-training.md) · [地图和模式](docs/maps-and-modes.md)
 
 正式服提供五张对战地图和一张合作地图。核弹小镇支持团队死斗和热点争夺，运动场支持无尽尸潮和限时守点。联机由 Go 服务端裁决，支持 WebTransport、WebRTC 和 WebSocket。
 
@@ -99,13 +99,15 @@ Windows 对局内会取消 Ctrl+D、Ctrl+Shift+S 等游戏绑定键组合的浏�
 - 3 秒倒计时、8 分钟 / 40 分团队死斗、双方比分、击杀播报、Tab 战绩、结算与再次准备开局。
 - 服务端 60 Hz 固定步长移动与碰撞，30 Hz 二进制快照；10 人快照 664 字节。
 - 客户端预测与服务端校正、远端角色 100 ms 插值、武器 / 站姿 / 装填 / 存活状态同步。
-- 四类武器、服务端射速 / 弹药 / 换弹判定、墙体遮挡、爆头、关闭友伤、重生保护、3 秒重生、脱战回血。
+- 十把枪械、服务端射速 / 弹药 / 换弹判定、墙体遮挡、爆头、关闭友伤、重生保护、3 秒重生、脱战回血。
 - 最多 200 ms 的目标命中盒回溯；射手位置始终来自服务端。客户端不能提交位置、伤害值或命中结论。
 - 精确 Origin 校验、有限的消息 / 房间 / 会话容量、发送速率限制、慢客户端处理、退出确认，以及静态文件访问白名单。
 
 PvP 的规则与模拟代码均为新增。`dist/game.js` 提供原型的原生菜单、HUD、画面、角色、武器动画和音效，由 `client/native-runtime.js` 提供运行时接口，`client/engine.js` 协调房间，`client/native-room.js` 管理对原型接口的接管与恢复。
 
 本地服务的 `/renderer.html?map=favela` 可独立浏览地图，`/training.html?map=favela` 可体验独立 5v5 单人训练。参见[已完成与待办](docs/standalone-training.md)。操作、画质档位和扩展接口见[渲染入口](docs/engine.md#渲染入口)。
+
+**本机试用新联机引擎**　在仓库根目录运行 `./scripts/dev.sh -cordon-field -require-uid=false '-ice-servers=[]'`。此命令仅监听本机并允许访客试玩，包含运动场。打开[原首页的联机试用](http://127.0.0.1:19081/?online=engine&transport=webrtc)，按原来的「联机对战」流程进入。房间、平台身份、枪匠和结算沿用原菜单，房内换用和单人训练共用的战斗核心与画面。去掉 `online` 参数可回到原联机路径。试用开关只接受回环地址，静态单人包未配置对战服务时不会启用。[验收记录与已知边界](docs/benchmarks/engine-20261231.md)
 
 联机人机使用原版视野锥、可见性与声音感知、失去目标后的最后可见位置、转枪收敛和移动目标误差、反应时间、短点射 / 停顿、散布及武器距离衰减。创建房间沿用原生设置中的人机难度，默认普通；之后加入不覆盖，全房间共用，并在大厅和房间原有文字中显示。原版普通难度包含 0.8 伤害倍率，不再使用原先近乎瞬间锁定、持续满射速的简化逻辑。Go 单人模拟器与联机共用移动、命中盒、射击和重生逻辑。单人团队死斗另有玩家手雷规则，联机尚未开放手雷、军犬和穿透。
 

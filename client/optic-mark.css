@@ -1,0 +1,18 @@
+.gh-online-optic {
+  position:absolute; pointer-events:none; left:50%; top:50%; transform:translate(-50%,-50%);
+  box-shadow:0 0 4px 1px #ff402e; border-radius:50%;
+}
+.gh-online-optic[hidden], #hud:is(.is-board,.is-clean,.is-dead) .gh-online-optic { display:none; }
+#hud.gh-aim-mark #cross { visibility:hidden; }
+/* The calibrated sights leave a clear optical centre for these markings. */
+:is(#reticle.ads,.gh-online-optic)[data-kind] { height:3px; width:3px; background:#fc4a36; }
+:is(#reticle.ads,.gh-online-optic)[data-kind=ring]::before,:is(#reticle.ads,.gh-online-optic)[data-kind=prism]::before {
+  content:''; position:absolute; left:50%; top:50%; width:clamp(14px,2.65vh,28px); aspect-ratio:1;
+  border:1.5px solid #ff3c21; transform:translate(-50%,-50%); border-radius:50%;
+  box-shadow:0 0 0 1px #50160064; }
+:is(#reticle.ads,.gh-online-optic)[data-kind=prism]::before { border-radius:0; border-width:2px 0 0 2px;
+  width:clamp(5px,1vh,12px); transform:translate(-50%,0) rotate(45deg); }
+:is(#reticle.ads,.gh-online-optic)[data-kind=scope]::before { content:''; position:absolute; left:50%; top:50%;
+  width:clamp(30px,9vh,96px); aspect-ratio:1; transform:translate(-50%,-50%);
+  background:linear-gradient(90deg,#101417 calc(50% - 3px),transparent calc(50% - 3px) calc(50% + 3px),#101417 calc(50% + 3px)) center / 100% 1px no-repeat,
+    linear-gradient(#101417 calc(50% - 3px),transparent calc(50% - 3px) calc(50% + 3px),#101417 calc(50% + 3px)) center / 1px 100% no-repeat; }

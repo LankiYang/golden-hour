@@ -45,6 +45,14 @@ test('operator replaces placeholder and follows the saved build on return withou
   sync(false);
   sync(true);
   assert.equal(created.length, 5);
+  // Losing the attachment while the lobby is visible must also recover.
+  rig.gun.root.parent = null;
+  sync(true);
+  assert.equal(rig.gun.root.parent, rig.root);
+  const restoredReads = reads;
+  sync(true);
+  assert.equal(created.length, 6);
+  assert.equal(reads, restoredReads);
 });
 
 test('the lobby clones the detailed factory carbine while retaining grips and custom builds', () => {

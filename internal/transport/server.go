@@ -75,10 +75,18 @@ func newServer(hub *game.Hub, c Config, assets http.Handler) *Server {
 	mux.HandleFunc("/connect", s.connect)
 	mux.HandleFunc("/api/socket", s.connectSocket)
 	mux.HandleFunc("/api/rtc/offer", s.originAPI(http.MethodPost, s.rtc.offer))
+	maps := newMapResponses(hub.Catalog)
+	clientConfig := game.Event{
+		"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev,
+		"protocol": 1, "tickRate": game.TickRate, "compactSnapshots": true, "websocket": true,
+		"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers},
+	}
+	if maps.catalogRevision != "" {
+		clientConfig["catalogRevision"] = maps.catalogRevision
+	}
 	mux.HandleFunc("/api/config", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		s.json(w, game.Event{"url": strings.TrimRight(c.PublicURL, "/") + "/connect", "certificateHash": c.CertHash, "development": c.Dev, "protocol": 1, "tickRate": game.TickRate, "compactSnapshots": true,
-			"rtc": game.Event{"url": "/api/rtc/offer", "iceServers": c.ICEServers}, "websocket": true})
+		s.json(w, clientConfig)
 	}))
 	mux.HandleFunc("/api/health", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		info := hub.Info()
@@ -89,28 +97,8 @@ func newServer(hub *game.Hub, c Config, assets http.Handler) *Server {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, hub.RoomsJSON()+"\n")
 	}))
-	mux.HandleFunc("/api/catalog", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=60")
-		s.json(w, hub.Catalog.Public())
-	}))
-	mux.HandleFunc("/api/maps/", s.api(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimPrefix(r.URL.Path, "/api/maps/")
-		if strings.Contains(id, "/") {
-			http.NotFound(w, r)
-			return
-		}
-		definition, ok := hub.Catalog.PublicMap(id)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		if r.URL.Query().Get("v") == definition["version"] {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "public, max-age=60")
-		}
-		s.json(w, definition)
-	}))
+	mux.HandleFunc("/api/catalog", s.api(http.MethodGet, maps.serveCatalog))
+	mux.HandleFunc("/api/maps/", s.api(http.MethodGet, maps.serveMap))
 	mux.HandleFunc("/api/rooms/events", s.api(http.MethodGet, s.roomsEvents))
 	mux.HandleFunc("/api/admin/kick", s.admin(http.MethodPost, s.adminKick))
 	mux.HandleFunc("/api/admin/ban", s.admin(http.MethodPost, s.adminBan))
@@ -399,12 +387,17 @@ func (s *Server) originOK(r *http.Request) bool {
 	return err == nil && u.Scheme == "https" && u.Host == r.Host
 }
 func (s *Server) Run(ctx context.Context) error {
+	return s.run(ctx, s.WT.ListenAndServe, func() error { return s.TCP.ListenAndServeTLS("", "") })
+}
+
+// A caller with pre-bound listeners can use the same lifecycle as Run.
+func (s *Server) run(ctx context.Context, serveQUIC, serveHTTPS func() error) error {
 	if err := s.rtc.start(); err != nil {
 		return err
 	}
 	errCh := make(chan error, 3)
-	go func() { errCh <- s.WT.ListenAndServe() }()
-	go func() { errCh <- s.TCP.ListenAndServeTLS("", "") }()
+	go func() { errCh <- serveQUIC() }()
+	go func() { errCh <- serveHTTPS() }()
 	if s.HTTP != nil {
 		go func() { errCh <- s.HTTP.ListenAndServe() }()
 	}

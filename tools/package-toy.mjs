@@ -18,7 +18,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "";
 const publicFiles = [
   "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
-  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js",
+  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js", "client/maps/operator-stage.js",
   "assets/lobby-apron.webp", "client/maps/lobby-apron.js", "client/maps/lobby-operator.js", "client/maps/lobby-pose.js",
   "client/maps/lobby-head.js", "client/maps/lobby-kit.js", "client/maps/lobby-tailor.js",
   ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file), "client/combat-models.js", "client/first-person-grip.js", "client/operator-gloves.js", "client/operator-field-kit.js", "client/operator-motion.js", "client/m200-handling.js",
@@ -27,15 +27,35 @@ const publicFiles = [
   "client/maps/map-profiles.js",
   "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/hardpoint.js", "client/modes/defusal.js", "client/modes/defusal-view.js", "client/modes/team-spectator.js", "client/modes/zombies.js", "client/modes/cordon-radar.js", "client/modes/cordon-motion.js", "client/modes/cordon-surface.js", "client/modes/cordon-hud.js", "client/maps/cordon-water.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
   "training.html", "assets/models/hotel-operator.glb", "client/training.js", "client/training.css",
+  "client/maps/hotel-standalone.js", "client/maps/hotel-standalone-materials.js",
+  "client/modes/coop-summary.js", "client/modes/infected-view.js", "client/modes/cordon-supplies.js",
+  "client/modes/cordon-training.js", "client/modes/cordon-training-hud.js", "client/modes/cordon-training-hud.css",
+  "client/training-modes.js", "client/modes/hardpoint-view.js", "client/modes/hardpoint-view.css",
+  "client/training-picker.js", "client/hosted-training.js", "client/hosted-training-game.js", "client/hosted-training-loadout.js",
+  "client/report-clock.js", "client/ui/report-view.js", "client/ui/report-frame.js", "client/ui/report-tabs.js",
+  "client/ui/report-animation.js", "client/ui/rank-timeline.js", "client/ui/rank-emblem.js",
+  "client/ui/report-camos.js", "client/ui/camo-swatch.js", "client/ui/report-growth.js",
+  "client/ui/report-performance.js", "client/ui/report-medals.js",
+  "client/hosted-training-progress.js", "client/hosted-training-report.js", "client/shot-stats.js", "client/weapon-camo.js",
+  "client/training-layout.js", "client/training-layout.css", "client/training-overlay.js",
+  "client/training-audio.js", "client/training-feedback.js", "client/training-tactics.js", "client/maps/radar-plan.js",
+  "client/training-keys.js", "client/training-keys.css", "client/training-settings.js", "client/training-input.js", "client/training-tactics.css",
   "client/training-scene.js", "client/training-controls.js", "client/training-fx.js", "client/training-hud.js", "client/render-surface.js",
-  "client/standalone-match.js", "client/standalone-glass.js", "client/solo-connection.js", "client/actor-view.js", "client/weapon-view.js", "client/view-arms.js", "client/weapon-balance.js",
+  "client/combat-rigs.js", "client/weapon-presets.js", "client/attachment-profiles.js", "client/carbine-model.js", "client/gunsmith-preview.js", "client/m200-profile.js", "client/m200-view.js", "client/compact-model.js", "client/compact-view.js", "client/weapon-sockets.js", "client/training-loadouts.js", "client/training-loadout-menu.js", "client/rifle-model.js",
+  "client/scene-disposer.js", "client/snapshot-codec.js", "client/join-hello.js", "client/match-core.js", "client/weapon-model.js", "client/training-session.js",
+  "client/actor-pool.js", "client/actor-gear.js", "client/match-layer.js", "client/match-view.js", "client/match-pause-board.js",
+  "client/standalone-match.js", "client/standalone-glass.js", "client/glass-state.js", "client/solo-connection.js", "client/actor-view.js", "client/actor-kit.js", "client/weapon-view.js", "client/view-arms.js", "client/weapon-balance.js",
   "renderer.html", "client/renderer.js", "client/renderer.css", "client/scene-viewer.js",
   "client/maps/map-materials.js", "client/maps/static-batch.js",
-  "client/native-runtime.js", "client/maps/map-scene.js", "client/maps/map-registry.js", "client/three-runtime.js",
+  "client/native-runtime.js", "client/maps/map-scene.js", "client/maps/map-registry.js", "client/maps/standalone.js", "client/three-runtime.js",
   "client/vendor/three-core-180.js", "client/vendor/three-module-180.js",
   "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
   "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
-  "client/round-hud.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/snapshot-stream.js", "client/online-feedback.js",
+  "client/round-hud.js", "client/round-record.js", "client/match-medals.js", "client/native-report.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/weapon-recovery.js", "client/snapshot-stream.js", "client/online-feedback.js", "client/shot-pattern.js",
+  "client/online-presentation.js", "client/online-actor-view.js",
+  "client/online-game.js", "client/online-kit.js", "client/online-builds.js", "client/online-layer.js", "client/modes/cordon-spectator-view.js", "client/online-match-view.js",
+  "client/network-match.js", "client/network-mode.js", "client/network-report.js",
+  "client/online-viewmodel.js", "client/online-weapon-motion.js", "client/viewmodel-pass.js", "client/optic-mark.css",
   "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-grenades.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
   "client/solo-map.js", "client/classic-training.js", "client/action-policy.js", "client/session-equipment.js", "client/native-room.js", "client/weapon-rigs.js",
   "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
@@ -46,7 +66,8 @@ const publicFiles = [
   "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",
   "client/toy-account.js", "client/toy-container.js", "client/toy-menu.js", "client/toy-play-auth.js", "client/training-kills.js",
   "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
-  "client/weapon-catalog.js", "client/progress-ledger.js", "client/native-progress.js", "client/rpk-challenges.js", "client/toy-weapons.js",
+  "client/camo-catalog.js", "client/rank-progress.js", "client/combat-progress.js",
+  "client/weapon-catalog.js", "client/progress-ledger.js", "client/native-progress.js", "client/weapon-challenges.js", "client/rpk-challenges.js", "client/toy-weapons.js",
   "client/ui/primitives.js", "client/ui/menu-router.js", "client/ui/menu-slots.js", "client/ui/lobby-theme.js", "client/ui/mw-lobby.css",
   "client/webgl-context.js", "client/webrtc.js",
   "client/pvp.css", "client/touch-controls.css", "client/menu-layout.css",
@@ -171,7 +192,7 @@ export async function packageToy({
   const registry = JSON.parse(await fs.readFile(path.join(root, catalog)));
   const solo = trainingRelease(JSON.parse(await fs.readFile(path.join(root, 'assets/training/catalog.json'))), field);
   if (field) registry.maps.push(solo.field);
-  trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])));
+  trainingByMap(solo.profiles, new Map(registry.maps.map(map => [map.id, map])), registry.teamVariants);
   registry.training = solo.profiles;
   registry.manifests = Object.fromEntries(await Promise.all(registry.maps.map(async ({ id, version }) => {
     const name = 'assets/maps/' + id + '/' + version + '/manifest.json';

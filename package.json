@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "./scripts/dev.sh",
-    "test": "node --test client/*.test.js client/ui/*.test.js tools/*.test.mjs",
+    "test": "node --test client/*.test.js client/ui/*.test.js tools/*.test.mjs tools/qa-local/*.test.mjs",
     "export-map": "node tools/export-map.mjs",
     "export-bots": "node tools/export-bot-profiles.mjs",
     "bake-startup": "node tools/bake-startup.mjs",

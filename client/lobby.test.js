@@ -221,15 +221,11 @@ test("entry creates public rooms and joins only the room selected in the hall", 
   assert.throws(() => joinHello("code", "干员", summary.room), /大厅/);
 });
 
-test("online lobby UI avoids legacy certificate warnings and never sends loadout before net.writer is ready", () => {
+test("online lobby avoids legacy certificate warnings and hands loadouts to the room session", () => {
   const pvp = fs.readFileSync(new URL("./pvp.js", import.meta.url), "utf8");
   const lobby = fs.readFileSync(new URL("./online-lobby.js", import.meta.url), "utf8");
   assert.doesNotMatch(pvp + lobby, /online-trust|online-directory-trust|信任证书|检查证书|证书错误|证书信任/);
-  assert.match(
-    pvp,
-    /if\s*\(\s*engine\.active\s*&&\s*session\.room\s*&&\s*net\.writer\s*&&\s*!session\.busy\s*&&\s*engine\.loadoutKey\s*!==\s*loadoutKey\s*\)/,
-    "updateLoadout must wait for room, net.writer, and !busy so join() never flashes '尚未连接服务器'",
-  );
+  assert.match(pvp, /session\.updateLoadout\(ctx\.settings\.primary\)/);
   assert.match(
     pvp,
     /if\s*\(\s*net\.writer\s*\)\s*net\.send\(\{\s*type:\s*"ping"/,

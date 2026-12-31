@@ -22,7 +22,11 @@ export function isLocalDevSession({ account = null, document = globalThis.docume
 export async function requireToyIdentity({ account, authorize, promptLogin, localDev = false }) {
   if (localDev && !account?.isToy) return "";
   if (!account?.isToy) throw Error(TOY_PLAY_AUTH_ERROR);
-  if (account.onlineIdentityKey && account.state?.status !== "authorizing") return account.onlineIdentityKey;
+  if (account.onlineIdentityKey && account.state?.status !== "authorizing") {
+    // A quiet exit may have had nothing to upload or verify. Recheck the
+    // cached owner without restarting authorization or importing a profile.
+    return account.verifyOnlineIdentity ? account.verifyOnlineIdentity() : account.onlineIdentityKey;
+  }
   const state = await authorize({ explicit: true });
   const uid = account.onlineIdentityKey;
   if (!uid) {

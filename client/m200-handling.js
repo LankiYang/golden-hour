@@ -1,18 +1,5 @@
-const smooth = (start, end, time) => {
-  const k = Math.max(0, Math.min(1, (time - start) / (end - start)));
-  return k * k * (3 - 2 * k);
-};
-
-// Stage world magnification so lifting the heavy rifle from hip does not surge
-// the background before the ocular aligns with the eye, then ramp smoothly to
-// full optical magnification in lockstep with the scope reticle crossfade.
-export function m200EffectiveZoom(baseZoom, adsK) {
-  if (!(adsK > 1e-4) || !(baseZoom > 1)) return baseZoom;
-  const shoulder = Math.min(baseZoom, 1.24);
-  const optical = smooth(.46, .96, adsK);
-  const targetMag = 1 + (shoulder - 1) * adsK + Math.max(0, baseZoom - shoulder) * optical;
-  return 1 + (targetMag - 1) / adsK;
-}
+import { boltCycle, m200EffectiveZoom, m200BoltPose } from './m200-profile.js';
+export { m200EffectiveZoom } from './m200-profile.js';
 
 export function prepareM200Gun(gun) {
   const bolt = gun.root.getObjectByName('Bolt');
@@ -20,6 +7,7 @@ export function prepareM200Gun(gun) {
   const gripHome = grip.position.clone();
   const fire = gun.clips.fire;
   const reset = gun.resetPose;
+  const boltPose = {};
   const boltHome = bolt?.position.clone();
   const wrist = gun.arms?.clip?.R;
   const rest = gun.arms?.rest?.R;
@@ -44,12 +32,10 @@ export function prepareM200Gun(gun) {
     };
   }
   gun.clips.fire = {
-    ...fire, duration: 1.25,
+    ...fire, duration: boltCycle.duration,
     apply(time, pose) {
       fire.apply(Math.min(time, fire.duration), pose);
-      const lift = smooth(.14, .27, time) * (1 - smooth(.94, 1.08, time));
-      const pull = smooth(.27, .46, time) * (1 - smooth(.69, .94, time));
-      const hand = smooth(.09, .23, time) * (1 - smooth(1.02, 1.23, time));
+      const { lift, pull, hand } = m200BoltPose(time, boltPose);
       if (bolt) {
         bolt.position.copy(boltHome);
         bolt.position.z += .075 * pull;

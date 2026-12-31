@@ -3,13 +3,57 @@ import { RoomDirectory } from "./lobby.js";
 import { lobbySelection } from "./lobby-selection.js";
 import { loadCatalog } from "./catalog.js";
 import { filterClientCatalog, modeAdapter } from "./content-adapters.js";
+import { roundRules } from "./round-hud.js";
 import { MapPicker } from "./maps/map-picker.js";
 import {
   STANDARD_LEGEND, actionButton, el, fieldRow, navButton, pageShell,
   sectionHeader, selectControl, splitLayout,
 } from "./ui/primitives.js";
 
+const rosterTip = "人机自动就绪 · 真人加入替换人机 · 断线由人机代打";
+
 export const difficultyLabel = (value) => ({ recruit: "新兵", regular: "普通", normal: "普通", hardened: "强化", veteran: "老兵" }[value] || "普通");
+
+function text(node, value) {
+  const next = String(value);
+  if (node.textContent !== next) node.textContent = next;
+}
+
+// A refreshed roster usually has the same seats. Keep their DOM and only
+// replace a team's rows when its size changes (e.g. the cooperative squad).
+function createTeamColumn(team) {
+  const title = el("b"), score = el("em");
+  const header = el("div", { className: "th" }, title, score);
+  const section = el("section", { className: "t" + team });
+  let seats = [];
+  function update({ name: teamName, capacity }, room, self, playing, coop) {
+    const players = room.players.filter(p => p.team === team);
+    text(title, teamName);
+    text(score, playing ? room.scores[team] : `${players.length} / ${capacity}`);
+    if (seats.length !== players.length || !section.firstElementChild) {
+      seats = players.map((_, i) => {
+        if (seats[i]) return seats[i];
+        const name = el("b"), role = el("small"), state = el("span");
+        const row = el("div", null, el("span", { text: String(i + 1).padStart(2, "0") }),
+          el("span", null, name, role), state);
+        return { row, name, role, state };
+      });
+      section.replaceChildren(header, ...seats.map(seat => seat.row));
+    }
+    players.forEach((p, i) => {
+      const { row, name, role, state } = seats[i];
+      const me = p.id === self, host = p.id === room.host;
+      const classes = "rw online-member" + (me ? " me" : "") + (host ? " room-host" : "");
+      if (row.className !== classes) row.className = classes;
+      const displayName = p.name + (me ? "（你）" : "");
+      if (name.textContent !== displayName) name.title = name.textContent = displayName;
+      text(role, host ? "房主" : p.bot ? "自动补位" : "真人干员");
+      text(state, playing ? `${p.kills} / ${p.deaths}` : p.bot ? "人机 · 就绪" :
+        p.connected ? "在线" : coop ? "已断线" : "人机代打");
+    });
+  }
+  return { section, team, update };
+}
 
 export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled, session, authorizing }) {
   let clientCatalog = null;
@@ -17,9 +61,7 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
   const visible = (id, value) => {
     $(id).hidden = !value;
   };
-  const label = (id, value) => {
-    $(id).textContent = value;
-  };
+  const label = (id, value) => text($(id), value);
   const page = pageShell({
     menus,
     id: "online",
@@ -102,7 +144,7 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
             actionButton({ id: "online-team-a", act: "online-team-a", label: "加入先锋" }),
             actionButton({ id: "online-team-b", act: "online-team-b", label: "加入余烬" }),
           ),
-          el("p", { className: "online-fill", text: "人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打" }),
+          el("p", { className: "online-fill", text: rosterTip }),
         ),
       ],
     }),
@@ -280,10 +322,12 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
       (next || $("online-quick")).focus({ preventScroll: true });
     }
   }
+  let roster = [];
   function renderRoom() {
     const { room, busy, current: me, inMatch: active } = session;
     setTeamPerspective(page, me?.team);
-    const coop = isCoop(room?.modeId);
+    const adapter = modeAdapter(room?.modeAdapter) || lobbyAdapter(room?.modeId);
+    const coop = adapter?.cooperative === true;
     const difficulty = difficultyLabel(room?.difficulty || ctx.settings.difficulty);
     page.querySelector(".online-mode").textContent = room
       ? `${room.mapName || room.mapId} · ${room.modeName || room.modeId} · ${difficulty}${coop ? "" : "人机"}`
@@ -296,79 +340,62 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
     for (const id of ["online-room", "online-roster", "online-leave"])
       visible(id, !!room);
     if (!room) {
+      if (roster.length) {
+        $("online-teams").replaceChildren();
+        roster = [];
+      }
       label("online-section", "公共房间大厅");
       label("online-members", "房间规则");
       status(isCoop($("online-mode-select").value) ? "选择难度，创建房间或快速开始行动。" : "快速加入或在大厅选择房间，空位自动补齐人机。");
       return;
     }
     if (menus.page === "online") menus.root.dataset.bg = "dim";
-    const humans = room.players.filter((p) => !p.bot).length;
+    const humans = room.players.filter(p => !p.bot);
+    const over = room.phase === "over";
+    const intermission = over && roundRules(room, adapter).matchFinished?.(room) === false;
+    const showScores = active || over;
     label("online-section", active ? "公开战场" : "房间编队");
-    label("online-members", coop ? `${humans} / ${room.capacity} 干员` : `${humans} 真人 / ${room.players.filter(p => p.bot).length} 人机`);
-    page.querySelector('#online-roster .sech span:last-child').textContent = coop ? '最多四人合作' : '真人优先 · 自动补位';
-    page.querySelector('#online-roster .online-fill').textContent = coop ? '中途加入将在下一轮整备入场。' : '人机自动就绪 · 真人加入时替换人机 · 断线后由人机暂时代打';
+    label("online-members", coop ? `${humans.length} / ${room.capacity} 干员` : `${humans.length} 真人 / ${room.players.length - humans.length} 人机`);
+    text(page.querySelector('#online-roster .sech span:last-child'), showScores ? '击杀 / 死亡' : coop ? '最多四人合作' : '真人优先 · 自动补位');
+    text(page.querySelector('#online-roster .online-fill'), coop ? '中途加入将在下一轮整备入场。' : rosterTip);
     label(
       "online-phase",
-      active ? "对局进行中" : room.phase === "over" ? "对局战绩" : "编队准备",
+      active ? "对局进行中" : intermission ? "回合战绩" : over ? "对局战绩" : "编队准备",
     );
-    const table = $("online-teams");
-    const roster = document.createDocumentFragment();
-    const teams = modeAdapter(room.modeAdapter)?.lobby?.(room) ||
+    const teams = adapter?.lobby?.(room) ||
       Array.from({ length: room.teamCount }, (_, id) => ({ id, name: `队伍 ${id + 1}`, capacity: room.teamSize }));
-    for (const { id: team, name: teamName, capacity } of teams) {
-      const section = document.createElement("section");
-      section.className = "t" + team;
-      const heading = document.createElement("div");
-      heading.className = "th";
-      const title = document.createElement("b");
-      title.textContent = teamName;
-      const score = document.createElement("em");
-      score.textContent =
-        active || room.phase === "over" ? room.scores[team] : `${room.players.filter(p => p.team === team).length} / ${capacity}`;
-      heading.append(title, score);
-      section.append(heading);
-      for (const [index, p] of room.players
-        .filter((p) => p.team === team)
-        .entries()) {
-        const row = document.createElement("div");
-        row.className = "rw online-member" + (p.id === net.id ? " me" : "");
-        const n = document.createElement("span");
-        n.textContent = String(index + 1).padStart(2, "0");
-        const name = document.createElement("span");
-        name.textContent = p.name + (p.id === net.id ? "（你）" : "");
-        const state = document.createElement("span");
-        state.textContent =
-          active || room.phase === "over"
-            ? p.kills + " / " + p.deaths
-            : p.bot
-              ? "人机 · 就绪"
-              : !p.connected
-                ? coop ? "已断线" : "人机代打"
-                : "在线";
-        const role = document.createElement("small");
-        role.textContent =
-          p.id === room.host ? "房主" : p.bot ? "自动补位" : "真人干员";
-        name.append(role);
-        row.append(n, name, state);
-        section.append(row);
-      }
-      roster.append(section);
+    if (roster.length !== teams.length || teams.some(({ id }, i) => roster[i].team !== id)) {
+      roster = teams.map(({ id }) => createTeamColumn(id));
+      $("online-teams").replaceChildren(...roster.map(column => column.section));
     }
-    table.replaceChildren(roster);
+    roster.forEach((column, i) => column.update(teams[i], room, net.id, showScores, coop));
     const isHost = me?.id === room.host;
-    visible("online-next", !active && isHost);
-    $("online-next").querySelector("b").textContent = room.phase === "over" ? "再来一局" : "开始对局";
+    const nextLabel = over ? "再来一局" : "开始对局";
+    const canArrange = !active && (room.phase === "lobby" || (over && !intermission));
+    visible("online-next", canArrange && isHost);
+    $("online-next").querySelector("b").textContent = nextLabel;
     $("online-next").querySelector("em").textContent = coop ? "房主开始 · 进入行动 ›" : "房主开战 · 空位人机补齐 ›";
-    $("online-next").disabled = !session.canStart;
+    $("online-next").disabled = !canArrange || !session.canStart;
     visible("online-resume", active);
+    $("online-resume").disabled = !session.canResume;
     for (const [index, id] of ["online-team-a", "online-team-b"].entries()) {
-      const team = teams[index];
+      const team = teams[index], button = $(id);
       visible(id, !coop && !!team);
-      $(id).disabled = active || busy || session.recovering;
-      if (team) $(id).textContent = `加入${team.name}`;
+      if (coop || !team) {
+        button.disabled = true;
+        continue;
+      }
+      // A disconnected player keeps their seat. Only bots can be replaced.
+      const current = me?.team === team.id;
+      const full = humans.filter(p => p.team === team.id).length >= team.capacity;
+      button.disabled = !canArrange || !me || current || full || busy || session.recovering;
+      const mark = current ? "true" : null;
+      if (button.ariaCurrent !== mark) button.ariaCurrent = mark;
+      text(button, current ? `已在${team.name}` : full ? `${team.name}已满` : `加入${team.name}`);
+      button.title = !canArrange ? "对局中不能换队" : current ? "当前队伍" : full ? "该队伍的真人席位已满" : "";
     }
-    visible("online-result", room.phase === "over");
-    if (room.phase === "over")
+    visible("online-result", over && !intermission);
+    if (over && !intermission)
       label(
         "online-result",
         coop ? room.modeState?.result || "行动结束" : room.winner < 0
@@ -378,11 +405,10 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
             : "任务结束 · 再战",
       );
     if (session.recovering) return status("连接中断，正在恢复…");
-    status(
-      coop ? active ? "行动进行中。" : isHost ? "准备好后，点击开始对局。" : "等待房主开始对局。" : active
-        ? "战场持续运行，空位由人机补齐。"
-        : isHost ? "等待编队完成后，点击开始对局；空位由人机补齐。" : "等待房主开始对局；空位由人机补齐。",
-    );
+    if (intermission) return status("本回合结束，等待下一回合自动开始。");
+    if (active) return status(coop ? "行动进行中。" : "战场持续运行，空位由人机补齐。");
+    const prompt = isHost ? `准备好后，点击「${nextLabel}」` : "等待房主开始对局";
+    status(prompt + (coop ? "。" : "，空位由人机补齐。"));
   }
 
   function selection() {
@@ -401,7 +427,10 @@ export function createOnlineLobby({ menus, router, ctx, net, multiplayerEnabled,
     refresh() { directory.retry(); void ensureCatalog({ force: true }).catch(() => {}); },
     refreshRoster() {
       if (menus.page === "online") renderRoom();
-      else if (menus.page === "pause") menus._refreshPause();
+      else if (menus.page === "pause") {
+        if (session.engine.refreshPause) session.engine.refreshPause();
+        else menus._refreshPause();
+      }
     },
   };
 }

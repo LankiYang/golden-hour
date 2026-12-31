@@ -13,7 +13,7 @@ import {
   normalizeUnlockedAttachments,
   normalizeUnlockedWeapons,
 } from "./weapon-catalog.js";
-import { computeEarnedUnlocks } from "./rpk-challenges.js";
+import { computeEarnedUnlocks } from "./weapon-challenges.js";
 
 // Toy's cloud has no compare-and-swap. Each browser owns a grow-only component;
 // aggregate counters add components, while the one-time legacy baseline takes max
@@ -224,7 +224,13 @@ function newest(a, b) {
 }
 
 export class ProgressLedger {
-  constructor(storage) { this.storage = storage; this.reset(); }
+  constructor(storage) {
+    this.storage = storage;
+    // Some embedded browsers deny local writes. A login refresh must not
+    // throw away unsent changes or transfer them to a different user.
+    this.unsaved = new Map();
+    this.reset();
+  }
   reset() {
     this.ready = false;
     this.key = this.localKey = this.unlocksKey = null;
@@ -234,6 +240,7 @@ export class ProgressLedger {
     this.unlocksOwn = emptyUnlocks();
     this.unlocksCloud = new Map();
     this.hasCloudUnlocks = false;
+    this.manifestKnown = false;
     this.preGrowthVeteran = false;
     this.recoveredUnlocks = emptyUnlocks();
     this.components = new Map();
@@ -250,15 +257,48 @@ export class ProgressLedger {
     this.loadoutKey = LOADOUT_PREFIX + component;
     this.unlocksKey = UNLOCKS_PREFIX + component;
     this.localKey = identity ? `gh_growth_pending_v1_${encodeURIComponent(identity)}_${component}` : null;
-    this.mergeCloud(data);
-    this.mergeLocal();
+    const cloudProfile = this.mergeCloud(data);
+    const pending = this.unsaved.get(this.localKey);
+    if (pending) this.mergeSnapshot(pending);
+    const oldPending = this.mergeLocal();
+    // A partial upload can leave only the leaderboard count in the cloud.
+    // Check both migration markers before applying any historical rules.
+    // Only a pre-manifest pending save can contribute local progress here.
+    if (!this.manifestKnown) this.recoverUnmarkedProfile(oldPending ? this.total() : cloudProfile, oldPending);
     this.ready = true;
     this.persist();
+  }
+  recoverUnmarkedProfile(baseline, oldPending) {
+    // Players could earn leaderboard kills before growth saves existed.
+    // Another device may already have a newer, locked growth component.
+    let kills = 0;
+    for (const [key, raw] of Object.entries(this.data)) {
+      if (!key.startsWith(KILLS_PREFIX)) continue;
+      const count = readKillCount(raw);
+      kills += count;
+      const growthKey = GROWTH_PREFIX + key.slice(KILLS_PREFIX.length);
+      const pendingComponent = oldPending && growthKey === this.key && this.own.kills >= count;
+      if (count && !this.components.has(growthKey) && !pendingComponent) {
+        this.preGrowthVeteran = true;
+        break;
+      }
+    }
+    this.preGrowthVeteran ||= kills > baseline.kills;
+    const veteran = baseline.allAttachmentsUnlocked || this.preGrowthVeteran;
+    const loadouts = [...this.loadouts.values()].map(rev => rev.value);
+    if (oldPending?.loadout) loadouts.push(oldPending.loadout);
+    if (veteran || baseline.xp || baseline.kills || baseline.matches || loadouts.length) {
+      this.recoveredUnlocks = computeEarnedUnlocks({ ...baseline, allAttachmentsUnlocked: veteran }, {
+        includeLegacyV1: true, loadouts,
+      });
+    }
   }
   mergeLocal() {
     let raw;
     try { raw = this.localKey && this.storage?.getItem(this.localKey); } catch { this.warning = "本地待同步存档读取失败。"; }
-    if (!raw) return;
+    if (raw) return this.mergeSnapshot(raw);
+  }
+  mergeSnapshot(raw) {
     const saved = JSON.parse(raw);
     if (saved.v !== 1) throw Error("unsupported pending progress");
     const savedOwn = profile(saved.own, { legacyWhenMissing: true });
@@ -273,27 +313,29 @@ export class ProgressLedger {
     }
     this.unlocksOwn = mergeUnlocks(this.unlocksOwn, savedOwn);
     this.unlocksOwn = mergeUnlocks(this.unlocksOwn, savedLegacy);
-    this.preferencesOwn = newest(this.preferencesOwn, saved.preferences ? readLoadout(JSON.stringify(saved.preferences)) : null);
+    const localPreferences = saved.preferences ? readLoadout(JSON.stringify(saved.preferences)) : null;
+    this.preferencesOwn = newest(this.preferencesOwn, localPreferences);
+    if (saved.manifestKnown === true && !this.hasCloudUnlocks) {
+      // Do not run the old unlock ladder again after a partial upload.
+      this.manifestKnown = true;
+      this.recoveredUnlocks = emptyUnlocks();
+    } else if (!this.ready && !this.manifestKnown && saved.manifestKnown === undefined &&
+        saved.unlocks === undefined && [saved.own, saved.legacy].every(p =>
+          p.unlockedAttachments === undefined && p.unlockedWeapons === undefined)) {
+      // The old client evaluated challenges against the combined profile.
+      // Its counters have already merged with this device's cloud high-water mark.
+      return { loadout: localPreferences?.value };
+    }
   }
   mergeCloud(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("invalid cloud progress");
     const components = new Map(), loadouts = new Map(), unlocksCloud = new Map();
     let legacy = data[LEGACY_KEY] === undefined ? emptyProfile() : readProfile(data[LEGACY_KEY]);
-    let totalKillLedger = 0;
-    let hasOrphanKillLedger = false;
     for (const [key, raw] of Object.entries(data)) {
       if (key.startsWith(GROWTH_PREFIX)) components.set(key, readProfile(raw));
       if (key.startsWith(LEGACY_PREFIX)) legacy = maxProfile(legacy, readProfile(raw));
       if (key.startsWith(LOADOUT_PREFIX)) loadouts.set(key, readLoadout(raw));
       if (key.startsWith(UNLOCKS_PREFIX)) unlocksCloud.set(key, readUnlocks(raw));
-      if (key.startsWith(KILLS_PREFIX)) {
-        const count = readKillCount(raw);
-        totalKillLedger += count;
-        if (count > 0) {
-          const suffix = key.slice(KILLS_PREFIX.length);
-          if (data[GROWTH_PREFIX + suffix] === undefined) hasOrphanKillLedger = true;
-        }
-      }
     }
     if (data[LOADOUT_KEY]) loadouts.set(LOADOUT_KEY, readLoadout(data[LOADOUT_KEY]));
     const own = maxProfile(this.own, components.get(this.key) ?? emptyProfile());
@@ -302,42 +344,21 @@ export class ProgressLedger {
     let total = addProfile(maxProfile(legacy, legacyOwn), own);
     for (const [key, value] of components) if (key !== this.key) total = addProfile(total, value);
 
-    // Pre-growth Era 0 players recorded gh_kills_v1_* before gh_growth_v1_* existed
-    // (when every attachment was unlocked). Recognize them even if a later device
-    // wrote a growth component with allAttachmentsUnlocked: false.
-    const preGrowthVeteran = hasOrphanKillLedger || totalKillLedger > total.kills;
-    const hasCloudUnlocks = unlocksCloud.size > 0;
-    let recoveredUnlocks = emptyUnlocks();
-    if (!hasCloudUnlocks) {
-      const effectiveBase = {
-        ...total,
-        allAttachmentsUnlocked: total.allAttachmentsUnlocked || preGrowthVeteran,
-      };
-      const hasPriorHistory = effectiveBase.allAttachmentsUnlocked ||
-        effectiveBase.xp > 0 || effectiveBase.kills > 0 || effectiveBase.matches > 0 ||
-        loadouts.size > 0;
-      if (hasPriorHistory) {
-        recoveredUnlocks = computeEarnedUnlocks(effectiveBase, {
-          includeLegacyV1: true,
-          loadouts: [...loadouts.values()].map(rev => rev.value),
-        });
-      }
-    }
-
     // Commit only after validating the whole restored aggregate. A later bad
     // cloud read must not corrupt the last usable in-page/pending snapshot.
     this.components = components;
     this.loadouts = loadouts;
     this.unlocksCloud = unlocksCloud;
-    this.hasCloudUnlocks = hasCloudUnlocks;
-    this.preGrowthVeteran = preGrowthVeteran;
-    this.recoveredUnlocks = recoveredUnlocks;
+    this.hasCloudUnlocks = unlocksCloud.size > 0;
+    this.manifestKnown ||= this.hasCloudUnlocks;
+    if (this.hasCloudUnlocks) this.recoveredUnlocks = emptyUnlocks();
     this.own = stripUnlocks(own);
     this.legacyCloud = stripUnlocks(legacy);
     this.legacyOwn = stripUnlocks(legacyOwn);
     this.unlocksOwn = unlocksOwn;
     this.preferencesOwn = newest(this.preferencesOwn, loadouts.get(this.loadoutKey));
     this.data = data;
+    return total;
   }
   get legacy() { return maxProfile(this.legacyCloud, this.legacyOwn); }
   get preferences() {
@@ -391,6 +412,12 @@ export class ProgressLedger {
   archiveRecoveredUnlocks() {
     if (!this.ready || this.hasCloudUnlocks) return false;
     this.mergeLocal();
+    if (!this.includeRecoveredUnlocks()) return false;
+    this.manifestKnown = true;
+    this.persist();
+    return true;
+  }
+  includeRecoveredUnlocks() {
     let changed = false;
     const missing = diffUnlocks(this.recoveredUnlocks, this.unlocksOwn);
     if (!isEmptyUnlocks(missing)) {
@@ -403,7 +430,6 @@ export class ProgressLedger {
       this.legacyOwn = { ...this.legacyOwn, allAttachmentsUnlocked: true };
       changed = true;
     }
-    if (changed) this.persist();
     return changed;
   }
   importLegacy(value) {
@@ -437,23 +463,40 @@ export class ProgressLedger {
     if (!same(this.legacyOwn, legacy)) writes[this.legacyKey] = packProfile(this.legacyOwn);
     if (this.preferencesOwn && !same(this.preferencesOwn, this.loadouts.get(this.loadoutKey) ?? null)) writes[this.loadoutKey] = packLoadout(this.preferencesOwn);
     const cloudUnlocksOwn = this.unlocksCloud.get(this.unlocksKey) ?? emptyUnlocks();
-    if (!isEmptyUnlocks(this.unlocksOwn) && !same(this.unlocksOwn, cloudUnlocksOwn)) {
+    const retryManifest = this.manifestKnown && !this.hasCloudUnlocks &&
+      (this.preferencesOwn || !same(this.own, emptyProfile()) || !same(this.legacyOwn, emptyProfile()));
+    if (retryManifest || !same(this.unlocksOwn, cloudUnlocksOwn)) {
       writes[this.unlocksKey] = packUnlocks(this.unlocksOwn);
     }
     return writes;
   }
   pending() { return Object.keys(this.writes()).length > 0; }
   persist() {
-    if (!this.localKey || !this.storage) return;
-    try {
-      this.storage.setItem(this.localKey, JSON.stringify({
-        v: 1,
-        own: this.own,
-        legacy: this.legacyOwn,
-        unlocks: this.unlocksOwn,
-        preferences: this.preferencesOwn,
-      }));
-    } catch { this.warning = "本地存储不可用，未同步进度仅在当前页面保留，请在离开前同步云档。"; }
+    // An edit can precede the automatic archive. Save any proven legacy
+    // entitlement along with the first v1 marker, even if the bitset is empty.
+    if (!this.manifestKnown && this.pending()) {
+      this.includeRecoveredUnlocks();
+      this.manifestKnown = true;
+    }
+    if (!this.localKey) return;
+    const saved = JSON.stringify({
+      v: 1,
+      manifestKnown: this.manifestKnown || undefined,
+      own: this.own,
+      legacy: this.legacyOwn,
+      unlocks: this.unlocksOwn,
+      preferences: this.preferencesOwn,
+    });
+    if (this.storage) {
+      try {
+        this.storage.setItem(this.localKey, saved);
+        this.unsaved.delete(this.localKey);
+        return;
+      } catch { /* retain only the unacknowledged component until the next sync */ }
+    }
+    this.warning = "本地存储不可用，未同步进度仅在当前页面保留，请在离开前同步云档。";
+    if (this.pending()) this.unsaved.set(this.localKey, saved);
+    else this.unsaved.delete(this.localKey);
   }
   snapshot() { return clone(this.total()); }
 }

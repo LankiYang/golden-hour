@@ -1,4 +1,4 @@
-import { fetchAsset } from '../packed-assets.js';
+import { claimPackedBody, fetchAsset } from '../packed-assets.js';
 export async function downloadSceneBuffer(url, expectedBytes, signal, progress, { fetcher = fetch, idleMs = 20000, cache = 'force-cache' } = {}) {
   const idle = new AbortController();
   const downloadSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
@@ -35,6 +35,7 @@ export async function readSceneBuffer(response, expectedBytes, signal, progress)
     return buffer;
   }
   const reader = response.body.getReader();
+  let transfer = claimPackedBody(response.body) ? ArrayBuffer.prototype.transfer : undefined;
   const data = new Uint8Array(expectedBytes);
   let loaded = 0;
   try {
@@ -45,6 +46,14 @@ export async function readSceneBuffer(response, expectedBytes, signal, progress)
       if (loaded + value.byteLength > expectedBytes) throw Error('地图模型大小与服务器版本不一致，请刷新页面。');
       data.set(value, loaded);
       loaded += value.byteLength;
+      // The dedicated gzip stream emits new Uint8Arrays. Once copied, drop
+      // their storage before geometry decode can overlap the full download.
+      // Never detach a slice, a shared buffer or an arbitrary fetcher's data.
+      if (typeof transfer === 'function' && value.byteOffset === 0 && value.byteLength &&
+          value.buffer instanceof ArrayBuffer && value.byteLength === value.buffer.byteLength) {
+        try { transfer.call(value.buffer, 0); }
+        catch { transfer = undefined; } // A host can supply non-transferable buffers.
+      }
       progress?.(loaded, expectedBytes);
     }
     signal?.throwIfAborted();

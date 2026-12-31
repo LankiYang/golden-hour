@@ -55,7 +55,9 @@ export function mountNativeRoom(engine, primary, entryPage) {
     resetTeamRadar(hud.map);
     replace(match, "update", () => {});
     replace(match, "damage", () => {});
+    replace(engine, "pelletMarker", 0);
     const hudUpdate = replace(hud, "update", (dt, state) => {
+      engine.pelletMarker = 0;
       if (!engine.lastSnapshot || !engine.roundStarted) return;
       if (engine.game.state !== "playing") {
         engine.renderRemotes(dt);
@@ -63,6 +65,7 @@ export function mountNativeRoom(engine, primary, entryPage) {
       }
       hudUpdate.call(hud, dt, engine.equipment.hudState(state));
       engine.modeHud?.();
+      engine.onlineViewmodel?.update(dt * (engine.game.timeScale ?? 1));
       if (hud.magRoll) {
         // Finish the native roll so confirmed ammo and reserve change together.
         hud.magRoll = null;
@@ -84,7 +87,10 @@ export function mountNativeRoom(engine, primary, entryPage) {
     replace(arsenal, "_throw", () => engine.equipment.release("grenade"));
     replace(player, "update", (dt, ars) => engine.update(dt, ars));
     replace(combat, "fire", (actor, eye, dir, weapon, spread, muzzle) => {
-      if (engine.phase === "live" && player.alive) engine.sendShot(dir, weapon.id);
+      if (engine.phase === "live" && player.alive) {
+        engine.sendShot(dir, weapon.id);
+        engine.onlineViewmodel?.fire(weapon.id);
+      }
       const range = feedbackRange(engine.specs, weapon?.id);
       engine.shotFeedback(actor, eye, dir, muzzle, range, { weapon, spread });
       return {
@@ -111,6 +117,14 @@ export function mountNativeRoom(engine, primary, entryPage) {
         engine.net.send(engine.equipCommand(weapon.def.id)).catch(() => {});
       }
     });
+    // Native automatic fire reads held() only. A complete tap between
+    // frames survives in pressed() until endFrame, on every input device.
+    // Let the native weapon check cooldown and ammo in the same update.
+    if (entryPage === "online") {
+      const held = replace(input, "held", code => held.call(input, code) ||
+        (code === "Mouse0" && engine.game.state === "playing" && engine.phase === "live" &&
+          !engine.ending && player.alive && arsenal.def.auto && input.pressed(code)));
+    }
     replace(input, "onLockChange", locked => {
       if (!locked) {
         engine.releaseDrag();

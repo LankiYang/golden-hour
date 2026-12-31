@@ -2,6 +2,7 @@ import { ONLINE_TIMING } from './session-timing.js';
 import { STEP, clamp } from "./simulation.js";
 
 const HISTORY_SIZE = 12;
+const CLOCK_PERIOD = 2 ** 32; // Server uptime in unsigned milliseconds.
 
 const INITIAL_EVENT_TYPES = new Set(["shot", "damage", "kill"]);
 const INITIAL_EVENT_LIMIT = 64;
@@ -20,6 +21,8 @@ export class SnapshotStream {
     this.history.length = 0;
     this.initialEvents.length = 0;
     this.renderTime = null;
+    this.timeBase = 0;
+    this.lastViewTick = 0;
     this.ready = false;
   }
   defer(event, now) {
@@ -47,11 +50,20 @@ export class SnapshotStream {
     }
   }
   push(snapshot, now) {
+    // Both transports filter old ticks. A uint32 millisecond rollover can
+    // still happen mid-round on a long-running server. Unwrap in history
+    // only, keeping the packet and the tick counter on their own clocks.
+    const previous = this.history.at(-1);
+    let time = this.timeBase + snapshot.time;
+    if (previous && previous.time - time > CLOCK_PERIOD / 2) {
+      this.timeBase += CLOCK_PERIOD;
+      time += CLOCK_PERIOD;
+    }
     // Build this index once per datagram instead of searching for each actor
     // on every rendered frame. The packet itself stays untouched.
     const byId = new Map();
     for (const player of snapshot.players) byId.set(player.id, player);
-    this.history.push({ ...snapshot, received: now, byId });
+    this.history.push({ ...snapshot, time, received: now, byId });
     if (this.history.length > HISTORY_SIZE) this.history.shift();
     return byId;
   }
@@ -66,8 +78,22 @@ export class SnapshotStream {
   viewTick(now, fallback) {
     const latest = this.history.at(-1);
     if (!latest) return fallback;
-    const behind = Math.round(Math.max(0, latest.time - this.timeAt(now)) / (1000 * STEP));
-    return Math.max(0, latest.tick - behind);
+    const target = this.timeAt(now);
+    const behind = Math.round(Math.max(0, latest.time - target) / (1000 * STEP));
+    let tick = Math.max(this.lastViewTick, latest.tick - behind);
+    // A stalled host can advance wall time faster than its simulation.
+    // Never rewind behind a frame already reached by the render clock.
+    // Before the first buffered frame, keep the configured startup delay.
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const frame = this.history[i];
+      if (frame.tick <= tick) break;
+      if (frame.time <= target) {
+        tick = frame.tick;
+        break;
+      }
+    }
+    this.lastViewTick = tick;
+    return tick;
   }
   sample(now) {
     const history = this.history;

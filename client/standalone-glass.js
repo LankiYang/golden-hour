@@ -1,4 +1,4 @@
-import { GlassState, decodeGlassMask, validGlass } from './glass.js';
+import { GlassState, decodeGlassMask, validGlass } from './glass-state.js';
 
 // One quad per pane and one texel per damage cell. Pack rows tallest-first so
 // that the server cell budget also bounds the texture, even for rotated panes.

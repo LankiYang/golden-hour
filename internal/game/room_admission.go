@@ -27,3 +27,15 @@ func (r *Room) acceptsJoin() bool {
 	}
 	return joinablePhase(r.Phase)
 }
+
+// Keep the real result and public directory intact. A seat that joined only
+// for the next game should see the roster, never the previous team's result.
+func (h *Hub) waitingRoom(r *Room) Event {
+	view := h.roomEvent(r)
+	view["phase"], view["scores"], view["winner"] = "lobby", [2]int{}, -1
+	view["modeState"] = r.equipment.snapshot(nil)
+	for _, member := range view["players"].([]Event) {
+		member["kills"], member["deaths"], member["score"] = 0, 0, 0
+	}
+	return view
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	mathrand "math/rand/v2"
 	"sort"
@@ -23,6 +24,8 @@ type Peer interface {
 	Close(string)
 }
 type Hello struct {
+	// Only the local worker can opt in. Older clients expect one reload timer.
+	ShellReload       bool                   `json:"-"`
 	Primary           string                 `json:"primary,omitempty"`
 	SceneSync         bool                   `json:"sceneSync"`
 	Type              string                 `json:"type"`
@@ -41,7 +44,9 @@ type Hello struct {
 	WeaponBuilds      map[string]WeaponBuild `json:"weaponBuilds,omitempty"`
 	CosmeticDatagrams bool                   `json:"cosmeticDatagrams"`
 	ShotAcks          bool                   `json:"shotAcks"`
+	RoundStats        bool                   `json:"roundStats,omitempty"`
 	CompactSnapshots  bool                   `json:"compactSnapshots,omitempty"`
+	ActorGear         bool                   `json:"actorGear,omitempty"`
 	// SourceIP is set by the transport, never by client JSON.
 	SourceIP string `json:"-"`
 }
@@ -62,6 +67,7 @@ type Command struct {
 	ShotSeq      uint32                 `json:"shotSeq"`
 }
 type Weapon struct {
+	ReloadStep   float64 `json:"reloadStep,omitempty"`
 	ID           string  `json:"id"`
 	Damage       float64 `json:"damage"`
 	MinDamage    float64 `json:"minDamage"`
@@ -103,6 +109,7 @@ type History struct {
 	Crouch, Sliding, Alive bool
 }
 type Player struct {
+	shellReload                                                  bool
 	sceneSync                                                    bool
 	ID                                                           uint32
 	Name                                                         string
@@ -133,17 +140,29 @@ type Player struct {
 	ExtendedADS                                                  float64
 	WeaponKillStreak                                             [numWeapons]int
 	LastWeaponKillAt                                             [numWeapons]float64
+	substituteStreak                                             bool
 	Ammo, Reserve                                                [numWeapons]int
 	ReloadAt, FireAt, MeleeAt, RespawnAt, ProtectedUntil, HurtAt float64
 	SpawnAt, LastShotAt                                          float64
 	LastInput, Disconnected                                      time.Time
 	History                                                      []History
-	shotAcks, compactSnapshots                                   bool
+	shotAcks, compactSnapshots, roundStats, waitingNext          bool
+	gear                                                         actorGearState
 	shotReceived                                                 uint32
+	shotStats                                                    roundShotStats
+	completedStatsRound                                          uint64
 	pendingShot                                                  *bufferedShot
 	equipment                                                    []equipmentUse
 	fireBeforeReload                                             float64
 	participation                                                *matchParticipation
+}
+
+// The seat keeps these totals through respawns and connection changes.
+// Count discharges, including at most one hit and one head hit per shell.
+type roundShotStats struct {
+	Shots int `json:"shots"`
+	Hits  int `json:"hits"`
+	Head  int `json:"head"`
 }
 
 type bufferedShot struct {
@@ -161,6 +180,7 @@ type Room struct {
 	Map              *MapDefinition
 	Mode             ModeRuntime
 	equipment        *roomEquipment
+	gear             *actorGearFrame
 	Capacity         int
 	Host             uint32
 	StartPolicy      RoomStartPolicy
@@ -381,9 +401,12 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				p.Generation++
 				p.Peer = peer
 				p.setSnapshotOptions(hello)
+				p.gear.enabled, p.gear.sent = hello.ActorGear, nil
+				p.roundStats = hello.RoundStats
 				p.shotReceived, p.pendingShot = 0, nil
 				p.WeaponProtocol = hello.WeaponProtocol
 				p.sceneSync = hello.SceneSync
+				p.shellReload = hello.ShellReload
 				if room.deploy != nil && !p.sceneSync {
 					delete(room.deploy.waiting, p.ID)
 				}
@@ -391,6 +414,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 				p.Disconnected = time.Time{}
 				p.Input = Input{}
 				p.AI = nil
+				if p.substituteStreak {
+					p.resetWeaponStreaks()
+				}
 				p.LastInput = now
 				h.recordHistoryEvent(room, p, "resume", 0, nil, now)
 				h.startParticipation(room, p, now)
@@ -493,9 +519,15 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	}
 	idNumber := h.nextID.Add(1)
 	p := &Player{ID: idNumber, Name: cleanName(hello.Name), UID: uid, SourceIP: sourceIP, Team: team, Token: randomToken(24), Peer: peer, Generation: 1, WeaponProtocol: hello.WeaponProtocol, HP: 100, LastInput: time.Now()}
-	// Automatic rooms can start before the first equip message arrives.
-	if slot, ok := weaponSlots[hello.Primary]; ok && coopPrimary(slot) {
-		if _, coop := room.Mode.(*zombieCoop); coop {
+	// This is a new seat. A resume takes the earlier path and keeps the
+	// original seat's view, even if the connection drops during results.
+	p.waitingNext = room.Phase == "over" && rules.ResultSeconds > 0
+	// Quick joins and late arrivals can receive a live snapshot before the
+	// first equip command. Start with the negotiated primary and its build
+	// together. A resumed seat has already returned with its actual weapon.
+	if slot, ok := weaponSlots[hello.Primary]; ok && isPrimarySlot(slot) {
+		_, coop := room.Mode.(*zombieCoop)
+		if coop || hello.WeaponProtocol >= len(weaponProtocolLimits) || slot < weaponProtocolLimits[max(hello.WeaponProtocol, 1)-1] {
 			p.Weapon = slot
 		}
 	}
@@ -503,7 +535,10 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	p.RPKBuild = hello.RPKBuild.normalized()
 	p.WeaponBuilds = normalizeExtendedBuilds(hello.WeaponBuilds)
 	p.setSnapshotOptions(hello)
+	p.gear.enabled = hello.ActorGear
+	p.roundStats = hello.RoundStats
 	p.sceneSync = hello.SceneSync
+	p.shellReload = hello.ShellReload
 	room.Players[p.ID] = p
 	h.recordHistoryEvent(room, p, "join", 0, nil, p.LastInput)
 	h.startParticipation(room, p, p.LastInput)
@@ -531,8 +566,18 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	return Binding{Room: id, ID: p.ID, Generation: p.Generation, UID: p.UID}, nil
 }
 func (h *Hub) welcome(r *Room, p *Player) {
-	p.sendWithLoadout(Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID})
-	p.Peer.Send(h.roomForTeam(r, p.Team))
+	event := Event{"type": "welcome", "id": p.ID, "room": r.ID, "resume": p.Token, "inputSeq": p.Ack, "tickRate": TickRate, "snapshotRate": 30, "protocol": 1, "mapId": r.Map.ID, "mapVersion": r.Map.Version, "modeId": h.mode(r).Info().ID}
+	// Only a restored seat can recover its own finished totals. Replaying
+	// round-end would also repeat the client's settlement trigger.
+	if p.Generation > 1 && p.roundStats && r.Phase == "over" && r.Round != 0 && p.completedStatsRound == r.Round {
+		event["completedShots"] = Event{"round": r.Round, "shots": p.shotStats.Shots, "hits": p.shotStats.Hits, "head": p.shotStats.Head}
+	}
+	p.sendWithLoadout(event)
+	if p.waitingNext {
+		p.Peer.Send(h.waitingRoom(r))
+	} else {
+		p.Peer.Send(h.roomForTeam(r, p.Team))
+	}
 }
 func (h *Hub) roomEvent(r *Room) Event {
 	players := make([]Event, 0, len(r.Players))
@@ -575,6 +620,24 @@ func (h *Hub) broadcastRoom(r *Room) {
 			}
 			p.Peer.Send(views[p.Team])
 		}
+	} else if r.Phase == "over" {
+		// New arrivals and returning participants can share a team. Cache
+		// each view once, independently of which peer is visited first.
+		results := h.roomEvent(r)
+		var waiting Event
+		for _, p := range r.Players {
+			if p.Peer == nil {
+				continue
+			}
+			if p.waitingNext {
+				if waiting == nil {
+					waiting = h.waitingRoom(r)
+				}
+				p.Peer.Send(waiting)
+			} else {
+				p.Peer.Send(results)
+			}
+		}
 	} else {
 		h.broadcast(r, h.roomEvent(r))
 	}
@@ -606,6 +669,7 @@ func (h *Hub) Disconnect(b Binding) {
 		d.release(p)
 	}
 	p.Peer = nil
+	p.gear.enabled, p.gear.sent = false, nil
 	p.pendingShot = nil
 	p.Disconnected = now
 	p.Input = Input{}
@@ -808,10 +872,17 @@ func (h *Hub) startRound(r *Room) {
 	// Old-round positions must not reserve the new round's spawn points.
 	for _, q := range r.Players {
 		q.Alive = false
+		q.waitingNext = false
 	}
 	for _, q := range r.Players {
 		if !defusalRound || r.Round == 1 || newMatch {
 			q.Kills, q.Deaths, q.Score = 0, 0, 0
+			q.shotStats = roundShotStats{}
+			q.completedStatsRound = 0
+			// A substitute alone cannot opt a disconnected player into a new match.
+			if q.Peer == nil {
+				q.roundStats = false
+			}
 		}
 		q.Input = Input{}
 		q.History = nil
@@ -976,15 +1047,12 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 			if !coop && !inDefusal(r) && p.HP < 100 && h.Now-p.HurtAt > 5 {
 				p.HP = math.Min(100, p.HP+22*Step)
 			}
-			if p.ReloadAt > 0 && h.Now >= p.ReloadAt {
+			if p.ReloadAt > 0 && h.Now+1e-6 >= p.ReloadAt {
 				w := p.weapon(p.Weapon)
 				if p.Bot {
 					w.Mag = p.botWeapon().Mag
 				}
-				n := min(w.Mag-p.Ammo[p.Weapon], p.Reserve[p.Weapon])
-				p.Ammo[p.Weapon] += n
-				p.Reserve[p.Weapon] -= n
-				p.ReloadAt = 0
+				p.finishReloadStep(w)
 			}
 			if shot := p.pendingShot; shot != nil && h.Now+1e-6 >= p.FireAt {
 				p.pendingShot = nil
@@ -1004,32 +1072,36 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 		p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
 	}
 	if h.TickID%2 == 0 {
-		snapshot := h.snapshot(r)
-		var withAcks, compact []byte
+		regular := snapshotBatch{base: h.snapshot(r)}
+		var waiting snapshotBatch
+		var gear actorGearBatch
 		for _, p := range r.Players {
-			if p.Peer != nil {
-				packet := snapshot
-				if p.shotAcks {
-					if withAcks == nil {
-						withAcks = snapshotWithShotAcks(r, snapshot)
-					}
-					packet = withAcks
-					if p.compactSnapshots {
-						if compact == nil {
-							compact = compactSnapshot(withAcks)
-						}
-						packet = compact
-					}
-				}
-				p.Peer.Snapshot(snapshotForWeaponProtocol(packet, p.WeaponProtocol))
+			if p.Peer == nil {
+				continue
 			}
+			if p.gear.enabled && !p.Bot && !p.waitingNext && (r.Phase == "live" || r.Phase == "countdown") {
+				if gear.current == nil {
+					gear = r.currentActorGear()
+				}
+				p.sendActorGear(gear)
+			}
+			batch := &regular
+			if p.waitingNext {
+				if waiting.base == nil {
+					waiting.base = waitingSnapshot(regular.base)
+				}
+				batch = &waiting
+			}
+			p.Peer.Snapshot(batch.packet(r, p))
 		}
 	}
 }
 
 // Hold at most one trigger command through brief packet bunching. Do not
 // bank firing time or carry a pending shot into another weapon or life.
-const shotBufferWindow = 5 * Step
+// Match the microsecond tolerance used at discharge. A 60 Hz tick truncated
+// to whole nanoseconds must still count as a tick at either edge.
+const shotBufferWindow = 5*Step + 1e-6
 
 // A cancelled reload must never outlive its animation. Retain independent
 // cooldowns, including a shot fired just before switching or going down.
@@ -1057,12 +1129,33 @@ func (h *Hub) startReload(r *Room, p *Player, nonce float64) {
 	w := p.weapon(p.Weapon)
 	if p.Alive && h.mode(r).Active(r) && p.ReloadAt == 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
 		p.fireBeforeReload = p.FireAt
-		p.ReloadAt = h.Now + w.Reload
-		p.FireAt = p.ReloadAt
-		h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": w.Reload})
+		duration := w.Reload
+		if w.ReloadStep > 0 {
+			duration = w.ReloadStep
+		}
+		p.ReloadAt = h.Now + duration
+		p.FireAt = math.Max(p.fireBeforeReload, p.ReloadAt)
+		h.broadcast(r, Event{"type": "reload", "id": p.ID, "duration": duration})
 	} else if p.ReloadAt == 0 {
 		// A duplicate request while reloading is covered by the timer in snapshots.
 		p.rejectReload(nonce)
+	}
+}
+
+// Step from the previous deadline so frame rounding does not accumulate.
+// Only confirmed inserts spend reserve. Aborting never grants the next shell.
+func (p *Player) finishReloadStep(w Weapon) {
+	n := min(w.Mag-p.Ammo[p.Weapon], p.Reserve[p.Weapon])
+	if w.ReloadStep > 0 {
+		n = min(n, 1)
+	}
+	p.Ammo[p.Weapon] += n
+	p.Reserve[p.Weapon] -= n
+	if w.ReloadStep > 0 && p.Ammo[p.Weapon] < w.Mag && p.Reserve[p.Weapon] > 0 {
+		p.ReloadAt += w.ReloadStep
+		p.FireAt = math.Max(p.fireBeforeReload, p.ReloadAt)
+	} else {
+		p.ReloadAt = 0
 	}
 }
 
@@ -1073,7 +1166,15 @@ func (h *Hub) shoot(r *Room, p *Player, c Command) {
 		}
 		p.shotReceived = c.ShotSeq
 	}
-	if c.Weapon != "" && c.Weapon != Weapons[p.Weapon].ID || !h.canShoot(r, p, c) || p.pendingShot != nil {
+	if c.Weapon != "" && c.Weapon != Weapons[p.Weapon].ID || p.pendingShot != nil {
+		return
+	}
+	if p.ReloadAt > 0 && p.shellReload && p.weapon(p.Weapon).ReloadStep > 0 &&
+		p.Ammo[p.Weapon] > 0 && h.Now+shotBufferWindow >= p.fireBeforeReload &&
+		p.Alive && h.mode(r).Active(r) && finite(c.Yaw) && finite(c.Pitch) {
+		p.interruptReload()
+	}
+	if !h.canShoot(r, p, c) {
 		return
 	}
 	if early := p.FireAt - h.Now; early > 1e-6 {
@@ -1136,8 +1237,13 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 	// Rewind target hitboxes at most 200 ms; shooter origin always comes from the server.
 	tick := h.rewindTick(c.Tick)
 	z, coop := r.Mode.(*zombieCoop)
-	recordShot := h.evidence != nil && !coop && native == nil && !p.Bot && p.Peer != nil
+	humanShot := native == nil && !p.Bot && p.Peer != nil
+	recordShot := h.evidence != nil && !coop && humanShot
 	var archived historyShot
+	if p.roundStats && humanShot {
+		archived.round = &p.shotStats
+		archived.round.Shots++
+	}
 	if p.participation != nil && native == nil {
 		archived.weapon = &p.participation.weapons[p.Weapon]
 		archived.weapon.Shots++
@@ -1238,13 +1344,18 @@ func (h *Hub) kill(r *Room, victim, killer *Player, head bool) {
 	}
 	h.killWithWeapon(r, victim, killer, head, weapon)
 }
+func (p *Player) resetWeaponStreaks() {
+	clear(p.WeaponKillStreak[:])
+	clear(p.LastWeaponKillAt[:])
+	p.substituteStreak = false
+}
 func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon string) {
 	victim.Alive = false
 	clear(victim.equipment)
 	victim.pendingShot = nil
 	victim.HP = 0
 	victim.Deaths++
-	victim.WeaponKillStreak = [numWeapons]int{}
+	victim.resetWeaponStreaks()
 	victim.ReloadAt = 0
 	delay, respawns := h.mode(r).RespawnDelay(h, r, victim)
 	if respawns {
@@ -1265,6 +1376,12 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 		kills = killer.Kills
 		killer.Score += 100
 		if killer.ID != victim.ID {
+			// A resume with extra kills clears every weapon chain in the report.
+			// Waiting for that first kill preserves a human streak across a brief drop.
+			if !killer.Bot && killer.Peer == nil && !killer.substituteStreak {
+				killer.resetWeaponStreaks()
+				killer.substituteStreak = true
+			}
 			delta := victim.Motion.Pos.Sub(killer.Motion.Pos)
 			killEvent["range"] = math.Sqrt(delta.Dot(delta))
 			ads := killer.Input.Buttons&ButtonADS != 0
@@ -1318,8 +1435,25 @@ func (h *Hub) end(r *Room) {
 	for _, p := range r.Players {
 		p.Ready = p.Bot
 		p.pendingShot = nil
+		// Freeze eligibility before a resume can renegotiate roundStats.
+		// An opted-in zero-shot round differs from an untracked one.
+		if p.roundStats && !p.Bot {
+			p.completedStatsRound = r.Round
+		}
 	}
-	h.broadcast(r, Event{"type": "round-end", "progressRound": progressionRound(r), "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": r.equipment.snapshot(h.mode(r).Snapshot(r))})
+	result := Event{"type": "round-end", "progressRound": progressionRound(r), "round": r.Round, "winner": r.Winner, "winnerPlayer": r.WinnerPlayer, "label": outcome.Label, "scores": r.Scores, "modeState": r.equipment.snapshot(h.mode(r).Snapshot(r))}
+	for _, p := range r.Players {
+		if p.Peer == nil {
+			continue
+		}
+		event := result
+		if p.roundStats {
+			// A peer may serialize queued events after the next match starts.
+			event = maps.Clone(result)
+			event["shotStats"] = p.shotStats
+		}
+		p.Peer.Send(event)
+	}
 	h.broadcastRoom(r)
 }
 func (h *Hub) Info() Event {

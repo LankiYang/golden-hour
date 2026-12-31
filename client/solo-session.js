@@ -1,6 +1,25 @@
-import { MatchProgress } from './online-kills.js';
+import { MatchProgress, watchTrainingOwner } from './online-kills.js';
 import { RoomSession } from './room-session.js';
 import { SoloConnection } from './solo-connection.js';
+
+// Bind the selected profile before the worker loads. Keep watching through
+// the final flush and results screen, until RoomSession closes this worker.
+function soloProgress(account, progression) {
+  const owner = watchTrainingOwner(account);
+  let match = new MatchProgress(account, 'training', progression, () => !owner.changedAccount);
+  return {
+    account,
+    get changedAccount() { return owner.changedAccount; },
+    get confirmedKills() { return match?.confirmedKills; },
+    event(event, playerID) {
+      return match?.event(event, playerID);
+    },
+    reset() {
+      owner.dispose();
+      match = null;
+    },
+  };
+}
 
 const noop = () => {};
 export function createSoloSession({engine, account, progression, loading, map, mode, difficulty, onExit}) {
@@ -9,7 +28,7 @@ export function createSoloSession({engine, account, progression, loading, map, m
   const session = new RoomSession({
     net, engine, loading, account, authorize:noop, config:noop,
     // RoomSession excludes cooperative rounds from team progression.
-    onlineKills: new MatchProgress(account, 'training', progression),
+    onlineKills: soloProgress(account, progression),
     async getMap(id,version) {
       const data = (await net.load()).map;
       if (id !== map.id || version !== map.version || data.mapId !== id || data.version !== version || data.sceneSHA256 !== map.sceneSHA256)

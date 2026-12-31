@@ -1,15 +1,42 @@
 import { emptyProfile, profile, profileDelta, same, loadout, maxProfile } from "./progress-ledger.js";
-import { computeEarnedUnlocks } from "./rpk-challenges.js";
-import { isKnownWeapon, mergeUnlockedAttachments, mergeUnlockedWeapons } from "./weapon-catalog.js";
+import { computeEarnedUnlocks } from "./weapon-challenges.js";
+import { recordCombatChallenge, recordCombatKill } from "./combat-progress.js";
+import { awardCombatMatch } from "./rank-progress.js";
+import {
+  DEFAULT_PRIMARY_WEAPON, LEGACY_UNLOCKABLE_ATTACHMENTS, PRIMARY_WEAPON_IDS,
+  isEmptyUnlocks, isKnownWeapon, mergeUnlockedAttachments, mergeUnlockedWeapons,
+} from "./weapon-catalog.js";
 
-// Native rR/yI/vI remain the source of rank, XP, weapon mastery and camo rules.
+// The shared rules calculate growth. This adapter publishes the resulting
+// profile to the original menu, guest storage and the authenticated ledger.
 // Authenticated saves go to account-scoped pending components, never the guest key.
-export function installNativeProgress({ runtime, account, onLoadoutChange, bridge = globalThis.GHProgress }) {
+export function installNativeProgress({ runtime, account, onLoadoutChange, bridge = runtime?.progressBridge }) {
   if (!bridge) throw Error("原型缺少成长存档接入，请重新运行 optimize。");
   const menus = runtime.ctx.hud.menus;
   let applying = false, pending = 0, epoch = 0, wasReady = false;
   const initialProfile = bridge.readProfile();
   let guestLoadout = loadout(bridge.readLoadout());
+  // The original menu saves its selected primary with shared device settings
+  // even for a cloud profile. Keep the guest preference separate across reloads.
+  const guestPrimaryKey = bridge.buildKey && "gh_guest_primary_v1_" + bridge.buildKey;
+  function rememberGuestPrimary() {
+    try {
+      if (guestPrimaryKey) globalThis.localStorage?.setItem(guestPrimaryKey, guestLoadout.primary);
+    } catch { /* still isolated in this session */ }
+  }
+  function captureGuestLoadout() {
+    if (account.state.status === "ready" || wasReady) return;
+    // Read again after installing weapon-specific camo rules. An early read
+    // can reject a valid finish using the original rifle's requirements.
+    guestLoadout = loadout(bridge.readLoadout());
+    let primary;
+    try { primary = guestPrimaryKey && globalThis.localStorage?.getItem(guestPrimaryKey); } catch {}
+    if (!PRIMARY_WEAPON_IDS.includes(primary) || primary === guestLoadout.primary) return;
+    guestLoadout = { ...guestLoadout, primary };
+    applying = true;
+    try { bridge.writeLoadout(guestLoadout); }
+    finally { applying = false; }
+  }
   const oldProfileHasProgress = initialProfile.xp > 0 || initialProfile.kills > 0 || initialProfile.matches > 0 ||
     Object.values(initialProfile.weapons ?? {}).some(weapon => (weapon?.kills ?? 0) > 0);
   const legacyWhenMissing = initialProfile.allAttachmentsUnlocked === undefined &&
@@ -54,7 +81,7 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       bridge.writeProfile(baseline);
       if (account.state.loadout) {
         const saved = loadout(account.state.loadout);
-        const effective = { ...saved, primary: allowWeapon(saved.primary) ? saved.primary : "ar" };
+        const effective = { ...saved, primary: allowWeapon(saved.primary) ? saved.primary : DEFAULT_PRIMARY_WEAPON };
         if (!same(effective, bridge.readLoadout())) bridge.writeLoadout(effective);
       }
       refreshMenus();
@@ -81,19 +108,28 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       apply();
     });
   }
-  function recordWeaponChallenges(weapon, challenge) {
-    if (!challenge || typeof challenge !== "object") return false;
-    const next = profile(bridge.readProfile());
-    const stats = next.weapons[weapon];
-    if (!stats) return false;
-    let changed = false;
-    for (const [field, key] of [["adsKills", "ads"], ["hipfireKills", "hipfire"], ["longshots", "longshot"], ["multikills", "multikill"]]) {
-      if (challenge[key] === true) { stats[field]++; changed = true; }
-    }
-    if (!changed) return false;
+  function writeProfileEdit(next) {
     bridge.writeProfile(next);
-    bridge.persist?.(bridge.profileKey, next);
-    return true;
+    // Direct edits bypass the renderer's local-storage fallback. Only a
+    // guest write declined by the persistence hook needs that fallback here.
+    if (bridge.persist(bridge.profileKey, next) !== false || account.state.status === "ready") return;
+    try {
+      if (bridge.profileKey) globalThis.localStorage?.setItem(bridge.profileKey, JSON.stringify(legacy));
+    } catch {}
+  }
+  // Never publish an overflowing counter to the active menu or abort the
+  // report. The last valid profile remains available for the next sync.
+  function updateGrowth(change) {
+    const token = epoch;
+    const next = profile(bridge.readProfile());
+    let result;
+    try { result = change(next); }
+    catch (error) {
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    }
+    if (result !== false) writeProfileEdit(next);
+    if (token === epoch) return { next, result };
   }
   function recordUnlocks(unlocks) {
     if (!unlocks || typeof unlocks !== "object") return false;
@@ -102,8 +138,8 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
     const nextAttachments = mergeUnlockedAttachments(current.unlockedAttachments, unlocks.unlockedAttachments ?? {});
     if (same(nextWeapons, current.unlockedWeapons) && same(nextAttachments, current.unlockedAttachments)) return false;
     const next = profile({ ...current, unlockedWeapons: nextWeapons, unlockedAttachments: nextAttachments });
-    bridge.writeProfile(next);
     if (account.state.status === "ready") {
+      bridge.writeProfile(next);
       baseline = next;
       if (typeof account.recordUnlocks === "function") {
         track(account.recordUnlocks({ unlockedWeapons: nextWeapons, unlockedAttachments: nextAttachments }));
@@ -111,15 +147,7 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
         const delta = profileDelta(next, current);
         track(account.recordProgress(delta));
       }
-      return true;
-    }
-    baseline = next;
-    legacy = structuredClone(baseline);
-    try {
-      if (bridge.profileKey && typeof globalThis.localStorage?.setItem === "function") {
-        globalThis.localStorage.setItem(bridge.profileKey, JSON.stringify(baseline));
-      }
-    } catch {}
+    } else writeProfileEdit(next);
     return true;
   }
   // The renderer persists attachments before invalidating its stats cache.
@@ -151,25 +179,31 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
     } else track(account.saveLoadout(bridge.readLoadout()));
     return true;
   };
+  function restoreGuest(authorizing) {
+    archivedIdentity = null;
+    epoch++;
+    pending = 0;
+    wasReady = false;
+    restoringGuest = authorizing;
+    applying = true;
+    try {
+      baseline = structuredClone(legacy);
+      bridge.writeProfile(baseline);
+      const primary = !authorizing && allowWeapon(guestLoadout.primary) ? guestLoadout.primary : DEFAULT_PRIMARY_WEAPON;
+      bridge.writeLoadout({ ...guestLoadout, primary });
+      refreshMenus();
+    } finally { applying = false; }
+  }
   account.addEventListener("change", () => {
     if (account.state.status === "authorizing") {
       archivedIdentity = null;
-      if (wasReady) {
-        epoch++; pending = 0; wasReady = false; restoringGuest = true;
-        applying = true;
-        try { baseline = structuredClone(legacy); bridge.writeProfile(baseline); bridge.writeLoadout({ ...guestLoadout, primary: "ar" }); refreshMenus(); }
-        finally { applying = false; }
-      }
-      return;
-    }
-    if (account.state.status === "ready") { wasReady = true; restoringGuest = false; apply(); }
-    else if (account.state.status !== "authorizing" && (wasReady || restoringGuest)) {
-      archivedIdentity = null;
-      epoch++; pending = 0; wasReady = false; restoringGuest = false;
-      applying = true;
-      try { baseline = structuredClone(legacy); bridge.writeProfile(baseline); bridge.writeLoadout({ ...guestLoadout, primary: "ar" }); refreshMenus(); }
-      finally { applying = false; }
-    }
+      if (wasReady) restoreGuest(true);
+    } else if (account.state.status === "ready") {
+      if (!wasReady) rememberGuestPrimary();
+      wasReady = true;
+      restoringGuest = false;
+      apply();
+    } else if (wasReady || restoringGuest) restoreGuest(false);
   });
   const equip = menus._gsEquip;
   menus._gsEquip = function (...args) {
@@ -178,56 +212,80 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
     if (before !== bridge.readLoadout().primary) {
       loadoutChanged();
       if (account.state.status === "ready") track(account.saveLoadout(bridge.readLoadout()));
-      else guestLoadout = loadout(bridge.readLoadout());
+      else {
+        guestLoadout = loadout(bridge.readLoadout());
+        rememberGuestPrimary();
+      }
     }
     return result;
   };
+  // Only one match owns presentation at a time. Let the new renderer
+  // collect confirmed rewards without borrowing the old HUD's stat arrays.
+  let matchEvents;
+  function notifyUnlock(item) {
+    if (matchEvents) matchEvents.unlock(item);
+    else if (item.camo) runtime.ctx.hud.unlock?.(item.w, item.camo);
+    else runtime.ctx.hud.toasts?.push(item);
+  }
   return {
+    bindMatchEvents(events) {
+      matchEvents = events;
+      return () => { if (matchEvents === events) matchEvents = undefined; };
+    },
+    get hasMatchEvents() { return !!matchEvents; },
+    notifyUnlock,
+    // Combat views never receive identity, pending deltas or saved loadouts.
+    readProfile: () => ({ weapons: bridge.readProfile().weapons }),
+    reportProfile() {
+      // Obsidian counts archived and veteran attachments as well as current mastery.
+      const { matches, wins, kills, xp, weapons, allAttachmentsUnlocked, unlockedAttachments } = bridge.readProfile();
+      return { matches, wins, kills, xp, weapons, allAttachmentsUnlocked, unlockedAttachments };
+    },
     get legacy() { return structuredClone(legacy); },
     get hasLegacy() {
-      if (!(legacy.xp > 0 || legacy.kills > 0 || legacy.matches > 0)) return false;
+      // A saved pre-challenge profile can own attachments before its first match.
+      if (!legacy.xp && !legacy.kills && !legacy.matches && !legacy.allAttachmentsUnlocked && isEmptyUnlocks(legacy)) return false;
       if (!account.progress.ready) return true;
-      const strippedLegacy = { ...legacy, unlockedWeapons: [], unlockedAttachments: {} };
-      if (!same(maxProfile(strippedLegacy, account.progress.legacy), account.progress.legacy)) return true;
+      // Counters compare with the imported baseline. Unlocks can already be
+      // covered by any device, including the original six-weapon entitlement.
       const total = account.progress.total();
-      return !same(mergeUnlockedWeapons(total.unlockedWeapons, legacy.unlockedWeapons), total.unlockedWeapons) ||
-        !same(mergeUnlockedAttachments(total.unlockedAttachments, legacy.unlockedAttachments), total.unlockedAttachments);
+      const covered = {
+        ...account.progress.legacy,
+        allAttachmentsUnlocked: total.allAttachmentsUnlocked,
+        unlockedWeapons: total.unlockedWeapons,
+        unlockedAttachments: total.allAttachmentsUnlocked
+          ? mergeUnlockedAttachments(total.unlockedAttachments, LEGACY_UNLOCKABLE_ATTACHMENTS)
+          : total.unlockedAttachments,
+      };
+      return !same(maxProfile(legacy, covered), covered);
     },
     get onProfileApplied() { return onProfileApplied; },
     set onProfileApplied(fn) { onProfileApplied = fn; },
     importLegacy: async () => { await account.importLegacy(legacy); await account.saveLoadout(guestLoadout); apply(); await account.flush(); },
     setWeaponPolicy(policy) { allowWeapon = policy; apply(); },
     refresh: apply,
+    captureGuestLoadout,
     recordUnlocks,
     kill(weapon, head, delta = 1, challenge = null) {
-      // A gap's missing kills cannot truthfully be attributed to the last weapon.
-      if (delta > 1) {
-        const next = profile(bridge.readProfile()); next.kills += delta - 1;
-        bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
-      }
-      if (isKnownWeapon(weapon)) {
-        const beforeChallenges = structuredClone(bridge.readProfile().weapons[weapon]);
-        const unlocked = bridge.recordKill(weapon, !!head, delta === 1 ? challenge : null);
-        for (const camo of unlocked) runtime.ctx.hud.unlock?.(weapon, camo);
-        const afterChallenges = bridge.readProfile().weapons[weapon];
-        const handled = challenge && ["adsKills", "hipfireKills", "longshots", "multikills"].some(key => afterChallenges[key] !== beforeChallenges[key]);
-        if (!handled && delta === 1) recordWeaponChallenges(weapon, challenge);
-        this.onChallengesChanged?.();
-      } else {
-        const next = profile(bridge.readProfile()); next.kills++;
-        bridge.writeProfile(next); bridge.persist(bridge.profileKey, next);
-      }
+      const edit = updateGrowth(next => recordCombatKill(next, weapon, head, delta, challenge));
+      if (!edit) return;
+      // A cumulative gap may cover several weapons. The rule credits only
+      // the final confirmed weapon, even when overall kills jump by more.
+      if (isKnownWeapon(weapon)) matchEvents?.credit(weapon);
+      for (const camo of edit.result) notifyUnlock({ w: weapon, camo });
+      // Grenade and melee eliminations count toward global weapon goals too.
+      this.onChallengesChanged?.(edit.next);
     },
     challengeKill(weapon, challenge) {
       if (isKnownWeapon(weapon)) {
-        recordWeaponChallenges(weapon, challenge);
-        this.onChallengesChanged?.();
+        const edit = updateGrowth(next => recordCombatChallenge(next, weapon, challenge));
+        if (edit) this.onChallengesChanged?.(edit.next);
       }
     },
     finish(score, won) {
-      const result = bridge.awardMatch(score, won);
-      this.onChallengesChanged?.();
-      return result;
+      const edit = updateGrowth(next => awardCombatMatch(next, score, won));
+      if (edit) this.onChallengesChanged?.(edit.next);
+      return edit?.result;
     },
   };
 }

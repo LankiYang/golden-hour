@@ -1,5 +1,7 @@
 // One context and one bounded selection sequence per canvas. Three owns its GL
 // state restoration; this module owns game resources and local input suspension.
+import { releaseLostContext } from "./scene-disposer.js";
+
 const contexts = new WeakMap();
 const recoveries = new WeakMap();
 const LIMIT = 240;
@@ -115,15 +117,15 @@ export function contextDiagnostics(canvas) {
     attempts: record.attempts.map((attempt) => ({ ...attempt })) };
 }
 
-function resetShadows(scene) {
-  scene.traverse((object) => {
-    if (!object.shadow) return;
-    for (const key of ["map", "mapPass"]) {
-      object.shadow[key]?.dispose();
-      object.shadow[key] = null;
-    }
-    object.shadow.needsUpdate = true;
-  });
+function releaseGraphics({ gfx, models }) {
+  // Three replaces its caches on restore. Flush the old dispose listeners
+  // now, including passes that rendered only once during startup. Keep the
+  // composer object available to the native resize handler until _build().
+  const { composer } = gfx;
+  for (const pass of composer?.passes ?? []) pass.dispose?.();
+  composer?.dispose();
+  releaseLostContext(gfx.scene, gfx.vmScene, models?.lobbyScene,
+    gfx.fx?.atlas?.rt, ...(gfx._environmentTargets ?? []));
 }
 
 export function installWebGLRecovery(runtime, suspend) {
@@ -164,6 +166,7 @@ export function installWebGLRecovery(runtime, suspend) {
     revision++;
     suspend("webgl-context-lost");
     explain();
+    releaseGraphics(runtime);
   };
   const restoreResources = async () => {
     restoring = true;
@@ -177,13 +180,7 @@ export function installWebGLRecovery(runtime, suspend) {
         if (disposed || record.context.isContextLost()) break;
         if (generation !== revision) continue;
         gfx.renderer.setRenderTarget(null);
-        resetShadows(gfx.scene);
-        resetShadows(gfx.vmScene);
-        const atlas = gfx.fx?.atlas;
-        if (atlas) {
-          atlas.rt.dispose();
-          atlas.ready = false;
-        }
+        if (gfx.fx?.atlas) gfx.fx.atlas.ready = false;
         gfx._build();
         gfx.resize();
         gfx._shadowAt = 0;
@@ -196,6 +193,8 @@ export function installWebGLRecovery(runtime, suspend) {
         if (disposed || record.context.isContextLost()) break;
         if (generation !== revision) continue;
         suspend("webgl-context-restored");
+        // Restoration clears the canvas even if its dimensions have not changed.
+        runtime.models?.invalidateLobbyFrame?.();
         render.call(gfx, 0);
         record.status = "restored";
         record.error = null;

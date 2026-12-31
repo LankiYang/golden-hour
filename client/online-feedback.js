@@ -1,5 +1,5 @@
 // Scene-only feedback. Authoritative hits arrive separately on the reliable lane.
-import { rayBoxContact } from "./simulation.js";
+import { playerShotDistance, visitPellets } from "./shot-pattern.js";
 import { wallImpact } from "./impact-surfaces.js";
 import { WEAPON_BY_ID } from "./weapon-catalog.js";
 import { samePlayer } from "./remote-actors.js";
@@ -38,40 +38,37 @@ export function meleePropFeedback(scene, actor, eye, dir) {
 
 export function shotFeedback(scene, shooter, origin, dir, muzzle, range = 140, opts = null) {
   const limit = Math.min(180, Math.max(1, range));
-  const pellets = opts?.weapon?.pellets > 1 ? opts.weapon.pellets : 1;
-  const spreadRad = pellets > 1 && opts?.spread > 0 ? opts.spread * Math.PI / 180 : 0;
   const soundState = { count: 0 };
-  if (pellets === 1 || !spreadRad) {
+  // Only our own shot has an acknowledged loadout. Do not apply the local
+  // choke or laser to a remote player's shot with the same weapon ID.
+  if (!(opts?.weapon?.pellets > 1)) {
     traceShotRay(scene, shooter, origin, dir, muzzle, limit, opts, true, soundState);
     return;
   }
-  const base = typeof dir.clone === "function" ? dir : origin.clone().set(dir.x, dir.y, dir.z);
-  const axisA = origin.clone().set(0, 1, 0);
-  if (Math.abs(base.y) > 0.95) axisA.set(1, 0, 0);
-  axisA.cross(base).normalize();
-  const axisB = base.clone().cross(axisA);
-  for (let i = 0; i < pellets; i++) {
-    const angle = Math.random() * Math.PI * 2, radius = Math.sqrt(Math.random()) * spreadRad;
-    const rayDir = base.clone().addScaledVector(axisA, Math.cos(angle) * radius)
-      .addScaledVector(axisB, Math.sin(angle) * radius).normalize();
-    traceShotRay(scene, shooter, origin, rayDir, muzzle, limit, opts, i === 0 || i % 3 === 0, soundState);
-  }
+  const spec = scene.specs?.find(w => w.id === opts.weapon.id);
+  const spread = spec?.spread ?? opts.spread * Math.PI / 180;
+  visitPellets(dir, spec?.pellets ?? opts.weapon.pellets, spread, (x, y, z, i) => {
+    const ray = origin.clone().set(x, y, z);
+    traceShotRay(scene, shooter, origin, ray, muzzle, limit, opts, i % 3 === 0, soundState);
+  });
 }
 
 function traceShotRay(scene, shooter, origin, dir, muzzle, limit, opts, drawTracer, soundState) {
   const wall = scene.world.raycast(origin, dir, limit);
-  let distance = wall?.distance ?? limit, blockedByActor = false, propHit = null;
+  const wallDistance = wall?.distance ?? limit;
+  let distance = wallDistance, propHit = null;
   for (const actor of scene.ctx.match.actors) {
-    if (actor === shooter || !actor.alive || actor.team === shooter.team) continue;
-    const p = actor.pos, height = actor.e?.h || 1.8;
-    const hit = rayBoxContact(origin, dir, [p.x - .3, p.y + .15, p.z - .3], [p.x + .3, p.y + height, p.z + .3], distance);
-    if (hit && hit.distance < distance) { distance = hit.distance; blockedByActor = true; }
+    if (actor === shooter || !actor.alive || actor.team === shooter.team ||
+        actor.protected || actor.connected === false || scene.room?.modeAdapter === "zombies") continue;
+    // Local native players have no remote seat. Read their shield from
+    // the latest snapshot only for an incoming shot.
+    if (actor === scene.player && scene.lastSnapshot?.players?.some(p => p.protected && samePlayer(p.id, scene.net.id))) continue;
+    distance = playerShotDistance(origin, dir, distance, actor.pos, actor.e?.h || 1.8);
   }
   const physics = scene.mapRuntime?.physics;
   const hitProp = scene._propHit;
   if (physics?.raycastProps?.(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, distance, hitProp)) {
     distance = hitProp.t;
-    blockedByActor = false;
     propHit = hitProp;
   }
   const point = origin.clone().addScaledVector(dir, distance);
@@ -89,7 +86,7 @@ function traceShotRay(scene, shooter, origin, dir, muzzle, limit, opts, drawTrac
     if (body.breakable) physics.breakProp?.(body, dir);
     return;
   }
-  if (wall && wall.distance > 1e-5 && !blockedByActor) {
+  if (wall && wall.distance > 1e-5 && distance === wallDistance) {
     const normal = origin.clone().set(wall.normal.x, wall.normal.y, wall.normal.z);
     const nativeCol = wall.collider?.nativeCol;
     nativeCol?.onShot?.(point, normal, dir, shooter);
@@ -123,7 +120,7 @@ function damageFeedback(scene, e) {
 }
 
 function feedback(effect) {
-  try { effect(); } catch {
+  try { return effect(); } catch {
     globalThis.GHDiagnostics?.record("online-feedback-error");
   }
 }
@@ -144,17 +141,32 @@ export function confirmedHit(hud, head, kill) {
   });
 }
 
+// Several pellets can arrive in the same draw. Keep their individual wounds,
+// but only restart the reticle when the strongest confirmation improves.
+// Never time-debounce different frames or ordinary automatic shots.
+function localHit(scene, event, kill) {
+  if (scene.specs?.some(w => w.id === event.weapon && w.pellets > 1)) {
+    const rank = kill ? 3 : event.head ? 2 : 1;
+    if (scene.pelletMarker >= rank) return;
+    scene.pelletMarker = rank;
+  }
+  confirmedHit(scene.ctx.hud, event.head, kill);
+}
+
 // Keep reliable hit markers independent from optional sound and particles.
 export function applyCombatFeedback(scene, e) {
   const p = scene.player;
   if (e.type === "shot" && !samePlayer(e.id, scene.net.id)) {
-    const r = scene.remotes.get(Number(e.id));
-    feedback(() => r?.rig.kick());
+    const id = Number(e.id), r = scene.remotes.get(id);
+    const flashed = feedback(() => {
+      if (scene.onlineActorView) return scene.onlineActorView.fire(id, e.weapon);
+      r?.rig?.kick();
+    });
     if (r) r.actor.lastShot = scene.ctx.time();
     const pos = p.pos.clone().set(e.x, e.y, e.z),
       dir = p.pos.clone().set(e.dx, e.dy, e.dz);
     feedback(() => scene.ctx.audio.gunshot(e.weapon, pos));
-    feedback(() => scene.ctx.fx.muzzle?.(pos, dir, 1, true));
+    if (!flashed) feedback(() => scene.ctx.fx.muzzle?.(pos, dir, 1, true));
     if (r) feedback(() => scene.shotFeedback(
       r.actor, pos, dir, pos,
       feedbackRange(scene.specs, e.weapon),
@@ -169,7 +181,7 @@ export function applyCombatFeedback(scene, e) {
     feedback(() => scene.ctx.fx?.playerHurt?.(e.amount || 20));
   }
   if (e.type === "damage" && samePlayer(e.attacker, scene.net.id) && !samePlayer(e.id, scene.net.id)) {
-    confirmedHit(scene.ctx.hud, e.head, false);
+    localHit(scene, e, false);
     if (e.weapon === "melee") {
       feedback(() => scene.ctx.audio.foley("melee_hit"));
       feedback(() => p.addShake(0.2));
@@ -178,7 +190,7 @@ export function applyCombatFeedback(scene, e) {
   if (e.type === "damage") damageFeedback(scene, e);
   if (e.type === "zombie-hit") {
     if (samePlayer(e.attacker, scene.net.id)) {
-      confirmedHit(scene.ctx.hud, e.head, e.kill);
+      localHit(scene, e, e.kill);
       if (e.weapon === "melee") feedback(() => scene.ctx.audio.foley?.("melee_hit"));
     }
     damageFeedback(scene, { ...e, hp: e.kill ? 0 : 1 });
@@ -188,7 +200,7 @@ export function applyCombatFeedback(scene, e) {
       victim = scene.actor(e.victim);
     const localKill = samePlayer(e.killer, scene.net.id);
     // A kill can outrun the snapshot that creates the victim's rig.
-    if (localKill) confirmedHit(scene.ctx.hud, e.head, true);
+    if (localKill) localHit(scene, e, true);
     if (victim) {
       victim.alive = false;
       if (localKill) feedback(() => scene.ctx.hud.kill(victim, []));

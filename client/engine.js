@@ -1,4 +1,5 @@
 import { beginReload, reloadComplete } from "./reload-sync.js";
+import { recoverWeapon, refreshRecoveryCooldown } from "./weapon-recovery.js";
 import {
   World,
   STEP,
@@ -9,20 +10,22 @@ import {
   ADS,
   SLIDE,
 } from "./simulation.js";
-import { ATTACHMENT_SLOTS, DEFAULT_PRIMARY_WEAPON, EXTENDED_WEAPON_IDS, WEAPON_BY_ID } from "./weapon-catalog.js";
+import { DEFAULT_PRIMARY_WEAPON, WEAPON_BY_ID } from "./weapon-catalog.js";
+import { appliedBuild, appliedBuildFields, attachmentIDs, joinBuildFields } from "./online-builds.js";
 import { clearInputState, releaseDragAim, dragHint } from "./desktop-input.js";
 import { requestPointerLock } from "./pointer-lock.js";
 import { updateLocomotion } from "./locomotion.js";
 import { effectWorld } from './impact-surfaces.js';
-import { glassCollider } from './glass.js';
+import { glassCollider } from './glass-state.js';
 import { setTeamPerspective, resetTeamRadar } from "./allegiance.js";
 import { applyCombatFeedback, meleePropFeedback, shotFeedback } from "./online-feedback.js";
-import { rememberInput, replayMotion, smoothCorrection } from "./local-prediction.js";
-import { countdown, roundRules, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
+import { consumeStairRise, recordStairRise, rememberInput, replayMotion, resetStairRise, smoothCorrection } from "./local-prediction.js";
+import { cooperativeRules, countdown, hideShotStats, roundRules, showReportNotice, showRoundResult, startRoundHud, syncMatchHud } from "./round-hud.js";
+import { RoundRecord } from "./round-record.js";
 import { ONLINE_TIMING } from './session-timing.js';
 import { SessionEquipment } from "./session-equipment.js";
 import { SnapshotStream } from "./snapshot-stream.js";
-import { removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
+import { createRemoteSeat, removeRemote, pruneRemotes, syncActors, renderRemoteFrame, samePlayer } from "./remote-actors.js";
 
 const CROUCH_KEYS = ["KeyC", "ControlLeft", "ControlRight"];
 function held(input, code, alias) {
@@ -31,7 +34,6 @@ function held(input, code, alias) {
 }
 
 const LIGHT_STOCK = Object.freeze({ mobility: 1.03, adsMove: 1.12 });
-const BUILD_FIELDS = new Set(Object.values(WEAPON_BY_ID).map(w => w.build?.field).filter(Boolean));
 /**
  * The session owns simulation, transport and room state. A renderer supplies
  * stable game, ctx (HUD, audio, arsenal), player and input handles. Scene,
@@ -39,10 +41,16 @@ const BUILD_FIELDS = new Set(Object.values(WEAPON_BY_ID).map(w => w.build?.field
  * Standalone prediction needs no renderer. Entering a room requires one.
  */
 export class Engine extends EventTarget {
+  roundStats = true;
+  #record;
+
   setConnection(connection) {
+    this.resetEnding();
+    this.#record = new RoundRecord();
     this.net = connection;
     this.timing = connection?.timing ?? ONLINE_TIMING;
     this.stream = new SnapshotStream(this.timing.interpolationMs);
+    this.rebaseMotion = false;
     this.lastSnapshot = null;
   }
 
@@ -66,7 +74,7 @@ export class Engine extends EventTarget {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.ending = null;
-    this.stairRise = this.previousStairRise = this.renderedStairRise = 0;
+    resetStairRise(this);
     this.lastUpdateAt = null;
     this.jumpRequestUntil = 0;
     this.jumpInputHeld = false;
@@ -85,6 +93,7 @@ export class Engine extends EventTarget {
     this.slideRequestUntil = 0;
     this.lockAttempt = 0;
     this.deploymentRequested = false;
+    this.holdDeployment = false;
     this._propHit = { t: 0, body: null, nx: 0, ny: 0, nz: 0 };
   }
   resetNativeScene() {
@@ -181,12 +190,15 @@ export class Engine extends EventTarget {
     this.ctx.audio.setVolumes?.({ master: this.ctx.settings.master, sfx: this.ctx.settings.sfx, music: this.ctx.settings.music });
     this.setTimeScale(1);
     this.ctx.audio.music.menu(false);
-    this.ctx.audio.ui?.('deploy');
-    this.ctx.hud.show(null);
-    this.game.state = "playing";
     this.ctx.match.state = this.phase === "over" ? "ending" : this.phase;
     this.ctx.match.live = false;
     clearInputState(this.input);
+    // The restored first frame initializes the round, but only the player's
+    // resume action may dismiss the interruption menu and capture input.
+    if (this.holdDeployment && this.game.state === "paused") return;
+    this.ctx.audio.ui?.('deploy');
+    this.ctx.hud.show(null);
+    this.game.state = "playing";
     void this.lock({ automatic: true });
   }
   prepareDeployment() {
@@ -277,13 +289,7 @@ export class Engine extends EventTarget {
     return primary;
   }
   attachmentIDs(weapon) {
-    const saved = this.runtime?.weaponBuild(weapon);
-    if (!saved) return;
-    const ids = {};
-    for (const slot of ATTACHMENT_SLOTS) {
-      if (saved[slot]) ids[slot] = saved[slot];
-    }
-    return ids;
+    return attachmentIDs(this.runtime?.weaponBuild(weapon));
   }
   equipCommand(weapon) {
     weapon = this.supportedPrimary(weapon);
@@ -296,22 +302,16 @@ export class Engine extends EventTarget {
     } else command[build.field] = value;
     return command;
   }
+  previewLoadout(primary) {
+    this.resetArsenal(primary);
+    this.applySpecs();
+  }
   loadoutCommand(primary) {
     const weapon = this.supportedPrimary(primary);
     return { type: "equip", weapon, ...this.joinBuilds(weapon) };
   }
   joinBuilds(primary) {
-    const id = this.supportedPrimary(primary);
-    const build = WEAPON_BY_ID[id]?.build;
-    const fields = {};
-    if (build && build.field !== "weaponBuilds") fields[build.field] = this.attachmentIDs(id);
-    const extended = {};
-    for (const weapon of EXTENDED_WEAPON_IDS) {
-      const value = this.attachmentIDs(weapon);
-      if (value) extended[weapon] = value;
-    }
-    if (Object.keys(extended).length) fields.weaponBuilds = extended;
-    return fields;
+    return joinBuildFields(this.runtime, this.supportedPrimary(primary));
   }
   movement() {
     const def = this.ctx.arsenal?.def;
@@ -326,9 +326,7 @@ export class Engine extends EventTarget {
   applySpecs() {
     for (const slot of this.ctx.arsenal.slots) {
       const id = slot.def.id;
-      const binding = WEAPON_BY_ID[id]?.build;
-      const field = binding && this.buildFields?.[binding.field];
-      const saved = binding?.field === "weaponBuilds" ? field?.[id] : field;
+      const saved = appliedBuild(this.buildFields, id);
       if (saved) this.runtime.restoreWeapon(slot, saved);
       const spec = this.specs?.find((w) => w.id === slot.def.id);
       if (spec)
@@ -467,8 +465,8 @@ export class Engine extends EventTarget {
   }
   renderModeFrame(dt) {
     // Mode visuals and culling use the final camera, including a followed teammate.
-    this.modeSpectate?.();
-    this.modeFrame?.(dt);
+    const watching = this.modeSpectate?.() === true;
+    this.modeFrame?.(dt, watching);
     this.equipment.update(dt);
   }
   update(dt, ars) {
@@ -508,9 +506,7 @@ export class Engine extends EventTarget {
       const m = this.predicted;
       const wasSliding = m.sliding;
       Object.assign(this.previousPosition, { x: m.x, y: m.y, z: m.z });
-      this.previousStairRise = this.stairRise;
-      if (this.phase === "live" && p.alive)
-        this.stairRise += this.world.move(m, input, this.movement()) || 0;
+      recordStairRise(this, this.phase === "live" && p.alive ? this.world.move(m, input, this.movement()) : 0);
       if (m.sliding !== wasSliding) {
         if (m.sliding) {
           p.ev.slide++;
@@ -551,9 +547,7 @@ export class Engine extends EventTarget {
     });
     // Apply the native camera's stair offset to the interpolated rise, rather
     // than all at once on a 60 Hz physics tick (which dips at high refresh rates).
-    const rise = this.previousStairRise + (this.stairRise - this.previousStairRise) * alpha;
-    p.stepOff = (p.stepOff || 0) - (rise - this.renderedStairRise);
-    this.renderedStairRise = rise;
+    p.stepOff = (p.stepOff || 0) - consumeStairRise(this, alpha);
     this.runtime.updateCamera(dt, ars);
     this.input.enabled =
       !!this.net.writer &&
@@ -596,9 +590,12 @@ export class Engine extends EventTarget {
     if (!this.stream.ready) this.stream.flush(this.now(), event => this.applyEvent(event));
   }
   syncLocalPlayer(me, live) {
-    const wasAlive = this.player.alive,
-      first = !this.predicted,
-      respawn = me.alive && (!wasAlive || first);
+    const first = !this.predicted,
+      rebase = this.rebaseMotion,
+      restoring = rebase && me.alive && (live || this.phase === "countdown"),
+      // The seat may have died and respawned entirely between connections.
+      respawn = me.alive && (!this.player.alive || first || (restoring && me.deaths > this.player.deaths));
+    this.rebaseMotion = false;
     if (respawn) {
       this.primary = this.supportedPrimary(this.ctx.settings.primary);
       if (this.roundStarted) this.ctx.hud.respawned();
@@ -608,10 +605,13 @@ export class Engine extends EventTarget {
       this.pending = [];
       this.error = { x: 0, y: 0, z: 0 };
       this.reloadRequest = null;
-      this.resetArsenal(this.primary, true);
-      this.primary = this.supportedPrimary(this.ctx.settings.primary);
-      this.applySpecs();
-      this.net.send(this.equipCommand(this.primary)).catch(() => {});
+      // An offline respawn is already equipped and may be mid-reload.
+      if (!restoring) {
+        this.resetArsenal(this.primary, true);
+        this.primary = this.supportedPrimary(this.ctx.settings.primary);
+        this.applySpecs();
+        this.net.send(this.equipCommand(this.primary)).catch(() => {});
+      }
     }
     const before = this.predicted;
     if (me.sliding || !me.alive || !live) {
@@ -620,7 +620,7 @@ export class Engine extends EventTarget {
     }
     if (me.jumpHeld || !me.alive || !live) this.jumpRequestUntil = 0;
     this.predicted = replayMotion(me, this.pending, this.world, this.movement(), live);
-    if (first || respawn || !smoothCorrection(before, this.predicted, this.previousPosition, this.error)) {
+    if (first || respawn || rebase || !smoothCorrection(before, this.predicted, this.previousPosition, this.error)) {
       this.resetStairs();
       this.error = { x: 0, y: 0, z: 0 };
       this.previousPosition = { x: this.predicted.x, y: this.predicted.y, z: this.predicted.z };
@@ -637,6 +637,11 @@ export class Engine extends EventTarget {
     this.player.score = me.score;
     this.player.name =
       this.roster?.get(me.id)?.name || "干员";
+    if (restoring) {
+      // Co-op revives retain spent ammunition. PvP spawns replenish both slots and equipment.
+      const newLife = respawn && (this.roundHud ?? roundRules(this.room)) !== cooperativeRules;
+      recoverWeapon(this, me, newLife);
+    } else if (this.recoverySlot) refreshRecoveryCooldown(this, me);
     this.player.def = this.ctx.arsenal.slots.find(
       (w) => w.def.id === me.weapon,
     )?.def;
@@ -677,7 +682,7 @@ export class Engine extends EventTarget {
     }
   }
   resetStairs() {
-    this.stairRise = this.previousStairRise = this.renderedStairRise = 0;
+    resetStairRise(this);
     if (this.player) this.player.stepOff = 0;
   }
   setTimeScale(value) {
@@ -686,15 +691,30 @@ export class Engine extends EventTarget {
   }
   resetEnding() {
     if (!this.ending) return;
+    this.ending.shotStats = null;
     this.clearTimer(this.ending.timer);
+    this.ending.releaseReport?.();
     this.ending = null;
     this.setTimeScale(1);
+  }
+  resetRound({ resuming = false, round } = {}) {
+    // A missed start is a new life, but its current weapon and ammo already
+    // belong to the restored seat. Avoid sending another local equip.
+    this.rebaseMotion = resuming;
+    this.pendingShots.length = 0;
+    this.#record.resetRound(round);
+    this.resetEnding();
+    this.resetStairs();
+    this.resetMap();
+    this.roundStarted = false;
+    this.predicted = null;
+    this.reloadRequest = null;
   }
   beginEnding() {
     if (this.ending) return;
     const rules = this.roundHud ?? roundRules(this.room);
     const animate = rules.finalKill !== false && this.roundStarted && this.game.state === "playing";
-    const ending = this.ending = { ready: false, shown: false, result: null };
+    const ending = this.ending = { ready: false, shown: false, result: null, shotStats: null };
     this.phase = "over";
     this.stopInput();
     clearInputState(this.input);
@@ -711,7 +731,7 @@ export class Engine extends EventTarget {
       this.releaseDrag();
       this.runtime?.touch?.deactivate();
       this.input.unlock();
-      showRoundResult(this.ctx, this.ending);
+      this.showEnding();
     };
     if (animate) {
       this.ctx.match.state = "ending";
@@ -719,11 +739,63 @@ export class Engine extends EventTarget {
       ending.timer = this.setTimer(complete, 2600);
     } else complete();
   }
-  finishRound(outcome, award, modeState) {
+  finishRound(outcome, award, modeState, score, progress, owner = progress) {
     this.beginEnding();
+    if (this.ending.result) return;
     this.ending.modeState = modeState;
-    this.ending.result = { outcome, award };
-    showRoundResult(this.ctx, this.ending);
+    this.ending.progress = progress;
+    this.ending.owner = owner;
+    // Cooperative events bypass the team ledger, including its owner check.
+    owner?.checkOwner?.();
+    const record = this.#record.take();
+    this.ending.shotStats = owner?.changedAccount ? null : record?.shots ?? null;
+    this.ending.performance = record?.performance;
+    this.ending.result = { outcome, award, score };
+    this.showEnding();
+  }
+  showEnding() {
+    const ending = this.ending;
+    if (!ending?.ready || !ending.result || ending.shown) return;
+    const { progress, owner, result } = ending;
+    const { menus, stat } = this.ctx.hud;
+    const clearPrivateResult = () => {
+      ending.shotStats = null;
+      if (!progress) return;
+      result.award = result.score = undefined;
+      if (stat) {
+        stat.base = null;
+        stat.unlocked = [];
+      }
+    };
+    // The final roster and the end of slow motion can arrive in either order.
+    // Reuse the connection's owner check at the actual handoff to the HUD.
+    owner?.checkOwner?.();
+    if (owner?.changedAccount) clearPrivateResult();
+    showRoundResult(this.ctx, ending);
+    const page = menus?.pages?.end;
+    if (!owner || !page || this.ending !== ending) return;
+    if (progress && !result.award && !owner.changedAccount) showReportNotice(page, false, menus);
+
+    // A pending save may discover an account switch after the page opens.
+    // Retire the private counters and growth panel without replaying the result.
+    const checkOwner = () => {
+      if (!ending.releaseReport) return;
+      if (menus.pages.end !== page || (menus.page && menus.page !== "end") || menus.root?.classList.contains("hidden"))
+        return ending.releaseReport();
+      if (!owner.changedAccount) return;
+      clearPrivateResult();
+      ending.releaseReport();
+      if (progress) showReportNotice(page, true, menus);
+      else hideShotStats(page);
+    };
+    const offPage = menus._router?.onVisibilityChange?.(checkOwner);
+    ending.releaseReport = () => {
+      offPage?.();
+      owner.account?.removeEventListener?.("change", checkOwner);
+      ending.releaseReport = null;
+    };
+    owner.account?.addEventListener?.("change", checkOwner);
+    checkOwner();
   }
   melee(actor, dir) {
     if (actor !== this.player || !this.active || !this.net.writer ||
@@ -750,8 +822,14 @@ export class Engine extends EventTarget {
     if (samePlayer(id, this.net.id)) return this.player;
     return this.remotes.get(id)?.actor ?? this.remotes.get(Number(id))?.actor;
   }
+  setOnlineActorView(view) {
+    if (this.onlineActorView === view) return;
+    for (const id of this.remotes.keys()) removeRemote(this.remotes, id, this.sceneLayers);
+    this.onlineActorView = view;
+  }
   createRemote(p) {
-    const remote = this.runtime.createRemote(p, (x, z, y) => this.world.groundAt(x, z, y));
+    const remote = this.onlineActorView ? createRemoteSeat(p, this.player)
+      : this.runtime.createRemote(p, (x, z, y) => this.world.groundAt(x, z, y));
     this.remotes.set(p.id, remote);
   }
   serverViewTick(now = this.now()) {
@@ -759,16 +837,22 @@ export class Engine extends EventTarget {
   }
   renderRemotes(dt) {
     const frame = this.stream.sample(this.now());
-    if (frame) renderRemoteFrame(this.remotes, frame, dt,
-      this.phase === "live" ? this.mapRuntime?.physics : null);
+    if (!frame) return;
+    renderRemoteFrame(this.remotes, frame, dt, this.phase === "live" ? this.mapRuntime?.physics : null);
+    this.onlineActorView?.update(dt, frame, this.net.id, this.player.team);
   }
   event(e) {
     if (!this.active) return;
     this.glass?.receive(e, this.roundStarted && this.game.state === 'playing');
+    // Cosmetic feedback can wait for interpolation. The ordered kill must
+    // reach the report before the result, even if no render frame follows.
+    if (e.type === "kill" || e.type === "zombie-hit") this.#record.elimination(e, this.net?.id);
     if (this.stream.defer(e, this.now())) return;
     this.applyEvent(e);
   }
   applyEvent(e) {
+    if (e.type === "welcome" || e.type === "room") this.#record.event(e, this.net?.id);
+    if ((e.type === "round-start" || e.type === "round-end") && !this.#record.acceptRoundEvent(e, this.net?.id)) return;
     this.equipment.event(e);
     if (e.type === "reload-rejected") {
       if (this.reloadRequest && e.nonce === this.reloadRequest.nonce) this.finishReload(this.reloadRequest);
@@ -794,9 +878,17 @@ export class Engine extends EventTarget {
     }
     if (e.type === "welcome" || e.type === "round-start") {
       this.stream.reset();
+      this.recoverySlot = null;
+      this.onlineActorView?.reset();
+      this.onlineViewmodel?.reset();
       this.lastSnapshot = null;
     }
     if (e.type === "welcome") {
+      // The previous transport's unacknowledged input no longer belongs to
+      // this seat generation. Its substitute may have moved in the meantime.
+      // Rebase movement and the equipped weapon on the new seat's first frame.
+      this.pending.length = 0;
+      this.rebaseMotion = !!this.predicted;
       this.shotAcks = false;
       this.shotSeq = 0;
       this.pendingShots.length = 0;
@@ -804,14 +896,7 @@ export class Engine extends EventTarget {
     if (e.type === "welcome" || e.type === "loadout") {
       this.seq = Math.max(this.seq, e.inputSeq || 0);
       if (e.type === "welcome" || e.weapons) this.specs = e.weapons;
-      // Older servers can send partial loadout events. A welcome starts a new baseline.
-      if (e.type === "welcome" || !this.buildFields) this.buildFields = {};
-      for (const field of BUILD_FIELDS) {
-        if (!Object.hasOwn(e, field)) continue;
-        this.buildFields[field] = field === "weaponBuilds" && e[field]
-          ? { ...this.buildFields[field], ...e[field] }
-          : e[field];
-      }
+      this.buildFields = appliedBuildFields(this.buildFields, e);
       const effectivePrimary = this.primary ? this.supportedPrimary(this.primary) : this.primary;
       if (this.primary && effectivePrimary !== this.primary) {
         this.primary = effectivePrimary;
@@ -819,15 +904,7 @@ export class Engine extends EventTarget {
       }
       this.applySpecs();
     }
-    if (e.type === "round-start") {
-      this.pendingShots.length = 0;
-      this.resetEnding();
-      this.resetStairs();
-      this.resetMap();
-      this.roundStarted = false;
-      this.predicted = null;
-      this.reloadRequest = null;
-    }
+    if (e.type === "round-start") this.resetRound({ round: e.round });
     if (e.type === "round-end") {
       this.equipment.reset();
       this.beginEnding();
@@ -842,6 +919,7 @@ export class Engine extends EventTarget {
   exit() {
     const wasActive = this.active;
     this.active = false;
+    this.#record = new RoundRecord();
     this.mapId = null;
     this.mapVersion = null;
     this.resetEnding();
@@ -864,6 +942,7 @@ export class Engine extends EventTarget {
     clearInputState(this.input);
     this.nativeRoom?.dispose();
     this.nativeRoom = null;
+    this.recoverySlot = null;
     for (const id of this.remotes.keys()) removeRemote(this.remotes, id, this.sceneLayers);
     this.stream.reset();
     this.roster = null;

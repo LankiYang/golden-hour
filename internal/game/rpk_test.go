@@ -134,3 +134,61 @@ func TestAllWeaponKillEventsCarryAuthoritativeChallengeTraits(t *testing.T) {
 		})
 	}
 }
+
+func TestWeaponKillStreakAcrossResume(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		firstHuman    bool
+		substitute    string
+		elapsed       float64
+		wantMultikill bool
+	}{
+		{"substitute opened the streak", false, "rpk", 3, false},
+		{"substitute took over the same weapon", true, "rpk", 3, false},
+		{"substitute used a different weapon", true, "ar", 3, false},
+		{"substitute killed without a gun", true, "melee", 3, false},
+		{"no substitute kill at the time limit", true, "", 4, true},
+		{"no substitute kill after the time limit", true, "", 4 + Step, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, a, b, r := pair(t)
+			h.startRound(r)
+			live(h, r)
+			p, q := r.Players[a.ID], r.Players[b.ID]
+			start := h.Now
+			kills := 0
+			kill := func(weapon string, wantMulti bool) {
+				t.Helper()
+				q.Alive, q.HP = true, 100
+				h.killWithWeapon(r, q, p, false, weapon)
+				kills++
+				peer := p.Peer
+				if peer == nil {
+					peer = q.Peer
+				}
+				events := peer.(*testPeer).events
+				event := events[len(events)-1]
+				if event["type"] != "kill" || event["kills"] != kills || event["multikill"] != wantMulti {
+					t.Fatalf("kill %d (connected=%v): want multikill=%v, got %+v", kills, p.Peer != nil, wantMulti, event)
+				}
+			}
+			if tc.firstHuman {
+				kill("rpk", false)
+			}
+			h.Disconnect(a)
+			if tc.substitute != "" {
+				h.Now++
+				kill(tc.substitute, false)
+				if tc.firstHuman && tc.substitute == "rpk" {
+					h.Now++
+					kill("rpk", true)
+				}
+			}
+			historyJoin(t, h, Hello{Room: r.ID, Resume: p.Token})
+			h.Now = start + tc.elapsed
+			kill("rpk", tc.wantMultikill)
+			h.Now++
+			kill("rpk", true)
+		})
+	}
+}

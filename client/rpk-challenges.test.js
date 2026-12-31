@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyProfile } from "./progress-ledger.js";
+import * as ranks from "./rank-progress.js";
 import {
   DEFAULT_PRIMARY_WEAPON, FREE_BASE_WEAPONS, SOCIAL_LOCKED_WEAPONS,
   SOCIAL_ONLY_WEAPONS, TWO_STEP_WEAPONS, WEAPON_CATALOG, WEAPON_IDS,
@@ -8,9 +9,14 @@ import {
 import {
   installWeaponChallenges, isWeaponGrowthUnlocked, rankForXP, resolveWeaponGate,
   rpkCamoStatus, rpkChallengeCatalog, rpkAttachmentStatus,
-  sanitizeWeaponBuild, weaponAttachmentStatus, weaponChallengeCatalog,
+  sanitizeWeaponBuild, weaponAttachmentStatus, weaponCamoStatus, weaponCamoUnlocked, weaponChallengeCatalog,
   weaponMasteryTrack, weaponUnlockStatus, WEAPON_UNLOCKS, xpForRank,
 } from "./rpk-challenges.js";
+
+test("legacy rank exports use the shared progression curve", () => {
+  assert.equal(rankForXP, ranks.rankForXP);
+  assert.equal(xpForRank, ranks.xpForRank);
+});
 
 test("every non-factory attachment on every weapon has its own challenge", () => {
   const catalog = weaponChallengeCatalog();
@@ -132,6 +138,116 @@ test("RPK camo challenges retain combined progress requirements", () => {
   assert.equal(rpkCamoStatus(profile, "obsidian").done, false, "the player must unlock all weapon attachments first");
   profile.allAttachmentsUnlocked = true;
   assert.equal(rpkCamoStatus(profile, "obsidian").done, true);
+});
+
+const camoWeapons = ["rpk", "acr", "vector", "scar", "mk14"];
+
+test("camo status and Gunsmith preserve native fallbacks and only read the profile for challenges", t => {
+  const profile = emptyProfile();
+  let reads = 0;
+  for (const key of ["GHWeaponChallenges", "GHRPKChallenges"]) {
+    const previous = globalThis[key];
+    t.after(() => {
+      if (previous === undefined) delete globalThis[key];
+      else globalThis[key] = previous;
+    });
+  }
+  const api = installWeaponChallenges({
+    runtime: { ctx: { hud: { menus: {} } } },
+    progression: {},
+    bridge: {
+      readProfile() { reads++; return profile; },
+      readLoadout: () => ({ primary: "ar", builds: {} }),
+    },
+  });
+  const ids = Object.keys(weaponChallengeCatalog().camos);
+  reads = 0;
+  for (const weapon of ["ar", "smg", "shotgun", "pistol", "m200", "unknown"]) {
+    for (const id of ["factory", ...ids, "unknown"]) {
+      assert.equal(weaponCamoStatus(profile, weapon, id), null);
+      assert.equal(api.camo(weapon, id), null);
+    }
+  }
+  for (const weapon of camoWeapons) {
+    const factory = { done: true, t: 1, text: "原厂涂装" };
+    assert.deepEqual(weaponCamoStatus(null, weapon, "factory"), factory);
+    assert.deepEqual(api.camo(weapon, "factory"), factory);
+    assert.equal(weaponCamoStatus(profile, weapon, "unknown"), null);
+    assert.equal(api.camo(weapon, "unknown"), null);
+  }
+  assert.equal(reads, 0);
+  for (const weapon of camoWeapons) {
+    profile.weapons[weapon].kills = 3;
+    for (const id of ids) {
+      const status = weaponCamoStatus(profile, weapon, id);
+      assert.deepEqual(api.camo(weapon, id), status);
+      if (weapon === "rpk") assert.deepEqual(rpkCamoStatus(profile, id), status);
+    }
+    assert.deepEqual(api.camo(weapon, "dune"), { done: false, t: .6, text: "3/5 击杀" });
+  }
+});
+
+test("each camo checks all thresholds on the selected weapon", () => {
+  for (const weapon of camoWeapons) {
+    for (const [id, need] of Object.entries(weaponChallengeCatalog().camos)) {
+      if (id === "obsidian") continue;
+      const profile = emptyProfile();
+      const stats = Object.assign(profile.weapons[weapon], need);
+      assert.equal(weaponCamoStatus(profile, weapon, id).done, true, `${weapon} ${id}`);
+      for (const key of Object.keys(need)) {
+        stats[key]--;
+        assert.equal(weaponCamoStatus(profile, weapon, id).done, false, `${weapon} ${id} ${key}`);
+        stats[key]++;
+      }
+    }
+  }
+});
+
+test("obsidian requires gold, all attachments, 160 kills and five account wins", () => {
+  for (const weapon of camoWeapons) {
+    const profile = emptyProfile();
+    const stats = Object.assign(profile.weapons[weapon], { kills: 160, headshots: 25, adsKills: 30, wins: 5 });
+    const check = () => weaponCamoStatus(profile, weapon, "obsidian");
+    profile.wins = 5;
+    profile.allAttachmentsUnlocked = true;
+    assert.equal(check().done, weapon === "rpk", "only RPK has the veteran attachment entitlement");
+    profile.allAttachmentsUnlocked = false;
+    assert.equal(check().done, false);
+    profile.unlockedAttachments[weapon] = Object.keys(weaponChallengeCatalog().attachments[weapon]);
+    assert.equal(check().done, true);
+    stats.kills--;
+    assert.equal(check().done, false);
+    stats.kills++;
+    stats.headshots--;
+    assert.match(check().text, /先解锁黄金迷彩/);
+    assert.equal(check().done, false);
+    stats.headshots++;
+    profile.wins--;
+    assert.equal(check().done, false);
+    assert.equal(check().t, .95);
+    assert.match(check().text, /4\/5 胜利对局/);
+  }
+});
+
+test("combat camo checks match visible progress and skip attachments below the kill threshold", () => {
+  const profile = emptyProfile();
+  const ids = ["factory", ...Object.keys(weaponChallengeCatalog().camos), "unknown"];
+  for (const count of [0, 5, 24, 45, 120, 159, 160, 300]) {
+    profile.wins = count >= 160 ? 5 : 0;
+    for (const weapon of WEAPON_IDS) {
+      const stats = profile.weapons[weapon];
+      for (const key of Object.keys(stats)) stats[key] = count;
+      for (const id of ids) {
+        const expected = weaponCamoStatus(profile, weapon, id)?.done ?? null;
+        assert.equal(weaponCamoUnlocked(profile, weapon, id), expected, `${weapon} ${id} at ${count}`);
+      }
+    }
+  }
+  const partial = {
+    weapons: { rpk: { kills: 159 } },
+    get unlockedAttachments() { assert.fail("unnecessary attachment read"); },
+  };
+  assert.equal(weaponCamoUnlocked(partial, "rpk", "obsidian"), false);
 });
 
 test("gunsmith UI renders Chinese lock status, progress bar, and pushes in-match unlock toasts", () => {

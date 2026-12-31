@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -35,12 +34,8 @@ func (tr moderationSourceTransport) RoundTrip(req *http.Request) (*http.Response
 }
 
 func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
+	listeners := reserveTestListeners(t)
+	addr := listeners.tcp.Addr().String()
 	origin := "https://" + addr
 	cert, hash, _, err := certutil.Load("", "", t.TempDir())
 	if err != nil {
@@ -57,12 +52,12 @@ func TestRealThreeTransportDualBanAndUnban(t *testing.T) {
 	if err := hub.LoadBans(path); err != nil {
 		t.Fatal(err)
 	}
-	s := bundledServer(t, hub, Config{Addr: addr, PublicURL: origin, CertHash: hash, Dev: true,
+	s := bundledServer(t, hub, Config{Addr: addr, RTCAddr: "127.0.0.1:0", PublicURL: origin, CertHash: hash, Dev: true,
 		TLS:        &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
 		AdminToken: "local-test", Origins: []string{origin}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- s.Run(ctx) }()
+	go func() { done <- listeners.run(ctx, s) }()
 	defer func() {
 		cancel()
 		select {

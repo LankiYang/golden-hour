@@ -34,3 +34,22 @@ export function smoothCorrection(before, next, previousPosition, error) {
   previousPosition.z -= dz;
   return true;
 }
+
+// Only new prediction steps contribute. Replaying pending inputs on a
+// snapshot would count the same tread twice. Interpolate over the same
+// endpoints as the player's feet, including frames with zero or many ticks.
+export function resetStairRise(state) {
+  state.stairRise = state.previousStairRise = state.renderedStairRise = 0;
+}
+
+export function recordStairRise(state, height) {
+  state.previousStairRise = state.stairRise;
+  state.stairRise += height || 0;
+}
+
+export function consumeStairRise(state, alpha) {
+  const rise = state.previousStairRise + (state.stairRise - state.previousStairRise) * alpha;
+  const delta = rise - state.renderedStairRise;
+  state.renderedStairRise = rise;
+  return delta;
+}

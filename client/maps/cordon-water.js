@@ -1,5 +1,5 @@
 // Reflect only the active world pass. The view model and HUD live in separate scenes.
-export function createWetGround(THREE, root, gfx) {
+export function createWetGround(THREE, root, gfx, policy) {
   const surfaces = [],
     hidden = [];
   root.traverse((node) => {
@@ -10,8 +10,12 @@ export function createWetGround(THREE, root, gfx) {
   if (!surfaces.length) return;
   hidden.push(...surfaces);
   const mirror = new THREE.PerspectiveCamera();
-  const target = new THREE.WebGLRenderTarget(512, 288);
-  target.texture.name = 'cordon-planar';
+  // The native host gates preRender with q.refl. Standalone surfaces expose
+  // the same preset by name, but call preRender directly on every frame.
+  const enabled = () => gfx.q?.refl != null ? gfx.q.refl > 0 :
+    gfx.quality === 'ultra' || (gfx.quality === 'high' && !policy?.mobile);
+  let target, next = 0;
+  const reflection = { value: null };
   const vp = new THREE.Matrix4(),
     direction = new THREE.Vector3();
   const plane = new THREE.Plane(),
@@ -26,7 +30,7 @@ export function createWetGround(THREE, root, gfx) {
     mat.onBeforeCompile = (shader, renderer) => {
       compile.call(mat, shader, renderer);
       Object.assign(shader.uniforms, {
-        rainMirror: { value: target.texture },
+        rainMirror: reflection,
         rainVP: { value: vp },
         rainStrength: power,
         rainTime: time,
@@ -64,13 +68,25 @@ export function createWetGround(THREE, root, gfx) {
         );
     };
   }
-  let next = 0;
+  function release() {
+    power.value = next = 0;
+    reflection.value = null;
+    target?.dispose();
+    target = null;
+  }
   return {
+    get active() { return enabled(); },
     render() {
+      if (!enabled()) return;
       const { camera, renderer, scene } = gfx;
       const now = performance.now() / 1000;
       time.value = now;
       if (now < next || camera.position.y <= 0.02) return;
+      if (!target) {
+        target = new THREE.WebGLRenderTarget(512, 288);
+        target.texture.name = 'cordon-planar';
+        reflection.value = target.texture;
+      }
       next = now + 1 / 20;
       camera.updateMatrixWorld();
       mirror.position.copy(camera.position);
@@ -119,10 +135,8 @@ export function createWetGround(THREE, root, gfx) {
       }
     },
     quality() {
-      if (!gfx.q?.refl) power.value = 0;
+      if (!enabled()) release();
     },
-    dispose() {
-      target.dispose();
-    },
+    dispose: release,
   };
 }

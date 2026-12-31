@@ -78,6 +78,7 @@ function suspend(training) {
 }
 
 export const hotelScene = {
+  sharedActorLayer: true,
   trainingMap: { id: 'hotel', clientScene: 'hotel', name: '暮色酒店' },
   preload(boot, base, options) {
     if (options.has("bake") || options.has("procedural-hotel")) return false;

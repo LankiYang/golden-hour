@@ -1,3 +1,5 @@
+import { mapProfile } from './map-profiles.js';
+
 // Read the same versioned manifest in a room, offline training or a bare viewer.
 const base = new URL('../../assets/maps/', import.meta.url);
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -42,7 +44,8 @@ export async function readMapManifest(registry, { id, version }, signal, fetcher
 // Consistent entry shot for free camera and pre-match. The training worker
 // already carries spawn data, while the viewer can skip the collision file.
 export function mapCamera(map, spawns) {
-  if (map.id === 'favela') return [-43.146, 5.886, 38.575, -.5352285652578589, -.088414353887435, 64.845];
+  const camera = mapProfile(map.id, map.version).entryCamera;
+  if (camera) return camera.slice();
   if (!spawns?.length) return null;
   const { pos, yaw = 0 } = spawns[0];
   // gameplay.json stores arrays. PublicMap sends a Go Vec in the worker.

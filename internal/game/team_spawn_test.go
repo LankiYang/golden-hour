@@ -54,6 +54,28 @@ func TestTeamRespawnAvoidsEnemySightAndOccupiedCover(t *testing.T) {
 	choose(exposed)
 }
 
+func TestTeamOpeningPrefersLanesButRetainsCoveredReserves(t *testing.T) {
+	preferred := Spawn{Pos: Vec{X: 3}}
+	reserve := Spawn{Pos: Vec{X: 15}, Role: "reserve"}
+	m := MapDefinition{World: floorWorld(), Spawns: []Spawn{preferred, reserve}}
+	p := &Player{ID: 1}
+	mate := &Player{ID: 2, Alive: true, Motion: Motion{Pos: Vec{X: 1}}}
+	r := &Room{Map: &m, Phase: "countdown", Mode: TeamDeathmatch{}, Players: map[uint32]*Player{1: p, 2: mate}}
+	h := &Hub{}
+	choose := func(want Spawn) {
+		t.Helper()
+		if got, ok := r.Mode.ChooseSpawn(h, r, p); !ok || got != want {
+			t.Fatalf("got %v, %v, want %v", got, ok, want)
+		}
+	}
+	choose(preferred)
+	mate.Motion.Pos = preferred.Pos
+	choose(reserve)
+	mate.Motion.Pos = Vec{X: 1}
+	r.Phase = "live"
+	choose(reserve)
+}
+
 func TestTeamSpawnWaitsForFreeHomePoint(t *testing.T) {
 	h := &Hub{Now: 10}
 	peer := &testPeer{}

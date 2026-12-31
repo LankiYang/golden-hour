@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { PaneCollisions } from './glass-state.js';
+import { World } from './simulation.js';
 import { createStandaloneGlass } from './standalone-glass.js';
 
 const room = (round, revision = 0, panes = []) => ({ type: 'room', room: 'solo', round, glass: { revision, panes } });
@@ -58,4 +60,37 @@ test('maps with no panes allocate no scene resources', () => {
   view.event(room(1));
   view.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('real terminal and bus windows open their collision at the rendered pane on confirmed shatter', () => {
+  for (const map of ['terminal/4', 'nuketown/3']) {
+    const data = JSON.parse(readFileSync(new URL(`../assets/maps/${map}/world.json`, import.meta.url)));
+    const scene = new THREE.Scene();
+    const view = createStandaloneGlass({ THREE, scene, defs: data.glass });
+    const panes = new PaneCollisions(data.glass);
+    const world = new World([...data.colliders, ...panes.boxes], data.bounds, data.requireSupport);
+    // Pane zero is the bus windscreen in Nuketown. Probe with the sliding
+    // height (0.95 m) to fit between its sill and roof, not through either.
+    const mesh = scene.children[0], vertices = mesh.geometry.attributes.position;
+    const x = (vertices.getX(0) + vertices.getX(2)) / 2;
+    const z = (vertices.getZ(0) + vertices.getZ(2)) / 2;
+    const blocker = () => world.blockerAt(x, vertices.getY(0) + .01, z, .95);
+    const holes = () => mesh.material.alphaMap.image.data.filter(v => !v).length;
+    function deliver(e) { panes.receive(e); view.event(e); }
+    const { nx, ny } = data.glass[0];
+    const mask = Buffer.alloc(Math.ceil(nx * ny / 8));
+    mask[0] = 1;
+    deliver(room(4, 1, [{ id: 0, broken: false, mask: mask.toString('base64') }]));
+    assert.equal(holes(), 1);
+    assert.equal(blocker(), panes.boxes[0]);
+    const hit = { type: 'glass', round: 4, revision: 2, pane: { id: 0, broken: true } };
+    deliver(hit);
+    assert.equal(holes(), nx * ny);
+    assert.equal(blocker(), null);
+    deliver({ type: 'round-start', round: 5 });
+    deliver(hit);
+    assert.equal(holes(), 0);
+    assert.equal(blocker(), panes.boxes[0]);
+    view.dispose();
+  }
 });
