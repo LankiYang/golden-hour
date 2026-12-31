@@ -8,6 +8,7 @@
     "export-map": "node tools/export-map.mjs",
     "export-bots": "node tools/export-bot-profiles.mjs",
     "bake-startup": "node tools/bake-startup.mjs",
+    "bake-weapon-icons": "node tools/bake-weapon-icons.mjs",
     "bake-source-maps": "node tools/bake-source-maps.mjs",
     "bake-map": "node tools/bake-map.mjs",
     "bake-shipment": "node tools/bake-shipment.mjs",

@@ -1,11 +1,10 @@
+import { classicTraining } from './training-modes.js';
 import { nativeScene, mapSceneAdapter } from './content-adapters.js';
 import { loadTrainingMap } from './maps/training-catalog.js';
 import { prepareTeamHud } from './modes/teams.js';
 import { disposeAdapter, queueSceneMount } from './room-scene.js';
 
-// Only this explicit playlist may hand simulation back to the original loop.
-// A failed standard deployment must never silently change the rules.
-export const classicTraining = Object.freeze({ id:'classic', name:'经典训练' });
+export { classicTraining };
 
 export async function prepareClassicTraining({ engine, map, loading, signal }) {
   const adapter = mapSceneAdapter(map.clientScene);

@@ -1,15 +1,19 @@
 // Local QA only. Use the loopback qa-local server and run this file once
 // normally (engine host, default guest) and once with --reverse.
+// --engine uses the independent home opposite an explicit legacy client.
+// --engine --reverse puts the late guest on the independent home.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { configureGraphics, readRoomDiagnostics, startRoom, waitForMenu } from './browser.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(!args.length || args.length === 1 && args[0] === '--reverse');
+assert.ok(new Set(args).size === args.length && args.every(arg => ['--reverse', '--engine'].includes(arg)));
 const reverse = args.includes('--reverse');
+const mixed = args.includes('--engine');
 const base = 'http://127.0.0.1:18095';
-const out = '.local/w17/waiting-' + (reverse ? 'engine-guest-' : 'engine-host-') + Date.now();
-const report = { started: new Date(), reverse, checks: [], blocked: [], errors: [] };
+const out = (mixed ? '.local/integration/waiting-' : '.local/w17/waiting-') +
+  (reverse ? 'engine-guest-' : 'engine-host-') + Date.now();
+const report = { started: new Date(), mixed, reverse, checks: [], blocked: [], errors: [] };
 const save = () => writeFile(out + '/report.json', JSON.stringify(report, null, 2) + '\n');
 const pages = [];
 const both = fn => Promise.all(pages.map(fn));
@@ -22,7 +26,7 @@ async function check(name, data) {
   console.log(name);
 }
 
-function setup({ engine, guest, label }) {
+function setup({ engine, independent, guest, label }) {
   if (location.origin !== 'http://127.0.0.1:18095') return;
   Object.defineProperty(document, 'referrer', { get: () => 'https://www.bilibili.com/toy/golden-hour/index.html' });
   const cloud = {};
@@ -64,17 +68,34 @@ function setup({ engine, guest, label }) {
     if (bad) qa.unexpected.push({ source, view });
   }
   const qa = window.qa = {
-    engine, guest, visible, guard: guest, events: [], unexpected: [], links: [], welcomes: [], ready: [], reports: [],
+    engine, independent, guest, visible, guard: guest, events: [], unexpected: [], links: [], welcomes: [], ready: [], reports: [],
     stats: () => document.querySelector('#online-room').matchStats?.(),
+    page: () => qa.hud.menus.page,
+    career() {
+      const { matches, wins, xp } = qa.profile();
+      return { matches, wins, xp };
+    },
+    // This fixture starts empty and never imports a guest save. Observe the
+    // actual growth writes independently of the on-screen profile.
+    cloud() {
+      const totals = { matches: 0, wins: 0, xp: 0 };
+      for (const [key, value] of Object.entries(cloud)) {
+        if (!key.startsWith('gh_growth_v1_')) continue;
+        const { p } = JSON.parse(value);
+        for (const field of Object.keys(totals)) totals[field] += p[field];
+      }
+      return totals;
+    },
     sample() {
       const stats = qa.stats();
+      const career = qa.career();
       return {
-        engine, guest, id: qa.net?.id, generation: qa.net?.generation, transport: qa.net?.metrics.transport,
+        engine, independent, guest, id: qa.net?.id, generation: qa.net?.generation, transport: qa.net?.metrics.transport,
         room: qa.room?.room, host: qa.room?.host, roster: qa.roster, snapshot: qa.frame,
         remainsConnected: !!qa.net?.writer, links: qa.links, welcomes: qa.welcomes, ready: qa.ready,
-        reports: qa.reports, matches: GHProgress.readProfile().matches - qa.before,
-        page: GH.debug.ctx.hud.menus.page, stage: engine ? stats?.stage : GH.G.state,
-        phase: engine ? stats?.phase : GH.debug.match.state, result: visible('#pg-end'),
+        reports: qa.reports, matches: career.matches - qa.before, career, cloud: qa.cloud(),
+        page: qa.page(), stage: engine ? stats?.stage : qa.legacy.G.state,
+        phase: engine ? stats?.phase : qa.legacy.debug.match.state, result: visible('#pg-end'),
         roomResult: visible('#online-result'), loading: visible('#match-loading'),
         waiting: visible('#online-roster') && !document.querySelector('#online-room').hidden,
         heading: document.querySelector('#online-phase').textContent,
@@ -108,7 +129,7 @@ function setup({ engine, guest, label }) {
         if (previousHumans === 1 && qa.roster.humans.length > 1) qa.captureRank?.('guest-arrived');
       }
       if (['round-start', 'round-end', 'error'].includes(e.type))
-        qa.events.push({ type: e.type, round: e.round, message: e.message });
+        qa.events.push({ type: e.type, round: e.round, message: e.message, winner: e.winner });
       if (qa.guard && guest && ('completedShots' in e || 'shotStats' in e))
         qa.unexpected.push({ source: e.type, priorStats: true });
     });
@@ -133,27 +154,64 @@ function setup({ engine, guest, label }) {
 
 async function open(guest) {
   const engine = guest === reverse;
-  const url = base + (engine ? '/?online=engine' : '/');
+  const independent = mixed && engine;
+  const url = base + (mixed ? (engine ? '/?runtime=engine' : '/?runtime=legacy') : (engine ? '/?online=engine' : '/'));
   const page = await browser.newPage({ viewport: { width: 1120, height: 630 }, serviceWorkers: 'block' });
   pages.push(page);
-  await page.context().route('**/*', route => {
-    const origin = new URL(route.request().url()).origin;
-    if (origin === base) return route.continue();
-    report.blocked.push(origin);
-    return route.abort();
+  await page.context().route('**/*', async route => {
+    const { origin, pathname } = new URL(route.request().url());
+    const path = decodeURIComponent(pathname);
+    if (origin !== base || (independent && /\/(?:dist\/game|client\/bootstrap)\.js$/i.test(path))) {
+      report.blocked.push(origin !== base ? origin : path);
+      return route.abort();
+    }
+    if (independent && path.endsWith('/client/boot-engine.js')) {
+      // Keep the returned runtime in the isolated test page. This lets the
+      // same end callback and real progress bridge drive both sets of checks.
+      const response = await route.fetch({ maxRedirects: 0 });
+      const source = await response.text();
+      const body = source.replace('await bootEngine();', 'window.qa.runtime = await bootEngine();');
+      if (!response.ok() || body === source) {
+        report.errors.push('Unable to observe bootEngine');
+        return route.abort();
+      }
+      return route.fulfill({ response, body });
+    }
+    return route.continue();
   });
   page.on('pageerror', e => report.errors.push(String(e)));
   page.on('console', msg => {
     if (/WebGL: INVALID|THREE\.WebGLProgram: Shader Error/.test(msg.text())) report.errors.push(msg.text().slice(0, 400));
   });
   await page.addInitScript(configureGraphics);
-  await page.addInitScript(setup, { engine, guest, label: guest ? 'Y' : 'X' });
+  await page.addInitScript(setup, { engine, independent, guest, label: guest ? 'Y' : 'X' });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await waitForMenu(page);
+  if (independent) {
+    await wait(page, () => {
+      if (document.querySelector('#startup-error')?.hidden === false) throw Error('Engine startup failed');
+      if (window.firstMenuReady === false) throw Error('Unfinished first menu');
+      if (typeof window.GH !== 'undefined' || typeof window.GHProgress !== 'undefined')
+        throw Error('Legacy runtime or save bridge exposed in independent client');
+      return window.firstMenuReady && qa.runtime?.independent && qa.runtime.menus.page === 'main' &&
+        document.querySelector('#online-map') != null;
+    }, null, 90000);
+    await page.evaluate(() => {
+      qa.hud = qa.runtime.ctx.hud;
+      qa.profile = () => qa.runtime.progressBridge.readProfile();
+    });
+  } else {
+    await waitForMenu(page);
+    await page.evaluate(() => {
+      qa.legacy = window.GH;
+      qa.hud = qa.legacy.debug.ctx.hud;
+      qa.profile = () => window.GHProgress.readProfile();
+    });
+  }
+  if (mixed) assert.equal(await page.evaluate(() => document.documentElement.dataset.runtime), independent ? 'engine' : 'legacy');
   assert.equal(page.url(), url);
   assert.equal(await page.evaluate(() => typeof document.querySelector('#online-room').matchStats === 'function'), engine);
   await page.evaluate(() => {
-    const { hud } = GH.debug.ctx;
+    const { hud } = qa;
     if (qa.guest) {
       const observer = new MutationObserver(() => {
         if (!qa.guard || qa.unexpected.length >= 5) return;
@@ -202,15 +260,17 @@ async function open(guest) {
     const end = target[key];
     target[key] = function(outcome, match, award) {
       qa.award = structuredClone(award);
-      qa.reports.push({ round: qa.room?.round, outcome, scores: match.scores.slice(), awarded: !!award });
+      const seat = qa.room?.players.find(p => p.id === qa.net.id);
+      qa.reports.push({ round: qa.room?.round, outcome, scores: match.scores.slice(), awarded: !!award,
+        id: seat?.id, team: seat?.team, kills: seat?.kills, gained: award?.gained });
       const result = end.apply(this, arguments);
       qa.captureRank?.('result-shown');
       return result;
     };
   });
   await page.locator('#pg-main [data-act=online]').first().click();
-  await wait(page, () => GH.debug.ctx.hud.menus.page === 'online' && !document.querySelector('#online-create').disabled);
-  await page.evaluate(() => { qa.before = GHProgress.readProfile().matches; });
+  await wait(page, () => qa.page() === 'online' && !document.querySelector('#online-create').disabled);
+  await page.evaluate(() => { qa.before = qa.profile().matches; });
   return page;
 }
 
@@ -218,8 +278,8 @@ const live = (page, round) => wait(page, round => {
   const stats = qa.stats();
   return qa.room?.round === round && qa.room.phase === 'live' && qa.frame?.phase === 'live' &&
     (qa.engine ? stats?.stage === 'playing' && stats.phase === 'live' && stats.round === round :
-      GH.G.state === 'playing' && GH.debug.match.state === 'live') &&
-    document.querySelector('#match-loading').hidden && GH.debug.ctx.hud.menus.page !== 'end' && !qa.visible('#pg-end');
+      qa.legacy.G.state === 'playing' && qa.legacy.debug.match.state === 'live') &&
+    document.querySelector('#match-loading').hidden && qa.page() !== 'end' && !qa.visible('#pg-end');
 }, round, 90000);
 
 async function finish(round) {
@@ -229,9 +289,10 @@ async function finish(round) {
   });
   assert.equal(response.status, 200, await response.text());
   await both(p => wait(p, round => qa.room?.round === round && qa.room.phase === 'over' && qa.frame?.phase === 'over' &&
-    GH.debug.ctx.hud.menus.page === 'end' && qa.visible('#pg-end') && qa.visible('#pg-end .e-btns') &&
+    qa.page() === 'end' && qa.visible('#pg-end') && qa.visible('#pg-end .e-btns') &&
     (!qa.engine || document.querySelector('#pg-end').getAttribute('aria-busy') === 'false') &&
     document.querySelector('#match-loading').hidden, round));
+  if (mixed) await both(p => wait(p, () => qa.cloud().matches === qa.career().matches));
 }
 
 function verifyHistory(s, starts, ends) {
@@ -251,6 +312,25 @@ function verifyHistory(s, starts, ends) {
   for (const result of s.reports) {
     assert.ok(result.awarded);
     assert.deepEqual(result.scores, [40, 0]);
+  }
+  if (mixed) {
+    assert.equal(s.independent, s.guest === reverse);
+    const expected = { matches: ends.length, wins: 0, xp: 0 };
+    for (const result of s.reports) {
+      const end = s.events.find(e => e.type === 'round-end' && e.round === result.round);
+      assert.equal(end.winner, 0);
+      assert.equal(result.id, s.id);
+      assert.ok([0, 1].includes(result.team));
+      const won = end.winner === result.team;
+      // Both sockets stay connected. No substitute can score for a player.
+      const gained = result.kills * 100 + (won ? 600 : 250);
+      assert.equal(result.outcome, won ? 0 : 1);
+      assert.equal(result.gained, gained);
+      expected.xp += gained;
+      if (won) expected.wins++;
+    }
+    assert.deepEqual(s.career, expected, 'Unexpected local settlement for seat ' + s.id);
+    assert.deepEqual(s.cloud, expected, 'Unexpected simulated cloud settlement for seat ' + s.id);
   }
 }
 
@@ -290,7 +370,7 @@ async function joinWaiting(host, guest) {
   await photo(guest, 'public-listing');
   await button.click();
   await wait(guest, room => qa.room?.room === room && qa.frame && document.querySelector('#match-loading').hidden &&
-    GH.debug.ctx.hud.menus.page === 'online' && qa.visible('#online-roster'), report.room, 90000);
+    qa.page() === 'online' && qa.visible('#online-roster'), report.room, 90000);
   const guestID = report.guest = await guest.evaluate(() => qa.net.id);
   assert.notEqual(guestID, report.host);
   await wait(host, id => qa.roster.humans.includes(id) && qa.frame.humans.includes(id), guestID);
@@ -330,7 +410,7 @@ async function joinWaiting(host, guest) {
   assert.ok(newcomer.waiting && !newcomer.roomResult && !newcomer.result && !newcomer.next && !newcomer.resume);
   // A roster refresh and the provisional arrival of another player must
   // not restart the original host's rank animation or reset its progress.
-  original.reward = await host.evaluate(() => ({ ...qa.award, xp: GHProgress.readProfile().xp, ...qa.readRank() }));
+  original.reward = await host.evaluate(() => ({ ...qa.award, xp: qa.profile().xp, ...qa.readRank() }));
   await both((p, i) => photo(p, i ? 'guest-waiting' : 'host-report'));
   report.reward = original.reward;
   const { after, gained, xp, rank, into, bar, fraction, displayedGain } = original.reward;
@@ -345,7 +425,7 @@ async function joinWaiting(host, guest) {
 
 async function nextRound(host, guest) {
   await host.locator('#pg-end [data-act=again]').click();
-  await wait(host, () => GH.debug.ctx.hud.menus.page === 'online' &&
+  await wait(host, () => qa.page() === 'online' &&
     qa.visible('#online-result') && qa.visible('#online-next') && !document.querySelector('#online-next').disabled);
   assert.equal(await host.locator('#online-next b').textContent(), '再来一局');
   assert.deepEqual(await host.locator('#online-teams .th em').allTextContents(), ['40', '0']);
@@ -368,8 +448,15 @@ async function nextRound(host, guest) {
   await photo(guest, 'guest-first-report');
   for (const p of [guest, host]) {
     await p.locator('#pg-end [data-act=tomenu]').click();
-    await wait(p, () => GH.debug.ctx.hud.menus.page === 'main' && !qa.net.writer &&
+    await wait(p, () => qa.page() === 'main' && !qa.net.writer &&
       !document.body.classList.contains('online-session') && !document.querySelector('#training-layer'));
+    if (mixed) {
+      const expected = completed[p === guest ? 1 : 0];
+      const home = await p.evaluate(() => ({ career: qa.career(), cloud: qa.cloud(), count: qa.reports.length }));
+      assert.deepEqual(home, { career: expected.career, cloud: expected.cloud, count: expected.reports.length });
+      if (expected.independent) assert.deepEqual(await p.evaluate(() => [typeof window.GH, typeof window.GHProgress]),
+        ['undefined', 'undefined']);
+    }
   }
   await check('Guest received only the second match settlement and both players returned home', completed);
 }
@@ -397,7 +484,12 @@ try {
 } catch (error) {
   report.failure = error.stack;
   report.diagnostics = await both(async (p, i) => {
-    const room = await readRoomDiagnostics(p);
+    const room = mixed && (!!i === reverse) ? await p.evaluate(() => ({
+      page: window.qa?.runtime?.menus?.page, status: document.querySelector('#online-status')?.textContent,
+      online: document.querySelector('#online-error:not([hidden])')?.textContent,
+      loading: document.querySelector('#match-loading:not([hidden]) [role="status"]')?.textContent,
+      network: window.qa?.runtime?.network,
+    })).catch(String) : await readRoomDiagnostics(p);
     const client = await p.evaluate(() => qa.sample()).catch(String);
     await photo(p, 'failure-' + i).catch(() => {});
     return { room, client };

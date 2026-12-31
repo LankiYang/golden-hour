@@ -14,7 +14,7 @@ const coop = {
 };
 const catalog = { maps: [team, coop], defaultMap: team.id };
 
-function fixture(t, loadCatalog = async () => catalog) {
+function fixture(t, loadCatalog = async () => catalog, fallbackMap = { id: "native", name: "本地" }) {
   const previous = globalThis.document;
   t.after(() => {
     if (previous === undefined) delete globalThis.document;
@@ -50,7 +50,7 @@ function fixture(t, loadCatalog = async () => catalog) {
     },
   };
   const picker = createTrainingPicker({
-    router: createMenuRouter(menus), fallbackMap: { id: "native", name: "本地" }, loadCatalog,
+    router: createMenuRouter(menus), fallbackMap, loadCatalog,
     getDifficulty: () => difficulty, difficultyLabel: id => id,
     onBack: () => menus.go("main"), onStart: selection => starts.push(selection),
   });
@@ -131,4 +131,23 @@ test("catalog failure offers classic only, retries on reopen and never steals fo
   assert.equal(document.activeElement.dataset.map, team.id);
   picker.start();
   assert.equal(starts[1].mode, teamTraining.modes[0]);
+});
+
+test("a shell with no embedded world retries a failed catalog without offering a phantom map", async t => {
+  let attempts = 0;
+  const { picker, menus, node, starts } = fixture(t, async () => {
+    if (!attempts++) throw Error("offline");
+    return catalog;
+  }, null);
+  await picker.open();
+  assert.equal(node("start").disabled, true);
+  assert.match(node("status").textContent, /重试/);
+  assert.equal(node("map").children.length, 0);
+  picker.start();
+  assert.equal(starts.length, 0);
+  menus.back();
+  await picker.open();
+  assert.equal(node("start").disabled, false);
+  picker.start();
+  assert.equal(starts[0].map.id, team.id);
 });

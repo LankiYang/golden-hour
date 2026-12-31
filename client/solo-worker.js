@@ -2,10 +2,10 @@
 // remote identity, persistence or shared rooms exist in this worker.
 import '../assets/training/wasm_exec.js';
 
-import { loadSoloFiles, unpack } from './solo-map.js';
+import { loadSoloFiles, fetchSoloResource, unpack } from './solo-map.js';
 import { createSoloClock } from './solo-clock.js';
 
-const fail = error => postMessage({ type: 'failed', message: error.message });
+const fail = error => postMessage({ type: 'failed', message: error.message, retryable: error.retryable === true });
 
 async function boot() {
   const params = new URL(import.meta.url).searchParams;
@@ -13,7 +13,7 @@ async function boot() {
   self.soloVersion = params.get('version');
   const go = new self.Go();
   const [{instance}, files] = await Promise.all([
-    fetch(new URL('../assets/training/solo.bin', import.meta.url))
+    fetchSoloResource(new URL('../assets/training/solo.bin', import.meta.url))
       .then(unpack).then(response => response.arrayBuffer())
       .then(bytes => WebAssembly.instantiate(bytes, go.importObject)),
     loadSoloFiles(self.soloMap, self.soloVersion),

@@ -686,6 +686,72 @@ test('training requires a registered presentation and a mode supported by the ac
   assert.equal(worker.messages.length, 0);
 });
 
+test('classic refuses an old training binary without starting a normal TDM in its place', async t => {
+  const current = workerHarness(t);
+  const arena = { ...map, training: { ...teamTraining, classic: true } };
+  const opening = createStandaloneMatch({ map: arena, modeId: 'classic' });
+  const worker = current();
+  worker.emit({ type: 'ready', map: { ...map, mapId: map.id }, catalog: tdmCatalog });
+  await assert.rejects(opening, /经典训练不可用/);
+  assert.equal(worker.stops, 1);
+  assert.equal(worker.messages.length, 0);
+});
+
+for (const id of ['hotel', 'nuketown', 'shipment', 'terminal', 'sublevel-07']) {
+  test('classic WASM pairs the dive and K9 states with their actual snapshot on ' + id, async t => {
+    const registry = JSON.parse(await read('maps/catalog.json'));
+    const { profiles } = JSON.parse(await read('training/catalog.json'));
+    const menu = await loadTrainingCatalog(url => url.pathname.endsWith('/maps/catalog.json')
+      ? Response.json({ ...registry, training: { team: profiles.team, standard: profiles.standard } }) : fetchLocal(url));
+    const arena = menu.maps.find(map => map.id === id);
+    const { match, events, worker, state, advance, render } = await simulation(t, { arena, modeId: 'classic' });
+    const joining = match.start();
+    assert.equal(worker.messages[0].value.classic, true);
+    assert.equal(worker.messages[0].value.modeId, 'tdm');
+    advance(196);
+    await joining;
+    assert.equal(state.phase, 'live');
+    assert.equal(state.classic.tick, state.tick);
+    assert.equal(state.classic.stance, 'stand');
+    assert.equal(state.players.length, 9);
+    advance(1, { dive: true, k9: true });
+    advance(5);
+    assert.ok(events.some(e => e.type === 'k9' && e.action === 'charging'));
+    assert.equal(state.classic.stance, 'prone');
+    advance(1, { dive: true });
+    advance(6);
+    assert.equal(state.classic.stance, 'stand');
+    assert.equal(state.me.eyeY, state.me.y + 1.62);
+    // Aim into the arena. The hotel has an open ledge at some spawns.
+    match.update(0, { yaw: Math.atan2(state.me.x, state.me.z) });
+    render(240, { dive: true, forward: 1 });
+    advance(5);
+    assert.equal(state.classic.stance, 'dive');
+    assert.equal(state.me.eyeY, state.me.y + .5);
+    const frozen = state.classic;
+    match.setPaused(true);
+    advance(80, { dive: true });
+    assert.equal(state.classic, frozen);
+    match.setPaused(false);
+    if (id !== 'hotel') return;
+    advance(4700, {}, 4);
+    assert.ok(state.classic.k9Charge > .95 && state.classic.k9Charge < 1);
+    advance(100, {}, 4);
+    assert.ok(events.some(e => e.type === 'k9' && e.action === 'ready'));
+    assert.equal(state.classic.k9Charge, 1);
+    for (let i = 0; !state.me.alive && i < 240; i++) advance(1);
+    advance(1, { k9: true });
+    advance(3);
+    const dog = state.classic.k9.find(d => d.owner === state.me.id);
+    assert.ok(dog && dog.hp > 0 && dog.battery > 0 && Number.isFinite(dog.yaw));
+    assert.equal(state.classic.k9Charge, 0);
+    assert.equal(state.players.length, 9);
+    advance(2420, {}, 4);
+    assert.ok(!state.classic.k9.some(d => d.owner === state.me.id));
+    assert.ok(events.some(e => e.type === 'k9' && e.action === 'spawn' && e.team !== state.me.team));
+  });
+}
+
 function variantRelease(timeLimit = 120) {
   const mode = { id: 'blitz', name: '速战' };
   const registry = {

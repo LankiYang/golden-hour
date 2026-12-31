@@ -51,7 +51,7 @@ export function createRadar(canvas, modeRadar) {
   const sheet = canvas.ownerDocument.createElement('canvas'), ctx = canvas.getContext('2d');
   const contacts = radarPings();
   const radius = canvas.width / 2;
-  let centre, metres;
+  let centre, metres, rotation;
   function mark(x, z, size, color, outline, icon) {
     if (icon === 'rescue') {
       // Keep the cross upright, clear of the player's arrow and wholly
@@ -60,7 +60,7 @@ export function createRadar(canvas, modeRadar) {
       const d = Math.hypot(dx, dz), offset = Math.min(radius - 24, Math.max(40, d));
       ctx.save();
       ctx.translate(d ? dx * offset / d : 0, d ? dz * offset / d : -offset);
-      ctx.rotate(-centre.yaw);
+      ctx.rotate(-rotation);
       ctx.beginPath();
       ctx.arc(0, 0, 21, 0, 2 * Math.PI);
       ctx.fillStyle = '#101416';
@@ -115,13 +115,15 @@ export function createRadar(canvas, modeRadar) {
     if (elapsed < 1 / 20) return;
     contacts.advance(elapsed, state);
     elapsed = 0;
-    canvas.hidden = hide || !me.alive;
+    const orientation = canvas.dataset?.minimap;
+    canvas.hidden = hide || !me.alive || orientation === 'off';
     if (canvas.hidden || !plan) return;
     const scale = radius / Math.max(14, Math.min(30, .35 * Math.max(plan.wm, plan.hm)));
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
     ctx.translate(radius, radius);
-    ctx.rotate(me.yaw);
+    rotation = orientation === 'fixed' ? 0 : me.yaw;
+    ctx.rotate(rotation);
     ctx.drawImage(sheet, (plan.minx - me.x) * scale, (plan.minz - me.z) * scale,
       sheet.width * scale / plan.scale, sheet.height * scale / plan.scale);
     ctx.lineWidth = 4;
@@ -134,7 +136,7 @@ export function createRadar(canvas, modeRadar) {
       const clamp = Math.min(1, (radius - 16) / Math.hypot(dx, dz));
       arrow(dx * clamp, dz * clamp, p.yaw, '#72ddff', clamp < 1 ? 10 : 13);
     }
-    if (state.coop && modeRadar) {
+    if ((state.coop || state.classic) && modeRadar) {
       centre = me;
       metres = scale;
       modeRadar(state, mark, me);
@@ -150,6 +152,12 @@ export function createRadar(canvas, modeRadar) {
     }
     ctx.restore();
     ctx.save();
+    // In north-up mode the view cone turns together with the local arrow.
+    if (orientation === 'fixed') {
+      ctx.translate(radius, radius);
+      ctx.rotate(-me.yaw);
+      ctx.translate(-radius, -radius);
+    }
     ctx.fillStyle = '#ffe9a931';
     ctx.beginPath();
     ctx.moveTo(radius, radius);
@@ -192,7 +200,7 @@ function createStandings(panel, cooperative) {
     const { me, winner, scores, room } = state;
     const outcome = winner < 0 ? '平局' : winner === me.team ? '胜利' : '战败';
     text(heading, stage === 'over' ? outcome : stage === 'paused' ? '训练暂停' : '对局战绩');
-    text(context, (room?.mapName || '') + '　/　' + (room?.modeName || '团队死斗'));
+    text(context, (room?.mapName || '') + '　/　' + (state.classic ? '经典训练' : room?.modeName || '团队死斗'));
     const board = standings(state);
     teams.forEach(({ score, body }, i) => {
       const rows = board[i];

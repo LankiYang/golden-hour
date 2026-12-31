@@ -310,3 +310,28 @@ test('rescue crosses stay within the radar rim and disconnected bots remain visi
   }
   radar.dispose();
 });
+
+test('north-up turns the view cone, keeps rescue crosses upright, and can switch off or resume rotating mid-round', () => {
+  const angles = [];
+  const ctx = { save() {}, restore() {}, scale() {}, translate() {}, fillRect() {}, clearRect() {}, drawImage() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, stroke() {}, fill() {}, arc() {},
+    rotate(angle) { angles.push(angle); } };
+  const sheet = { getContext: () => ctx };
+  const canvas = { width: 320, ...sheet, dataset: { minimap: 'fixed' }, ownerDocument: { createElement: () => sheet } };
+  const radar = createRadar(canvas, (_, mark) => mark(5, 0, 1, 'red', false, 'rescue'));
+  radar.prepare({ bounds: { minX: -16, maxX: 16, minZ: -16, maxZ: 16 }, colliders: [] });
+  const me = { ...operator(1, 0, 0, 0), x: 0, z: 0, yaw: .7 };
+  const state = { me, coop: {}, players: [] };
+  radar.draw(.1, state, false);
+  assert.deepEqual(angles, [0, -0, -.7, -0]);
+  angles.length = 0;
+  canvas.dataset.minimap = 'off';
+  radar.draw(.1, state, false);
+  assert.equal(canvas.hidden, true);
+  assert.deepEqual(angles, []);
+  canvas.dataset.minimap = 'rotate';
+  radar.draw(.1, state, false);
+  assert.equal(canvas.hidden, false);
+  assert.deepEqual(angles, [.7, -.7, -0]);
+  radar.dispose();
+});

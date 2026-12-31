@@ -1,24 +1,32 @@
-// The native menu owns card refresh. Weapons prepare icons before it runs,
-// the operator invalidates its preview and Toy updates the profile afterwards.
-// One adapter keeps those responsibilities independent of installation order.
-const mainRefreshes = new WeakMap();
-export function observeMainRefresh(menus, observer) {
-  let observers = mainRefreshes.get(menus);
-  if (!observers) {
-    const render = menus._refreshMain;
-    if (typeof render !== "function") return () => {};
-    observers = new Set();
-    function refresh(...args) {
-      for (const hook of observers) hook.before?.();
-      const result = render.apply(this, args);
-      for (const hook of observers) hook.after?.();
-      return result;
-    }
-    mainRefreshes.set(menus, observers);
-    menus._refreshMain = refresh;
+// The shell owns its refresh from construction. Both hosts run the same
+// observers in order, including the operator preview and the account card.
+export function createMainRefresh(render) {
+  const observers = new Set();
+  function observe(observer) {
+    observers.add(observer);
+    return () => observers.delete(observer);
   }
-  observers.add(observer);
-  return () => observers.delete(observer);
+  function refresh(...args) {
+    for (const hook of observers) hook.before?.();
+    const result = render.apply(this, args);
+    for (const hook of observers) hook.after?.();
+    return result;
+  }
+  return { observe, refresh };
+}
+
+// The legacy renderer has no subscription API. Bind its refresh once.
+const legacyRefreshes = new WeakMap();
+export function observeMainRefresh(menus, observer) {
+  if (menus.onMainRefresh) return menus.onMainRefresh(observer);
+  let binding = legacyRefreshes.get(menus);
+  if (!binding) {
+    if (typeof menus._refreshMain !== "function") return () => {};
+    binding = createMainRefresh(menus._refreshMain);
+    legacyRefreshes.set(menus, binding);
+    menus._refreshMain = binding.refresh;
+  }
+  return binding.observe(observer);
 }
 
 // The page registry, actions and return stack work with the existing menu DOM.

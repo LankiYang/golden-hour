@@ -163,3 +163,26 @@ test("a frame sampled before opening the results cannot freeze XP or restart a c
   assert.equal(menus.endT, -1);
   assert.equal(menus.completed, 1);
 });
+
+test("the legacy page adapter still passes through report data and scrolls only on a page change", () => {
+  const calls = [], heading = {};
+  const page = {
+    querySelector: name => name === ".e-k" ? heading : null,
+    scrollTo(...position) { calls.push(position); },
+  };
+  const menus = {
+    page: "main", pages: { end: page },
+    go(id, force) { this.page = id; return force; },
+    buildEnd(value) { assert.equal(this, menus); return value; },
+  };
+  const reports = { show(owner, args, fallback) {
+    assert.equal(owner, menus);
+    return fallback(args);
+  } };
+  installMenuPages(menus, { body: { classList: { contains: () => false } } }, () => "训练仓库", reports);
+  assert.equal(menus.buildEnd("result"), "result");
+  assert.equal(heading.textContent, "单人训练 · 训练仓库");
+  assert.equal(menus.go("end", true), true);
+  menus.go("end");
+  assert.deepEqual(calls, [[0, 0]]);
+});

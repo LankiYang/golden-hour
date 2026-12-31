@@ -22,7 +22,7 @@ function fragLimit(mode) {
 // adapter to an already joined room. RoomSession owns the network transport,
 // scene-ready handshake and recovery across rounds.
 export function createMatchCore({
-  connection: net, mapData, modeId, cooperative = false, networked = false, connect, signal,
+  connection: net, mapData, modeId, cooperative = false, networked = false, classic = false, connect, signal,
   onEvent = () => {}, onError = () => {}, onDeployment,
 }) {
   signal?.throwIfAborted();
@@ -38,6 +38,10 @@ export function createMatchCore({
   // stream. Neither is part of the player roster or team progression.
   let cueLeft = 0, interacted = false, ended = false;
   if (cooperative) Object.assign(state, { coop: null, coopAge: 0, cue: null, zombies: [] });
+  // Only the local solo worker supplies classic poses. Pair its side message
+  // with the corresponding binary snapshot before changing the eye height.
+  const classicSolo = classic && !networked && !cooperative;
+  let classicFrame, lowStance = false;
   // Adapter-supplied presentation timings are local only. The host enforces
   // the actual shot interval, magazine capacity and reload completion.
   let handling, slots, waitForShotAck, workerReadyTick = 0, tapUntil = 0;
@@ -250,6 +254,12 @@ export function createMatchCore({
     if (networked && stream.defer(e, performance.now())) return;
     panes.receive(e);
     switch (e.type) {
+      case 'classic':
+        if (classicSolo && e.tick > state.tick) classicFrame = e;
+        return;
+      case 'k9':
+        if (!classicSolo || state.phase !== 'live') return;
+        break;
       case 'error':
         if (networked) return; // RoomSession owns command and connection errors.
         return fail(Error(e.message));
@@ -361,7 +371,10 @@ export function createMatchCore({
     }
     const now = performance.now();
     if (stale(now)) clearInput();
-    const row = stream.push(frame, now).get(net.id);
+    // K9 hit checks rewind to the same displayed tick as the other actors.
+    // Include the matched poses in history without modifying a wire packet.
+    const paired = classicSolo && classicFrame?.tick === frame.tick;
+    const row = stream.push(paired ? { ...frame, classic: classicFrame } : frame, now).get(net.id);
     if (!row || !state.room || !startPromise || frame.phase === 'lobby') return;
     if (state.phase === 'over' && frame.phase !== 'over') return;
     state.tick = frame.tick;
@@ -372,6 +385,11 @@ export function createMatchCore({
     state.snapshots = stream.sample(now);
     state.players = frame.players.filter(p => p.id !== net.id);
     const live = state.phase === 'live';
+    if (paired) {
+      state.classic = classicFrame;
+      classicFrame = null;
+      lowStance = live && row.alive && state.classic.stance !== 'stand';
+    }
     if (cooperative) state.zombies = live ? frame.zombies ?? [] : [];
     const me = state.me ??= { life: 0, grenades: 0 };
     const restoring = networked && !predicted;
@@ -440,9 +458,10 @@ export function createMatchCore({
     setReload(live && row.alive && state.meleeTime <= 0 ? me.reload : 0);
 
     const before = predicted;
+    if (lowStance) pending.length = 0;
     predicted = replayMotion(row, pending, world, movement(row.weapon), live);
-    if (!before || spawn || !row.alive || !smoothCorrection(before, predicted, previous, error)) {
-      accumulator = 0;
+    if (!before || spawn || !row.alive || lowStance || !smoothCorrection(before, predicted, previous, error)) {
+      if (!lowStance || spawn) accumulator = 0;
       resetStairRise(stairs);
       state.stepOff = 0;
       velocity.x = predicted.vx;
@@ -489,7 +508,7 @@ export function createMatchCore({
     me.ground = predicted.ground;
     me.crouch = predicted.crouch;
     me.sliding = predicted.sliding;
-    me.eyeY = me.y + (me.sliding ? .72 : me.crouch ? 1.04 : 1.62);
+    me.eyeY = me.y + (lowStance ? state.classic.eye : me.sliding ? .72 : me.crouch ? 1.04 : 1.62);
     // Mirror the native camera's decay independently of combat eye height.
     // Limit parallax on tightly spaced steps to one maximum climb (42 cm).
     state.stepOff = Math.max(-.42, (state.stepOff - consumeStairRise(stairs, alpha)) * Math.exp(-13 * dt));
@@ -551,12 +570,23 @@ export function createMatchCore({
     jumpRequest -= dt;
     slideRequest -= dt;
     accumulator = Math.min(accumulator + dt, STEP * 6);
-    while (accumulator >= STEP) {
-      accumulator -= STEP;
+    // Sample movement before the dive command even on a sub-tick frame.
+    // The normal movement solver cannot predict the worker's dive arc,
+    // belly slide or crawl. Keep sending steering without replaying them.
+    const dive = classicSolo && input.dive;
+    let directionNeeded = dive;
+    while (accumulator >= STEP || directionNeeded) {
+      directionNeeded = false;
       const cmd = {
         seq: ++seq, forward: clamp(input.forward || 0, -1, 1), right: clamp(input.right || 0, -1, 1),
         yaw: me.yaw, pitch: me.pitch, buttons,
       };
+      if (accumulator < STEP || lowStance) {
+        if (accumulator >= STEP) accumulator -= STEP;
+        net.input(cmd);
+        continue;
+      }
+      accumulator -= STEP;
       for (const k of axes) previous[k] = predicted[k];
       recordStairRise(stairs, world.move(predicted, cmd, movement(me.weapon)));
       // Walking into a wall leaves desired speed in the solver. Drive the
@@ -569,6 +599,8 @@ export function createMatchCore({
         net.input(cmd);
       }
     }
+    if (dive) send({ type: 'dive' });
+    if (classicSolo && input.k9) send({ type: 'k9' });
     present(dt);
   }
 

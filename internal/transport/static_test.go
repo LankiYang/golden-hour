@@ -20,8 +20,8 @@ import (
 // actual assets once per HTML variant, while each server owns its own hub,
 // routes and transports. Custom asset roots or catalogs must use New.
 var bundledAssets = map[bool]func() (*staticFiles, error){
-	false: sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, false) }),
-	true:  sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, true) }),
+	false: sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, false, false) }),
+	true:  sync.OnceValues(func() (*staticFiles, error) { return loadStatic("../..", nil, true, false) }),
 }
 
 func testAssets(t *testing.T, dev bool) *staticFiles {
@@ -49,8 +49,16 @@ func TestVersionedAssetCachingAndCompression(t *testing.T) {
 		return out
 	}
 	page := get("/", "", "")
-	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/bootstrap.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
+	if page.Code != 200 || page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "/assets/"+assets.version+"/client/entry.js") || strings.Contains(page.Body.String(), "__GH_BUNDLE_VERSION__") || strings.Contains(page.Body.String(), "data-local-dev") {
 		t.Fatal("HTML version injection failed", page.Code)
+	}
+	if strings.Contains(page.Body.String(), "dist/game.js") || strings.Contains(page.Body.String(), "client/bootstrap.js") {
+		t.Fatal("HTML must not request the legacy runtime before the entry selects it")
+	}
+	for _, name := range []string{"entry.js", "boot-engine.js", "shell-runtime.js", "bootstrap.js", "legacy-play.js"} {
+		if get("/assets/"+assets.version+"/client/"+name, "", "").Code != http.StatusOK {
+			t.Fatal("missing versioned runtime resource", name)
+		}
 	}
 	training := get("/training.html", "", "")
 	if training.Code != 200 || !strings.Contains(training.Body.String(), "/assets/"+assets.version+"/client/training.js") ||

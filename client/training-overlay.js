@@ -1,6 +1,6 @@
 // One set of gameplay elements for the original lobby and the standalone
 // development page. No menu markup, account data or runtime globals here.
-export function mountTrainingOverlay(root) {
+export function mountTrainingOverlay(root, classic = false) {
   const template = (root.ownerDocument || root).createElement('template');
   template.innerHTML = `<div id="hud" hidden>
     <div id="m200-scope" aria-hidden="true" hidden></div>
@@ -27,6 +27,7 @@ export function mountTrainingOverlay(root) {
     <div id="tip" hidden>按住左键射击 · 右键拖动瞄准</div>
     <button id="pause" type="button" aria-label="暂停"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2h3v12H3zM10 2h3v12h-3z"/></svg></button>
     <div id="touch" hidden>
+      ${classic ? '<button data-key="k9" type="button">军犬</button><button data-key="dive" type="button">飞扑</button>' : ''}
       <button data-key="sprint" type="button" aria-pressed="false">冲刺</button>
       <button data-key="melee" aria-label="近战">近战</button>
       <div id="move"><i></i></div>

@@ -3,7 +3,7 @@
 // and emits:
 //   - assets/startup-pack.bin  (GHSP v1: WebP textures + deflate-raw geometries)
 //   - assets/grips.json        (adds pistol grips alongside ar/smg/shotgun)
-//   - assets/armoury.json      (ensures m200 & rpk keys exist so 47% never stalls)
+//   - assets/armoury.json      (syncs compatibility keys with the model icons)
 //
 // Usage: node tools/bake-startup-pack.mjs
 import fs from "node:fs";
@@ -15,6 +15,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import sharp from "sharp";
 import { captureGrips } from "../client/startup-geometry.js";
 import { decodeStartupPack } from "../client/startup-pack.js";
+import { syncFactoryIcons, verifyWeaponIcons } from "./armoury-icons.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const GAME_JS = path.join(ROOT, "dist/game.js");
@@ -70,6 +71,9 @@ async function main() {
   const tStart = performance.now();
   const gameSource = fs.readFileSync(GAME_JS, "utf8");
   const bundleHash = sha256(gameSource);
+  // Fail before writing grips or geometry if an imported model is missing.
+  const armouryPack = syncFactoryIcons(JSON.parse(fs.readFileSync(ARMOURY_JSON, "utf8")));
+  verifyWeaponIcons(armouryPack);
 
   const iMain = gameSource.indexOf("As0().catch(");
   if (iMain < 0) throw Error("Cannot locate As0() entry in dist/game.js");
@@ -370,7 +374,7 @@ async function main() {
     };
   }
 
-  // 8. Pistol grips -> assets/grips.json + m200/rpk factory icons -> assets/armoury.json
+  // 8. Pistol grips and compatibility lookups for the baked model icons.
   console.log("[8/8] Baking pistol grips & updating armoury.json...");
   const pistolGun = E.GT({ detail: "view", build: E.Zi("pistol") });
   if (typeof pistolGun.bakeAll === "function") pistolGun.bakeAll();
@@ -381,31 +385,7 @@ async function main() {
   gripsPack.grips.push(pistolGrip);
   fs.writeFileSync(GRIPS_JSON, JSON.stringify(gripsPack));
 
-  // Ensure armoury.json contains entries for all Ol weapons (including m200 & rpk)
-  // so 47% HUD attach never triggers a live WebGL2 render during startup.
-  const armouryPack = JSON.parse(fs.readFileSync(ARMOURY_JSON, "utf8"));
   armouryPack.source = bundleHash;
-  const flatMap = new Map(armouryPack.flat);
-  const cardsMap = new Map(armouryPack.cards);
-  const arFlat = flatMap.get("ar");
-  const arShaded = armouryPack.shaded?.ar;
-  for (const id of ["m200", "rpk", "acr", "vector", "scar", "mk14"]) {
-    const key = E.e5(id, E.Vb(id));
-    if (!flatMap.has(id) && arFlat) {
-      flatMap.set(id, { ...arFlat, id });
-    }
-    if (!flatMap.has(key) && flatMap.has(id)) {
-      flatMap.set(key, { ...flatMap.get(id), id });
-    }
-    if (!armouryPack.shaded[id] && arShaded) {
-      armouryPack.shaded[id] = arShaded;
-    }
-    if (!cardsMap.has(key) && armouryPack.shaded[id]) {
-      cardsMap.set(key, armouryPack.shaded[id]);
-    }
-  }
-  armouryPack.flat = Array.from(flatMap.entries());
-  armouryPack.cards = Array.from(cardsMap.entries());
   fs.writeFileSync(ARMOURY_JSON, JSON.stringify(armouryPack));
 
   // Assemble GHSP v1 binary pack

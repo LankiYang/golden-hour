@@ -1,4 +1,4 @@
-import { nativeScene, mapSceneAdapter } from '../content-adapters.js';
+import { mapSceneAdapter, supportsClassicTraining } from '../content-capabilities.js';
 import { validateMapData } from '../catalog.js';
 import { loadMapRegistry, readMapManifest, readJSON } from './map-registry.js';
 import { trainingByMap } from '../training-modes.js';
@@ -19,7 +19,7 @@ export async function loadTrainingCatalog(fetcher = fetch) {
   const available = maps.filter(map => {
     const adapter = mapSceneAdapter(map.clientScene);
     if (!map.training || !adapter) return false;
-    if (map.training.classic && adapter !== nativeScene && typeof adapter.prepareTrainingWorld !== 'function')
+    if (map.training.classic && !supportsClassicTraining(map.clientScene))
       throw Error('地图不支持经典训练 ' + map.id);
     return true;
   });

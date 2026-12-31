@@ -1,5 +1,6 @@
 import { shaderTextures } from '../scene-disposer.js';
 import { unpackLightVolume } from './hotel-baked.js';
+import { floorReflection } from './hotel-standalone-effects.js';
 
 // The baker stores two RGB irradiances per cell (downward/upward normal).
 // Stack them along Z so a single linearly filtered 3D sampler suffices.
@@ -55,7 +56,7 @@ const surface = `
   #endif
 `;
 
-function applyHotelLight(material, volume, shared) {
+function applyHotelLight(material, volume, shared, planar) {
   const spec = material.userData.ghSurface2;
   const uniforms = { ...volume };
   const samples = [volume.hotelLight.value];
@@ -71,6 +72,7 @@ function applyHotelLight(material, volume, shared) {
     samples.push(detail, shared.macro);
   }
   material[shaderTextures] = samples;
+  planar?.bind(material, uniforms);
   material.customProgramCacheKey = () => spec ? 'hotel-surface' : 'hotel-irradiance';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -84,15 +86,22 @@ function applyHotelLight(material, volume, shared) {
       uniform float hotelHalfCell, layoutId;
       uniform vec4 tile, joint, grout, detailScale, macroScale;
       uniform sampler2D grain, macroMap;
+      #ifdef HOTEL_PLANAR
+        uniform sampler2D hotelPlanar;
+        uniform mat4 hotelPlanarVP;
+        uniform vec3 hotelFloor;
+        uniform float hotelPlanarPower;
+      #endif
       varying vec3 hotelPos;
       varying vec2 hotelUV;
     ` + shader.fragmentShader
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (spec ? surface : ''))
-      .replace('#include <aomap_fragment>', irradiance + '\n#include <aomap_fragment>');
+      .replace('#include <aomap_fragment>', irradiance + '\n#include <aomap_fragment>')
+      .replace('#include <opaque_fragment>', floorReflection + '\n#include <opaque_fragment>');
   };
 }
 
-export async function hotelMaterials(THREE, root, meta, shared) {
+export async function hotelMaterials(THREE, root, meta, shared, planar) {
   const volume = await lightVolume(THREE, meta.giVolume);
   const materials = new Set();
   // Keep the loader's crystal, foliage and skyline programs intact.
@@ -100,7 +109,7 @@ export async function hotelMaterials(THREE, root, meta, shared) {
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       if (!material?.isMeshStandardMaterial || material.userData.ghShader || materials.has(material)) continue;
       materials.add(material);
-      applyHotelLight(material, volume, shared);
+      applyHotelLight(material, volume, shared, planar);
     }
   });
   return {

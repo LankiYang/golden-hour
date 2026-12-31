@@ -1,5 +1,5 @@
 import { el } from './ui/primitives.js';
-import { teamLobby } from './modes/teams.js';
+import { teamLobby } from './modes/team-lobby.js';
 
 function text(node, value) {
   const next = String(value ?? '');

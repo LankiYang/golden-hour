@@ -79,11 +79,18 @@ export function createOperatorStage({ THREE: T, renderer, mobile, getGameScale, 
     last = undefined;
   }
 
-  function draw(now, layout, moving) {
+  // The gunsmith can own the next frame after a resize or a GPU restore.
+  // Apply the same temporary resolution without submitting a lobby pass.
+  function prepareDisplay() {
     if (lease) return;
     renderer.getSize(size);
+    return !mobile && size.x > 0 && size.y > 0 && displayScale(size.x * size.y);
+  }
+
+  function draw(now, layout, moving) {
+    if (lease) return;
+    const rescaled = prepareDisplay();
     if (!size.x || !size.y) return pause();
-    const rescaled = !mobile && displayScale(size.x * size.y);
     renderer.getDrawingBufferSize(size);
     if (!size.x || !size.y) return pause();
 
@@ -120,5 +127,5 @@ export function createOperatorStage({ THREE: T, renderer, mobile, getGameScale, 
     return release;
   }
 
-  return { scene, camera, draw, pause, invalidateFrame, borrow, get borrowed() { return !!lease; } };
+  return { scene, camera, draw, pause, prepareDisplay, invalidateFrame, borrow, get borrowed() { return !!lease; } };
 }

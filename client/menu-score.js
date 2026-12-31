@@ -1,22 +1,28 @@
-// The native menu hook fires on every pointerdown, including volume changes.
-// Reuse its mixer and ducking, but keep only one score voice and no combat loop.
+// The lobby owns the compressed track. Let the decoded audio go after each
+// fade so gameplay does not pin a minute of stereo PCM in memory.
 const track = new URL('../assets/first-light.mp3', import.meta.url);
-export function installMenuScore(audio) {
-  const engine = audio?._engine;
-  if (!engine?.menu || !audio.music?.menu) return;
-  const original = audio.music.menu.bind(audio.music);
+export function createMenuScore(engine, original = () => {}) {
+  const lifetime = new AbortController();
+  let encoded;
   let wanted = false, source, gain, pending, failed = false;
+
+  async function load(ctx) {
+    if (!encoded) {
+      const response = await fetch(track, { signal: lifetime.signal });
+      if (!response.ok) throw Error('Music unavailable');
+      const bytes = await response.arrayBuffer();
+      if (lifetime.signal.aborted) return;
+      encoded = bytes;
+    }
+    // decodeAudioData takes ownership of its input.
+    if (wanted) return ctx.decodeAudioData(encoded.slice(0));
+  }
 
   function start() {
     const ctx = engine.ctx;
     if (!ctx || !engine.musicDuck || failed) return original(true);
     if (source || pending) return;
-    pending = fetch(track)
-      .then(response => {
-        if (!response.ok) throw Error('Music unavailable');
-        return response.arrayBuffer();
-      })
-      .then(bytes => wanted ? ctx.decodeAudioData(bytes) : null)
+    pending = load(ctx)
       .then(buffer => {
         if (!wanted || !buffer) return;
         const node = ctx.createBufferSource();
@@ -41,13 +47,16 @@ export function installMenuScore(audio) {
         gain = level.gain;
       })
       .catch(() => {
+        encoded = null;
         failed = true;
         if (wanted) original(true);
       })
       .finally(() => { pending = null; });
   }
 
-  audio.music.menu = on => {
+  function menu(on) {
+    if (lifetime.signal.aborted) return;
+    if (on && !wanted) failed = false;
     wanted = Boolean(on);
     if (wanted) return start();
     original(false);
@@ -59,6 +68,25 @@ export function installMenuScore(audio) {
     gain.linearRampToValueAtTime(0, now + .28);
     source.stop(now + .3);
     source = gain = null;
-  };
+  }
+  function retry() {
+    if (!failed || !wanted || lifetime.signal.aborted) return;
+    failed = false;
+    start();
+  }
+  function dispose() {
+    menu(false);
+    lifetime.abort();
+    encoded = null;
+  }
+  return { menu, retry, dispose };
+}
+
+// Only the native compatibility layer needs to adapt an existing music bus.
+export function installMenuScore(audio) {
+  const engine = audio?._engine;
+  if (!engine?.menu || !audio.music?.menu) return;
+  const score = createMenuScore(engine, audio.music.menu.bind(audio.music));
+  audio.music.menu = score.menu;
   if (engine.menu.want) audio.music.menu(true);
 }

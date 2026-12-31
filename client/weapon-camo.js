@@ -48,10 +48,11 @@ function paintTexture(T, image, color) {
 export function createWeaponCamos(T, source) {
   if (!source) return;
   const active = new Map();
-  return id => {
+  const read = typeof source === 'function' ? source : source.get;
+  function acquire(id) {
     let paint = active.get(id);
     if (!paint) {
-      const original = source(id);
+      const original = read(id);
       if (!original?.image || !original.orm || !(original.repeat > 0))
         throw Error('缺少武器迷彩 ' + id);
       const { image, orm, repeat, emissive } = original;
@@ -69,7 +70,9 @@ export function createWeaponCamos(T, source) {
         for (const texture of paint.textures) texture.dispose();
       },
     };
-  };
+  }
+  if (source.prepare) acquire.prepare = id => active.has(id) ? undefined : source.prepare(id);
+  return acquire;
 }
 
 // Preserve the batch shader (labels, lenses, tritium, wear and normal maps).

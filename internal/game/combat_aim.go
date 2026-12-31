@@ -5,7 +5,9 @@ import "math"
 // Hitscan and melee share the player's eye, including when a slide clears Crouch.
 func (m *Motion) combatEye() Vec {
 	height := 1.62
-	if m.Sliding {
+	if m.posture != standing {
+		height = proneHeight - .17
+	} else if m.Sliding {
 		height = .72
 	} else if m.Crouch {
 		height = 1.04

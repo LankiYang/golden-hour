@@ -80,7 +80,11 @@ func (p *Player) atTick(tick uint32) History {
 			return p.History[i]
 		}
 	}
-	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive}
+	return p.currentState(tick)
+}
+
+func (p *Player) currentState(tick uint32) History {
+	return History{tick, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive, p.Motion.posture != standing}
 }
 
 // Preserve chronological rewind samples without repeatedly discarding slice

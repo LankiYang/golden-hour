@@ -11,8 +11,8 @@ export function gamepadStick(x = 0, y = 0, deadzone = .18) {
 }
 
 export class GamepadControls {
-  constructor({ manager, runtime, getPads = () => navigator.getGamepads?.() || [], menu, doc }) {
-    Object.assign(this, { manager, runtime, getPads, menu, doc });
+  constructor({ manager, runtime, getPads = () => navigator.getGamepads?.() || [], menu, doc, menuOnly = false }) {
+    Object.assign(this, { manager, runtime, getPads, menu, doc, menuOnly });
     this.input = new TouchInput(runtime.input);
     this.previous = [];
     this.blocked = new Set();
@@ -32,6 +32,17 @@ export class GamepadControls {
     if (this.manager.effective === "gamepad") this.manager.pause();
   }
   poll(time) {
+    if (this.menuOnly) {
+      // Independent matches have their own frame clock and controller.
+      // Treat returning to the same menu as a transition, so a held Start
+      // from combat cannot dismiss pause on the very next frame.
+      const menus = this.runtime.ctx.hud.menus;
+      if (this.runtime.game.state === "playing" || !menus?.page || menus.root.hidden || menus.root.classList.contains("hidden") ||
+          this.doc.hidden || this.doc.hasFocus?.() === false || this.runtime.touch?.portrait) {
+        this.lastState = this.direction = null;
+        return;
+      }
+    }
     let pads;
     try { pads = Array.from(this.getPads() || []).filter(pad => pad?.connected !== false && pad); }
     catch { pads = []; }
@@ -82,13 +93,16 @@ export class GamepadControls {
     if (!playing) {
       const press = i => edge(i) && !this.blocked.has(i);
       if (press(1)) this.menu?.("back");
-      else if (press(9) && state === "paused") this.runtime.ctx.hud.menus.cb.onResume();
+      else if (press(9) && state === "paused" && (!this.menuOnly || this.runtime.ctx.hud.menus.page === "pause"))
+        this.runtime.ctx.hud.menus.cb.onResume();
       else if (press(0)) this.menu?.("confirm");
       else if (press(4)) this.menu?.("previous-tab");
       else if (press(5)) this.menu?.("next-tab");
       const direction = buttons[12] || left.y < -.6 ? "up" : buttons[13] || left.y > .6 ? "down" :
         buttons[14] || left.x < -.6 ? "left" : buttons[15] || left.x > .6 ? "right" : null;
-      if (direction && (direction !== this.direction || time >= this.repeatAt)) {
+      if (changed && this.menuOnly) this.blockedDirection = !!direction;
+      if (!direction) this.blockedDirection = false;
+      if (direction && !this.blockedDirection && (direction !== this.direction || time >= this.repeatAt)) {
         this.menu?.(direction);
         this.repeatAt = time + (direction === this.direction ? 150 : 400);
       }

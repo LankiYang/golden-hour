@@ -21,6 +21,15 @@ const training = {
   profiles: {team: {maps:['arena'], difficulties:['normal'], defaultDifficulty:'normal', difficultyLabel:'难度', modes:[{id:'blitz',name:'速战'}]}},
 };
 
+test('engine content checks read capabilities alone, while compatibility packages require native mounts', async () => {
+  verifyContent(catalog, training);
+  assert.throws(() => verifyContent(catalog, training, { requireMounts: true }), /Missing scene adapter/);
+  await import('../client/maps/scene-registry.js');
+  assert.throws(() => verifyContent(catalog, training, { requireMounts: true }), /Missing mode adapter/);
+  await import('../client/content-adapters.js');
+  verifyContent(catalog, training, { requireMounts: true });
+});
+
 test('release checks require compatible map, mode, training and wire definitions', () => {
   verifyContent(catalog, training);
   for (const [key, field, value, error] of [

@@ -1,21 +1,46 @@
 // Local WebRTC only. Start tools/qa-local/server.go separately.
-// node tools/qa-local/network-settings.mjs [--keyboard | --touch] [--headed]
+// node tools/qa-local/network-settings.mjs [--engine] [--keyboard | --touch] [--headed | --require-lock]
 // Default: run both in separate, disposable profiles.
+// --engine starts with the independent lobby and rejects the legacy bundle.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { configureGraphics, readRoomDiagnostics, startRoom, waitForMenu } from './browser.mjs';
 import { WEAPON_BY_ID } from '../../client/weapon-catalog.js';
 
-const { values } = parseArgs({ options: { keyboard: { type: 'boolean' }, touch: { type: 'boolean' }, headed: { type: 'boolean' } } });
+const { values } = parseArgs({ args: import.meta.main ? process.argv.slice(2) : [], options: {
+  engine: { type: 'boolean' }, keyboard: { type: 'boolean' }, touch: { type: 'boolean' }, headed: { type: 'boolean' },
+  'require-lock': { type: 'boolean' },
+} });
+const requireLock = !!(values.headed || values['require-lock']);
+if (values['require-lock']) assert.ok(!values.touch || values.keyboard, '--require-lock needs the keyboard check');
 const base = 'http://127.0.0.1:18095';
-const url = base + '/?online=engine&transport=webrtc';
-const out = '.local/integration/network-settings-' + Date.now();
-const report = { url, headed: !!values.headed, started: new Date(), checks: [], blocked: [], errors: [] };
+export function settingsURL(engine) {
+  return base + (engine ? '/?runtime=engine' : '/?online=engine') + '&transport=webrtc';
+}
+
+export function settingsResource(url, engine) {
+  const target = new URL(url);
+  if (target.origin !== base) return 'blocked';
+  const path = decodeURIComponent(target.pathname);
+  if (engine && /\/(?:dist\/game|client\/bootstrap)\.js$/i.test(path)) return 'blocked';
+  if (engine && path.endsWith('/client/boot-engine.js')) return 'boot';
+  if (path.endsWith('/client/webgl-context.js')) return 'context';
+  return 'allow';
+}
+
+// Observe the actual boot result in this disposable page only, as in
+// network-cycle. Do not boot twice or replace the application's renderer.
+export function observeSettingsBoot(source) {
+  const call = 'await bootEngine();';
+  assert.equal(source.split(call).length, 2, 'Expected a single call to bootEngine');
+  return source.replace(call, 'window.qa.runtime = ' + call);
+}
+
+const engine = !!values.engine, url = settingsURL(engine);
+const out = (engine ? '.local/p6/network-settings-engine-' : '.local/integration/network-settings-') + Date.now();
+const report = { url, engine, headed: !!values.headed, requireLock, started: new Date(), checks: [], blocked: [], errors: [] };
 const save = () => writeFile(out + '/report.json', JSON.stringify(report, null, 2) + '\n');
-const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
-await mkdir(out, { recursive: true });
-console.log(out);
 const launch = {
   headless: !values.headed, executablePath: process.env.GH_CHROME_PATH || undefined,
   args: ['--window-size=1480,900', '--disable-background-networking', '--disable-background-timer-throttling',
@@ -23,7 +48,7 @@ const launch = {
     '--disable-gpu-shader-disk-cache', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
 };
 
-function localUser({ label, origin }) {
+function localUser({ label, origin, engine }) {
   if (location.origin !== origin) return;
   Object.defineProperty(document, 'referrer', { get: () => 'https://www.bilibili.com/toy/golden-hour/index.html' });
   const cloud = {};
@@ -53,15 +78,20 @@ function localUser({ label, origin }) {
   };
   const qa = window.qa = {
     welcomes: 0, events: [], stats: () => document.querySelector('#online-room')?.matchStats?.(),
+    host: () => engine ? qa.runtime : window.GH?.debug,
+    page: () => qa.host()?.ctx.hud.menus.page,
+    sameSurface: () => qa.host().gfx.renderer === qa.renderer && qa.renderer.domElement === qa.canvas &&
+      qa.canvas === document.querySelector('canvas#c') && qa.renderer.getContext() === qa.gl,
     hud: selector => document.querySelector('#training-layer .training-overlay')?.shadowRoot?.querySelector(selector),
     sample() {
       const { stage, phase, map, mode, me, device, frames, tick, ads, quality, lost } = qa.stats() || {};
       const player = p => p && ({ id: p.id, x: p.x, z: p.z, yaw: p.yaw, ammo: p.ammo, shotAck: p.shotAck });
       return { stage, phase, map, mode, device, frames, tick, ads, quality, lost,
-        page: window.GH?.debug?.ctx.hud.menus.page, room: qa.room?.room, round: qa.room?.round, welcomes: qa.welcomes,
+        page: qa.page(), room: qa.room?.room, round: qa.room?.round, welcomes: qa.welcomes,
         player: player(me), server: player(qa.me), serverTick: qa.tick, hudAmmo: Number(qa.hud('#ammo')?.textContent),
         lock: document.pointerLockElement?.id ?? null, stick: qa.hud('#move i')?.style.transform,
-        context: qa.context?.().status, error: document.querySelector('#online-error:not([hidden])')?.textContent };
+        context: qa.context?.()?.status, borrowed: qa.runtime?.stage?.borrowed,
+        error: document.querySelector('#online-error:not([hidden])')?.textContent };
     },
   };
   // Observe the real transport once. The match bridge redispatches the same
@@ -89,7 +119,7 @@ function localUser({ label, origin }) {
   };
 }
 
-async function run(touch) {
+async function run(chromium, touch) {
   const device = touch ? 'touch' : 'keyboard';
   const viewport = touch ? { width: 844, height: 390 } : { width: 1366, height: 768 };
   // Use a fresh ordinary profile for a headed desktop as in the solo
@@ -98,17 +128,36 @@ async function run(touch) {
     ...launch, viewport: values.headed && !touch ? null : viewport,
     isMobile: touch, hasTouch: touch, serviceWorkers: 'block',
   });
-  await context.route('**/*', route => {
-    const target = new URL(route.request().url());
-    if (target.origin === base) return route.continue();
-    report.blocked.push(target.origin);
-    return route.abort();
+  let contextModule;
+  await context.route('**/*', async route => {
+    const target = route.request().url();
+    const resource = settingsResource(target, engine);
+    if (resource === 'blocked') {
+      report.blocked.push(new URL(target).origin === base ? new URL(target).pathname : new URL(target).origin);
+      return route.abort();
+    }
+    if (resource === 'boot') {
+      try {
+        const response = await route.fetch({ maxRedirects: 0 });
+        assert.ok(response.ok(), 'Independent boot request failed');
+        return route.fulfill({ response, body: observeSettingsBoot(await response.text()) });
+      } catch (error) {
+        report.errors.push(device + ' ' + String(error));
+        return route.abort();
+      }
+    }
+    // Use the exact module instance holding the canvas diagnostics. Asset
+    // prefixes vary and neither entry point needs a bootstrap preload link.
+    if (resource === 'context') contextModule = target;
+    return route.continue();
   });
   await context.routeWebSocket('**/*', socket => {
     report.blocked.push(new URL(socket.url()).origin);
     return socket.close();
   });
-  const page = context.pages()[0] || await context.newPage();
+  // In Chromium the persistent context's startup document can reject lock
+  // with WrongDocumentError even when permissions report "granted".
+  const page = !touch && requireLock ? await context.newPage() : (context.pages()[0] || await context.newPage());
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => report.errors.push(device + ' ' + String(error)));
   page.on('console', msg => {
@@ -126,7 +175,7 @@ async function run(touch) {
     });
   }
   await page.addInitScript(configureGraphics);
-  await page.addInitScript(localUser, { label: touch ? 'Y' : 'J', origin: base });
+  await page.addInitScript(localUser, { label: touch ? 'Y' : 'J', origin: base, engine });
   const wait = (fn, arg, timeout = 15000) => page.waitForFunction(fn, arg, { polling: 50, timeout });
   const click = selector => page.locator(selector)[touch ? 'tap' : 'click']();
   const snap = async name => {
@@ -141,7 +190,7 @@ async function run(touch) {
   };
   const ticks = async count => wait(tick => qa.tick >= tick, (await sample()).serverTick + count);
   const resume = '#pg-pause [data-act=resume]';
-  const paused = () => wait(() => qa.stats()?.stage === 'paused' && GH.debug.ctx.hud.menus.page === 'pause' &&
+  const paused = () => wait(() => qa.stats()?.stage === 'paused' && qa.page() === 'pause' &&
     !document.pointerLockElement && !qa.hud('#hud')?.checkVisibility());
   const pause = async () => {
     if (touch) await click('#training-layer #pause');
@@ -152,7 +201,7 @@ async function run(touch) {
   // visible game with real pointer motion in either case. A fresh press
   // can also grant a lock that was denied during the initial deployment.
   async function mouseLook(step) {
-    if (values.headed) await wait(() => document.pointerLockElement?.id === 'training-input', null, 4000);
+    if (requireLock) await wait(() => document.pointerLockElement?.id === 'training-input', null, 4000);
     const x = viewport.width / 2, y = viewport.height / 2;
     await page.mouse.move(x, y);
     await wait(frames => {
@@ -189,7 +238,7 @@ async function run(touch) {
     await wait(frames => {
       const s = qa.stats();
       return s?.stage === 'playing' && s.phase === 'live' && s.frames > frames + 1 &&
-        !s.lost && s.me.alive && qa.hud('#hud')?.checkVisibility() && !GH.debug.ctx.hud.menus.page;
+        !s.lost && s.me.alive && qa.hud('#hud')?.checkVisibility() && !qa.page();
     }, before.frames, 45000);
     assert.equal(await page.locator('#training-layer #move').isVisible(), touch);
     const after = await sample();
@@ -228,7 +277,9 @@ async function run(touch) {
     await snap('rebind');
     await click('#pg-settings .tab[data-tab=graphics]');
     await click('#pg-settings [data-row="graphics:0"] button[data-o="2"]');
-    await wait(() => GH.debug.ctx.settings.quality === 'medium' && GH.debug.gfx.quality === 'medium');
+    await wait(() => qa.host().ctx.settings.quality === 'medium' && qa.host().gfx.quality === 'medium');
+    if (engine) assert.equal(await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('golden-hour-settings-v1')).quality), 'medium');
     await page.keyboard.press('j');
     await ticks(12);
     const menu = await sample();
@@ -310,13 +361,12 @@ async function run(touch) {
     else await page.mouse.down({ button: 'right' });
     await wait(() => qa.stats()?.ads);
     const before = await sample();
-    await page.evaluate(async () => {
-      const src = document.querySelector('link[href$="client/bootstrap.js"]');
-      const { contextDiagnostics } = await import(new URL('webgl-context.js', src.href).href);
-      qa.context = () => contextDiagnostics(qa.canvas);
-      qa.ext = qa.renderer.getContext().getExtension('WEBGL_lose_context');
+    const original = await page.evaluate(() => {
+      const state = qa.context();
+      qa.ext = qa.gl.getExtension('WEBGL_lose_context');
       if (!qa.ext) throw Error('WEBGL_lose_context is unavailable');
       qa.ext.loseContext();
+      return { lossCount: state.lossCount, restoreCount: state.restoreCount };
     });
     await wait(() => qa.context().status === 'lost' && qa.renderer.getContext().isContextLost());
     await paused();
@@ -326,6 +376,7 @@ async function run(touch) {
     await paused();
     const lost = await sample();
     assert.equal(lost.lost, true);
+    assert.equal(await page.evaluate(() => qa.context().lossCount), original.lossCount + 1);
     assert.equal(lost.server.shotAck, before.server.shotAck);
     await check('WebGL lost, resume blocked');
     await page.evaluate(() => qa.ext.restoreContext());
@@ -334,15 +385,25 @@ async function run(touch) {
     await play('WebGL recovery');
     await wait(() => qa.stats()?.triangles > 0 && qa.stats()?.calls > 0);
     assert.equal((await sample()).quality, before.quality);
-    assert.ok(await page.evaluate(() => GH.debug.gfx.renderer === qa.renderer && qa.renderer.domElement === qa.canvas));
+    assert.ok(await page.evaluate(() => qa.sameSurface()));
+    assert.equal(await page.evaluate(() => qa.context().restoreCount), original.restoreCount + 1);
     await confirmedShot();
     await snap('restored');
     await check('WebGL restored with original controls and canvas');
   }
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await waitForMenu(page);
-    if (values.headed) await page.bringToFront();
+    if (engine) {
+      await wait(() => {
+        if (!document.querySelector('#startup-error')?.hidden) throw Error('Independent startup failed');
+        if (window.firstMenuReady === false) throw Error('The first menu frame exposed an unfinished lobby');
+        if (typeof window.GH !== 'undefined') throw Error('Legacy runtime present');
+        return window.firstMenuReady && qa.runtime?.independent && qa.page() === 'main' &&
+          document.documentElement.dataset.runtime === 'engine' && !!document.querySelector('#online-map');
+      }, null, 90000);
+      assert.deepEqual(report.blocked, []);
+    } else await waitForMenu(page);
+    if (values.headed || requireLock && !touch) await page.bringToFront();
     if (!touch) {
       const environment = await page.evaluate(async () => ({
         width: innerWidth, height: innerHeight, focus: document.hasFocus(),
@@ -352,7 +413,15 @@ async function run(touch) {
       Object.assign(viewport, { width: environment.width, height: environment.height });
     }
     assert.equal(page.url(), url);
-    await page.evaluate(() => { qa.renderer = GH.debug.gfx.renderer; qa.canvas = qa.renderer.domElement; });
+    assert.ok(contextModule, 'Missing shared WebGL context module');
+    assert.ok(await page.evaluate(async src => {
+      const { contextDiagnostics } = await import(src);
+      qa.renderer = qa.host().gfx.renderer;
+      qa.canvas = qa.renderer.domElement;
+      qa.gl = qa.renderer.getContext();
+      qa.context = () => contextDiagnostics(qa.canvas);
+      return qa.sameSurface() && qa.context()?.status === 'ready' && !qa.gl.isContextLost();
+    }, contextModule), 'The lobby must own a live, observed WebGL canvas');
     await click('#pg-main [data-act=online]');
     await click('#online-map [data-map=killhouse]');
     await click('#online-create');
@@ -368,6 +437,11 @@ async function run(touch) {
     }, null, 90000);
     const initial = await sample();
     assert.deepEqual([initial.map, initial.mode, initial.device], ['killhouse', 'tdm', device]);
+    if (engine) {
+      assert.equal(initial.borrowed, true);
+      assert.equal(initial.quality, 'low');
+      assert.ok(await page.evaluate(() => qa.sameSurface() && !qa.page()));
+    }
     assert.equal(await page.evaluate(() => qa.net.metrics.transport), 'webrtc');
     // Retire bots so a respawn cannot masquerade as recovered input. No
     // changes to the host's aim, shot sequence, network or local game state.
@@ -382,7 +456,7 @@ async function run(touch) {
       const m = qa.stats()?.me;
       return qa.me?.hp === 5000 && qa.me.ammo === 20 && m?.ammo === 20 && Math.hypot(m.x - X, m.z - Z) < .05;
     }, host);
-    await check('original menu, room and live match');
+    await check(engine ? 'independent menu, room and live match' : 'original menu, room and live match');
     if (touch) {
       assert.equal(initial.lock, null);
       await gestures(true);
@@ -396,15 +470,26 @@ async function run(touch) {
     await pause();
     await click('#pg-pause [data-act=quit]');
     await click('#pg-pause [data-act=quit]');
-    await wait(() => GH.debug.ctx.hud.menus.page === 'main' && !document.querySelector('#training-layer') &&
+    await wait(() => qa.page() === 'main' && !document.querySelector('#training-layer') &&
       !document.body.classList.contains('online-session') && !document.pointerLockElement && document.querySelector('#match-loading').hidden);
     assert.equal(await page.locator('#pg-main [data-act=online]').isVisible(), true);
     assert.equal((await sample()).stage, 'idle');
+    if (engine) {
+      assert.equal((await sample()).borrowed, false);
+      assert.ok(await page.evaluate(() => qa.sameSurface() && !qa.gl.isContextLost() && typeof window.GH === 'undefined'));
+      assert.deepEqual(report.blocked, []);
+    }
     assert.deepEqual(report.errors, []);
     await check('quit back to main menu');
   } catch (error) {
     report.failure = { device, error: error.stack, last: await sample().catch(String),
-      diagnostics: await readRoomDiagnostics(page) };
+      diagnostics: engine ? await page.evaluate(() => ({
+        page: document.querySelector('#ui .page.on')?.id,
+        startup: document.querySelector('#startup-error:not([hidden])')?.textContent,
+        online: document.querySelector('#online-error:not([hidden])')?.textContent,
+        loading: document.querySelector('#match-loading:not([hidden]) [role="status"]')?.textContent,
+        events: window.qa?.events.slice(-5),
+      })).catch(String) : await readRoomDiagnostics(page) };
     await snap('failure').catch(() => {});
     throw error;
   } finally {
@@ -412,10 +497,15 @@ async function run(touch) {
   }
 }
 
-try {
-  if (!values.touch || values.keyboard) await run(false);
-  if (!values.keyboard || values.touch) await run(true);
-  report.ok = true;
-} finally {
-  await save();
+if (import.meta.main) {
+  const { chromium } = await import(process.env.GH_PLAYWRIGHT_MODULE || 'playwright');
+  await mkdir(out, { recursive: true });
+  console.log(out);
+  try {
+    if (!values.touch || values.keyboard) await run(chromium, false);
+    if (!values.keyboard || values.touch) await run(chromium, true);
+    report.ok = true;
+  } finally {
+    await save();
+  }
 }

@@ -6,9 +6,10 @@ import { createMatchLayer, overlayStyles } from './match-layer.js';
 
 // Roll out by capability and by entry point, not by a list of map names.
 // Release pages require explicit opt-in until the device matrix is complete.
-export function usesTrainingEngine({ map, mode, preview, renderer }) {
+export function usesTrainingEngine({ map, mode, preview, renderer, independent = false }) {
   const adapter = trainingAdapter(mode?.id, map?.training);
-  if (!adapter || !(renderer === 'standalone' || (renderer == null && preview === true))) return false;
+  if (!adapter || (adapter.classic && !independent)) return false;
+  if (!independent && !(renderer === 'standalone' || (renderer == null && preview === true))) return false;
   if (!map?.training || !standaloneSceneSupported(map)) return false;
   return !adapter.actorSet || mapProfile(map.id, map.version).actorSet === adapter.actorSet;
 }

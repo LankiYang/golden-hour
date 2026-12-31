@@ -254,6 +254,7 @@ type Motion struct {
 	SlideDir                       Vec
 	Ground, Crouch, JumpHeld       bool
 	CrouchHeld, SlideHeld, Sliding bool
+	posture                        classicPosture
 	SlideTime, SlideCooldown       float64
 }
 type Input struct {
@@ -280,6 +281,9 @@ func (w *World) Move(m *Motion, in Input) {
 }
 
 func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
+	if m.posture != standing && w.moveLow(m, in, mobility, adsMove) {
+		return
+	}
 	crouch := in.Buttons&ButtonCrouch != 0
 	slideInput := in.Buttons&ButtonSlide != 0
 	slidePressed := slideInput && !m.SlideHeld || crouch && !m.CrouchHeld
@@ -354,6 +358,12 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 		// remaining upward speed clears the lip and forward movement resumes.
 		m.Vel = Vec{Y: 4}
 	}
+	w.moveBody(m, h)
+}
+
+// Resolve a single fixed step after the caller has applied acceleration and
+// gravity. Classic dives and K9s share collision, steps, ledges and glass.
+func (w *World) moveBody(m *Motion, h float64) {
 	start := m.Pos
 	var wall Collider
 	for axis := 0; axis < 2; axis++ {
@@ -425,13 +435,13 @@ func (w *World) moveWithSpeed(m *Motion, in Input, mobility, adsMove float64) {
 	if m.Ground || math.Abs(dy-m.Vel.Y*Step) > .00001 {
 		m.Vel.Y = 0
 	}
-	if sliding {
+	if m.Sliding {
 		speed := math.Hypot(m.Vel.X, m.Vel.Z)
-		if speed < 3.6 || m.SlideTime > 1.25 || m.SlideTime > .28 && crouch {
+		if speed < 3.6 || m.SlideTime > 1.25 || m.SlideTime > .28 && m.CrouchHeld {
 			m.Sliding = false
 			m.SlideTime = 0
 			m.SlideCooldown = .4
-			m.Crouch = crouch || w.blocked(m.Pos, 1.8)
+			m.Crouch = m.CrouchHeld || w.blocked(m.Pos, 1.8)
 		}
 	}
 	// Keep malformed/unstable simulations from leaving the finite hotel domain.

@@ -4,7 +4,7 @@ import { createHostedTrainingReport } from './hosted-training-report.js';
 import { showReportNotice } from './round-hud.js';
 import { pausePage } from './match-pause-board.js';
 
-function fixture(cooperative = false) {
+function fixture(cooperative = false, classic = false) {
   const reports = [], sounds = [];
   const oldStat = { medals: { HEADSHOT: 45 }, streak: 90, unlocked: [{ w: 'old' }] };
   const oldToasts = [{ w: 'old' }];
@@ -17,7 +17,7 @@ function fixture(cooperative = false) {
     player: Object.freeze({ kills: 88 }), match: Object.freeze({ state: 'idle' }) };
   const base = { ar: { kills: 27 } };
   let events;
-  const report = createHostedTrainingReport({ ctx, cooperative, renderResult: (hud, data) => hud.record(data),
+  const report = createHostedTrainingReport({ ctx, cooperative, classic, renderResult: (hud, data) => hud.record(data),
     bridge: {
       readProfile: () => ({ weapons: base }),
       bindMatchEvents(value) { events = value; return () => { events = null; }; },
@@ -44,6 +44,24 @@ function fixture(cooperative = false) {
   }
   return { get events() { return events; }, reports, sounds, ctx, oldStat, oldToasts, base, report, state, room, send, finish };
 }
+
+test('classic equipment and takedown medals do not add a roster seat or a gun kill', () => {
+  const { reports, send, state, finish, report } = fixture(false, true);
+  send({ type: 'shot', local: true, id: 2, weapon: 'shotgun' });
+  for (let i = 0; i < 5; ++i) send({ type: 'k9', killer: 2, action: 'hit' });
+  assert.deepEqual(report.project(state).player.stats, { shots: 1, hits: 1, head: 0 });
+  send({ type: 'k9', killer: 2, action: 'destroyed', local: true });
+  send({ type: 'k9', killer: 1, action: 'destroyed' });
+  send({ type: 'k9', killer: 2, action: 'destroyed' });
+  const kill = { type: 'kill', killer: 2, victim: 1, weapon: 'k9', kills: 1, range: 1 };
+  send(kill);
+  send(kill);
+  send({ ...kill, weapon: 'ar', kills: 2, range: 8, dive: true });
+  finish();
+  assert.ok(report.show(state));
+  assert.equal(reports[0].match.actors.length, 10);
+  assert.deepEqual(reports[0].stat.medals, { 'K9 DESTROYED': 1, 'K9 TAKEDOWN': 1, 'DIVE KILL': 1 });
+});
 
 test('pause projects ten live seats on the blue side without mutating the roster or native match', () => {
   const { ctx, state, report, reports } = fixture();

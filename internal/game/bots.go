@@ -114,6 +114,9 @@ func (w *World) visible(from, to Vec) bool {
 }
 
 func botHeight(p *Player) float64 {
+	if p.Motion.posture != standing {
+		return proneHeight
+	}
 	if p.Motion.Sliding {
 		return .95
 	}
@@ -142,6 +145,17 @@ func angleDelta(from, to float64) float64 {
 }
 func turnAngle(from, to, rate float64) float64 {
 	return from + angleDelta(from, to)*(1-math.Exp(-rate*Step))
+}
+
+func (r *Room) botTarget(team int, id uint32) *Player {
+	if id == botK9Target {
+		if m, ok := r.Mode.(*classicTraining); ok {
+			if dog := m.dogs[1-team]; dog != nil {
+				return &dog.actor
+			}
+		}
+	}
+	return r.Players[id]
 }
 
 // _perceive from the native i7: vision cone, audible threats, two visibility
@@ -183,12 +197,23 @@ func (h *Hub) botPerceive(r *Room, p *Player) {
 			best, cost, aimHigh = q.ID, score, high
 		}
 	}
+	if m, ok := r.Mode.(*classicTraining); ok {
+		if dog := m.dogs[1-p.Team]; dog != nil {
+			d := dog.actor.Motion.Pos.Sub(p.Motion.Pos)
+			dist := math.Hypot(d.X, d.Z)
+			if dist < 14 && dist-2 < cost && (dist < 4 || -d.X*sin-d.Z*cos > .25*dist) {
+				if high, visible := world.botSight(eye, &dog.actor); visible {
+					best, aimHigh = botK9Target, high
+				}
+			}
+		}
+	}
 	if best != 0 {
 		if a.Target != best {
 			a.Seen, a.Settle = 0, 0
 			a.ErrorX, a.ErrorY = (a.random()*2-1)*1.6, (a.random()*2-1)*1.6
 		}
-		a.Target, a.AimHigh, a.LastSeen, a.Mode = best, aimHigh, r.Players[best].Motion.Pos, "engage"
+		a.Target, a.AimHigh, a.LastSeen, a.Mode = best, aimHigh, r.botTarget(p.Team, best).Motion.Pos, "engage"
 	} else if a.Target != 0 {
 		a.loseTarget(h.Now)
 	}
@@ -265,7 +290,7 @@ func (h *Hub) botFire(r *Room, p *Player, difficulty botDifficulty) {
 	}
 	// A target may duck behind cover between perception updates. Check only
 	// on a ready trigger, before spending ammunition or advancing the burst.
-	q := r.Players[a.Target]
+	q := r.botTarget(p.Team, a.Target)
 	if q == nil || !q.Alive || h.Now < q.ProtectedUntil || h.mode(r).Friendly(p, q) {
 		a.loseTarget(h.Now)
 		return
@@ -331,7 +356,7 @@ func (h *Hub) botInput(r *Room, p *Player) {
 		h.botPerceive(r, p)
 	}
 	p.Input = Input{Yaw: p.Yaw, Pitch: p.Pitch}
-	q := r.Players[a.Target]
+	q := r.botTarget(p.Team, a.Target)
 	if a.Target != 0 && (q == nil || !q.Alive) {
 		a.loseTarget(h.Now)
 		q = nil

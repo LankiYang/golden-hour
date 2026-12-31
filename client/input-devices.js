@@ -88,21 +88,23 @@ export class InputDevices extends EventTarget {
       }
     }
   }
-  bind(runtime, suspend) {
+  bind(runtime, suspend, { menuOnly = false } = {}) {
     if (this.runtime) return;
     this.runtime = runtime;
     this.suspend = suspend;
-    const input = runtime.input, manager = this, lock = input.lock;
-    installAimInput(runtime, this);
-    input.lock = function (...args) {
-      if (manager.effective === "gamepad") return manager.activate();
-      return lock.apply(this, args);
-    };
-    this.gamepad = new GamepadControls({ manager: this, runtime, getPads: this.getPads,
+    if (!menuOnly) {
+      const input = runtime.input, manager = this, lock = input.lock;
+      installAimInput(runtime, this);
+      input.lock = function (...args) {
+        if (manager.effective === "gamepad") return manager.activate();
+        return lock.apply(this, args);
+      };
+    }
+    this.gamepad = new GamepadControls({ manager: this, runtime, getPads: this.getPads, menuOnly,
       menu: action => navigateGamepadMenu(runtime, action, this.doc), doc: this.doc });
     const loop = time => {
       this.gamepad.poll(time);
-      this.frame = this.win.requestAnimationFrame(loop);
+      if (!this.events.signal.aborted) this.frame = this.win.requestAnimationFrame(loop);
     };
     this.frame = this.win?.requestAnimationFrame(loop);
     for (const type of ["blur", "pagehide"]) this.win?.addEventListener(type, () => this.gamepad.suspend(), { signal: this.events.signal });
@@ -131,11 +133,12 @@ export class InputDevices extends EventTarget {
   }
 }
 
-if (typeof window !== "undefined") {
+export function createInputDevices(doc = document) {
+  const win = doc.defaultView, nav = win.navigator;
   let storage;
-  try { storage = localStorage; } catch {}
-  const handheld = startupPolicy({ coarse: matchMedia("(pointer: coarse)").matches,
-    mobile: navigator.userAgentData?.mobile, userAgent: navigator.userAgent,
-    platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints }).mobile;
-  globalThis.GHInput = new InputDevices({ storage, handheld, win: window, doc: document });
+  try { storage = win.localStorage; } catch {}
+  const handheld = startupPolicy({ coarse: win.matchMedia?.("(pointer: coarse)").matches,
+    mobile: nav.userAgentData?.mobile, userAgent: nav.userAgent,
+    platform: nav.platform, maxTouchPoints: nav.maxTouchPoints }).mobile;
+  return new InputDevices({ storage, handheld, win, doc, getPads: () => nav.getGamepads?.() });
 }

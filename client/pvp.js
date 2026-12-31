@@ -1,24 +1,17 @@
 import { requestFullscreenElement } from "./screen-orientation.js";
-import { installMenuScore } from "./menu-score.js";
 import { Connection } from "./net.js";
-import { Engine } from "./engine.js";
 import { installMenuPages } from './menu-layout.js';
-import { createNativeReports } from './native-report.js';
 import { loadApiConfig } from "./api-config.js";
 import { createOnlineLobby, difficultyLabel } from "./online-lobby.js";
 import { createHostedTraining, usesTrainingEngine } from "./hosted-training.js";
-import { createSoloSession } from "./solo-session.js";
-import { prepareOnlineActors, prepareOnlinePresentation, previewOnlineActors, previewOnlineEngine } from "./online-presentation.js";
 import { RoomSession } from "./room-session.js";
 import { mapLoader } from "./room-scene.js";
 import { MatchLoading } from './match-loading.js';
 import { createTrainingPicker } from "./training-picker.js";
-import { classicTraining, prepareClassicTraining } from './classic-training.js';
 import { ToyAccount } from "./toy-account.js";
 import { isLocalDevSession, requireToyIdentity, showBilibiliLoginPrompt } from "./toy-play-auth.js";
 import { OnlineKills } from "./online-kills.js";
 import { installToyMenus } from "./toy-menu.js";
-import { installTrainingKills } from "./training-kills.js";
 import { installTouchSettings } from "./touch-settings.js";
 import { installInputSettings } from "./input-settings.js";
 import { installNativeProgress } from "./native-progress.js";
@@ -29,9 +22,10 @@ import { createMenuRouter } from "./ui/menu-router.js";
 import { configureMenuSlots } from "./ui/menu-slots.js";
 import { installMWLobby } from "./ui/lobby-theme.js";
 
-export async function startGame(runtime) {
+export async function startGame(runtime, createLegacyPlay) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const net = new Connection();
-  const engine = new Engine(net, { runtime });
   const account = new ToyAccount();
   const localDev = isLocalDevSession({ account });
   const onlineKills = new OnlineKills(account);
@@ -41,12 +35,11 @@ export async function startGame(runtime) {
   const trainingPreview = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
   const multiplayerEnabled = document.documentElement.dataset.apiOrigin !== "";
   let identityAuthBusy = false;
-  const { ctx, devices, touch, game } = runtime;
-  installMenuScore(ctx.audio);
+  const { ctx, devices, touch } = runtime;
+  runtime.progressBridge?.bindAccount?.(account);
   runtime.configureSession(net.metrics);
   const menus = ctx.hud.menus;
-  const router = createMenuRouter(menus);
-  let trainingRequest = null, activeTraining = null;
+  const router = menus._router ?? createMenuRouter(menus);
   const matchLoading = new MatchLoading({ cancel: () => void leave() });
   installTouchSettings({ menus, controls: touch, router });
   installInputSettings({ menus, devices, controls: touch });
@@ -95,30 +88,30 @@ export async function startGame(runtime) {
       !(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
   }
   syncFullscreenResume();
-  document.addEventListener("fullscreenchange", syncFullscreenResume);
-  document.addEventListener("webkitfullscreenchange", syncFullscreenResume);
-  devices?.addEventListener("change", syncFullscreenResume);
+  document.addEventListener("fullscreenchange", syncFullscreenResume, { signal });
+  document.addEventListener("webkitfullscreenchange", syncFullscreenResume, { signal });
+  devices?.addEventListener("change", syncFullscreenResume, { signal });
 
 
   const origin = document.documentElement.dataset.apiOrigin;
-  const previewScene = previewOnlineActors(location.hostname, query.get("online"));
-  const previewActors = previewScene || previewOnlineActors(location.hostname, query.get("actors"));
-  // The independent client takes over only the combat part of this room.
-  // Never give a renderer its own identity, transport, or progress account.
-  const previewGame = multiplayerEnabled && previewOnlineEngine(location.hostname, query.get("online"));
-  const online = previewGame ? new (await import('./online-game.js')).OnlineGame({
+  const legacy = createLegacyPlay?.({ runtime, account, net, router, matchLoading, dragButton, query, inMatch: () => inMatch() });
+  // The renderer is a client of this session, never a second owner of
+  // authentication, transport or progress.
+  const useOnlineGame = !legacy || (multiplayerEnabled && legacy.useOnlineGame);
+  const online = useOnlineGame ? new (await import('./online-game.js')).OnlineGame({
     net, runtime, account, router, getProgression: () => progression,
     changedAccount: () => onlineKills.changedAccount,
     gate: { canEquipWeapon: id => challenges.canEquipWeapon(id) },
     onError: error => session.fail(error),
-  }) : engine;
-  const matchActive = () => engine.active || online.active;
+  }) : legacy.engine;
+  let hosted = null;
+  const matchActive = () => !!(legacy?.engine.active || online.active || hosted);
   const session = new RoomSession({
-    preparePresentation: previewScene ? prepareOnlinePresentation : previewActors ? prepareOnlineActors : undefined,
+    preparePresentation: legacy?.preparePresentation,
     net, engine: online, account, onlineKills, loading: matchLoading, authorize: authorizePlayer,
     getMap: mapLoader(origin, location.href),
     async config() {
-      if (online === engine) void nativeReports.prepare();
+      if (!useOnlineGame) legacy.prepareReport();
       const config = await loadApiConfig(origin, location.href);
       if (query.get("transport") === "webrtc" || document.documentElement.dataset.preferredTransport === "webrtc")
         config.preferredTransport = "webrtc";
@@ -132,11 +125,8 @@ export async function startGame(runtime) {
     },
   });
   const lobby = session.ui;
-  if (previewGame && $("online-room")) $("online-room").matchStats = () => online.stats();
-  else if (previewActors && $("online-room")) {
-    $("online-room").actorStats = () => engine.onlineActorView?.stats() ?? null;
-    if (previewScene) $("online-room").weaponStats = () => engine.onlineViewmodel?.stats() ?? null;
-  }
+  if (useOnlineGame && $("online-room")) $("online-room").matchStats = () => online.stats();
+  else legacy?.attachPreview($("online-room"));
   const { page, onlinePicker, syncModeSelection, setJoinBusy, status, error, render: renderRoom, catalog: ensureCatalog } = lobby;
   function onJoined() {
     roomButton.hidden = false;
@@ -158,9 +148,8 @@ export async function startGame(runtime) {
       status("已退出房间。空位由人机接替。");
     }
   }
-  let solo = null, hosted = null;
-  const inMatch = () => (solo ?? session).inMatch;
-  const leave = () => (solo ?? session).leave();
+  const inMatch = () => (legacy?.solo ?? session).inMatch;
+  const leave = () => (legacy?.solo ?? session).leave();
   const command = value => session.command(value);
   const join = (...args) => session.join(...args);
 
@@ -169,35 +158,19 @@ export async function startGame(runtime) {
     difficultyLabel, onStart: startTraining,
     onBack() {
       if (hosted) return hosted.cancel();
-      if (trainingRequest) { cancelTraining(); return; }
-      if (solo) { void solo.leave(); return; }
+      if (legacy?.busy) { legacy.cancelTraining(); return; }
+      if (legacy?.solo) { void legacy.solo.leave(); return; }
       menus.go("main");
       training?.focus({ preventScroll: true });
     },
   });
 
-  function cancelTraining() {
-    const request = trainingRequest;
-    if (!request) return;
-    // Keep the controls disabled until a decoder that cannot be interrupted
-    // has finished releasing its resources.
-    request.abort();
-    matchLoading.hide();
-    engine.cancelDeployment();
-    trainingPicker.status('已取消加载');
-  }
-
-  function releaseTraining() {
-    activeTraining?.dispose();
-    activeTraining = null;
-  }
-
   async function startTraining({ map, mode, difficulty }) {
-    if (solo || hosted || trainingRequest || session.room || session.busy) return;
+    if (legacy?.solo || hosted || legacy?.busy || session.room || session.busy) return;
     trainingPicker.status('');
     ctx.audio.init();
     if (runtime.borrowCanvas && usesTrainingEngine({
-      map, mode, preview: trainingPreview, renderer: query.get('training'),
+      map, mode, preview: trainingPreview, renderer: query.get('training'), independent: runtime.independent,
     })) {
       trainingPicker.setDisabled(true);
       hosted = createHostedTraining({
@@ -206,7 +179,7 @@ export async function startGame(runtime) {
         onExit(message, home) {
           hosted = null;
           trainingPicker.setDisabled(false);
-          ctx.hud.show('menu');
+          if (home || legacy) ctx.hud.show('menu');
           if (!home) menus.go('training', true);
           trainingPicker.status(message || '');
           toyMenus.render();
@@ -214,49 +187,8 @@ export async function startGame(runtime) {
       });
       return hosted.start();
     }
-    void nativeReports.prepare();
-    if (mode !== classicTraining) {
-      solo = createSoloSession({
-        engine, account, progression, loading: matchLoading, map, mode, difficulty,
-        onExit(message) {
-          solo = null;
-          trainingPicker.setDisabled(false);
-          dragButton.hidden = true;
-          menus.go('training', true);
-          trainingPicker.status(message || '');
-        },
-      });
-      trainingPicker.setDisabled(true);
-      return solo.join('quick');
-    }
-    const request = trainingRequest = new AbortController();
-    const { signal } = request;
-    trainingPicker.setDisabled(true);
-    matchLoading.begin(map.name, classicTraining.name, { message: '正在读取地图配置', cancelLabel: '取消加载', onCancel: cancelTraining });
-    // Reserve the user gesture for mouse capture like online deployment.
-    engine.prepareDeployment();
-    try {
-      activeTraining = await prepareClassicTraining({
-        engine, map, signal, loading:matchLoading,
-      });
-      signal.throwIfAborted();
-      engine.deploymentRequested = false;
-      router.act('deploy', 1);
-      matchLoading.finish();
-    } catch (failure) {
-      releaseTraining();
-      if (!signal.aborted) {
-        engine.cancelDeployment();
-        matchLoading.hide();
-        ctx.hud.show('menu');
-        menus.go('training', true);
-        trainingPicker.status(failure.name === 'TimeoutError' ? '读取地图配置超时，请重试。' : failure.message || '加载失败，请重试。');
-      }
-    } finally {
-      trainingRequest = null;
-      trainingPicker.setDisabled(false);
-      trainingPicker.focus();
-    }
+    if (legacy) return legacy.startTraining({ map, mode, difficulty });
+    trainingPicker.status('当前地图或模式尚未就绪，请返回重试。');
   }
 
   router.registerHorizontal("online", (focused, delta) => {
@@ -293,29 +225,27 @@ export async function startGame(runtime) {
     }
   });
 
-  const originalResume = menus.cb.onResume,
-    originalQuit = menus.cb.onQuit,
-    originalAgain = menus.cb.onAgain;
-  menus.cb.onResume = () => hosted ? hosted.resume() : matchActive() ? resume() : originalResume();
-  menus.cb.onQuit = () => {
-    if (hosted) return hosted.quit();
-    if (solo && menus.page === "end") return leave().then(() => menus.go("main"));
-    if (matchActive()) return leave();
-    try { originalQuit(); }
-    finally {
-      releaseTraining();
-      engine.resetNativeScene();
-    }
+  const actions = {
+    onResume() {
+      if (hosted) return hosted.resume();
+      if (matchActive()) return resume();
+      return false;
+    },
+    onQuit() {
+      if (hosted) return hosted.quit();
+      if (legacy?.solo && menus.page === "end") return leave().then(() => menus.go("main"));
+      if (matchActive()) return leave();
+      return false;
+    },
+    onAgain() {
+      if (hosted) return hosted.again();
+      if (legacy?.solo) return legacy.solo.leave().then(trainingPicker.start);
+      if (matchActive()) return openRoom();
+      return false;
+    },
   };
-  menus.cb.onAgain = () => {
-    if (hosted) return hosted.again();
-    if (solo) return solo.leave().then(trainingPicker.start);
-    if (matchActive()) {
-      openRoom();
-      return;
-    }
-    originalAgain();
-  };
+  if (legacy) legacy.bindMenuActions(actions);
+  else menus.bindSession(actions);
   const progression = installNativeProgress({
     runtime, account,
     onLoadoutChange() {
@@ -329,25 +259,22 @@ export async function startGame(runtime) {
     account, engine: { ctx, player: runtime.player, get active() { return matchActive(); } },
     progression, access, localDev, router,
   });
-  installWeaponGate({ access, engine, progression, authorize: toyMenus.authorize, router });
-  const nativeReports = createNativeReports({
-    runtime, engine, progression,
-    classic: () => activeTraining && { mapName: activeTraining.mapName, confirmedKills: trainingKills.confirmedKills },
-  });
-  installMenuPages(menus, document, () => hosted?.mapName ?? activeTraining?.mapName, nativeReports);
+  installWeaponGate({ access, engine: legacy?.engine ?? { ctx }, progression, challenges, authorize: toyMenus.authorize, router, publish: !runtime.independent });
+  runtime.progressBridge?.setWeaponPolicy?.(id => challenges.canEquipWeapon(id));
+  const reports = legacy?.bind({ trainingPicker, progression, isOnline: matchActive });
+  installMenuPages(menus, document, () => hosted?.mapName ?? legacy?.trainingMapName, reports);
   installMWLobby({ menus, account, router });
-  const trainingKills = installTrainingKills({ runtime, account, progression, isOnline: () => matchActive() || !!hosted });
   function saveKills() {
-    trainingKills.sample();
+    legacy?.sample();
     void account.flush();
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      if (solo?.inMatch && game.state === "playing") engine.pause();
+      legacy?.pauseIfHidden();
       saveKills();
     }
-  });
-  addEventListener("pagehide", saveKills);
+  }, { signal });
+  addEventListener("pagehide", saveKills, { signal });
 
   function updateLoadout() {
     const canEquip = challenges?.canEquipWeapon?.(ctx.settings.primary) ?? access.canUse(ctx.settings.primary);
@@ -358,15 +285,12 @@ export async function startGame(runtime) {
     session.updateLoadout(ctx.settings.primary);
   }
   function openRoom() {
-    if (previewGame && online.active) online.showRoom();
-    else if (engine.active) {
-      engine.stopInput();
-      engine.dragActive = false;
-      engine.input.unlock();
-      engine.input.keys.clear();
-      game.state = inMatch() ? "paused" : "menu";
-    }
-    ctx.hud.show(inMatch() ? "pause" : "menu");
+    if (useOnlineGame && online.active) online.showRoom();
+    else if (legacy?.engine.active) legacy.showRoom();
+    // Only the old HUD requires an intermediate host screen to restore
+    // input. Enter the destination directly so the home page never paints
+    // over the report or the room, even for a single transition frame.
+    if (legacy) ctx.hud.show(inMatch() ? "pause" : "menu");
     menus.go("online");
     renderRoom();
     void ensureCatalog().catch(() => {});
@@ -402,19 +326,9 @@ export async function startGame(runtime) {
   function resume(drag = false) {
     if (!inMatch()) return openRoom();
     // Keyboard, controller and touch shortcuts can bypass disabled buttons.
-    if (!solo && !session.canResume) return;
-    if (previewGame && !solo) return online.resume(drag);
-    solo?.net.setPaused(false);
-    engine.lastUpdateAt = null;
-    game.state = "playing";
-    ctx.hud.show(null);
-    if (drag) engine.enableDrag();
-    else {
-      engine.dragMode = false;
-      engine.dragActive = false;
-      engine.releaseDrag();
-      engine.lock({ fallbackToDrag: true });
-    }
+    if (!legacy?.solo && !session.canResume) return;
+    if (useOnlineGame && !legacy?.solo) return online.resume(drag);
+    legacy.resume(drag);
   }
   router.registerActions({
     "fullscreen-resume": () => {
@@ -426,7 +340,7 @@ export async function startGame(runtime) {
       });
     },
     training: () => {
-      if (solo || session.room || session.busy) void leave().then(trainingPicker.open);
+      if (legacy?.solo || session.room || session.busy) void leave().then(trainingPicker.open);
       else trainingPicker.open();
     },
     ...(multiplayerEnabled ? {
@@ -444,23 +358,12 @@ export async function startGame(runtime) {
       "online-gunsmith": () => router.go("gunsmith", { returnTo: "online", onReturn: updateLoadout }),
     } : {}),
   }, { sound: "click" });
-  engine.addEventListener("lockerror", () => {
-    dragButton.hidden = false;
-    if (!inMatch()) return;
-    menus.pages.pause.querySelector('[data-act="resume"] em').textContent = "点击后锁定鼠标 ›";
-    ctx.hud.hint("点击「继续」锁定鼠标并返回战场；受限窗口可选择「拖动瞄准」。", 7);
-  });
-  engine.addEventListener("lockneeded", () => {
-    dragButton.hidden = false;
-    if (!engine.active || game.state !== "playing") return;
-    ctx.hud.hint("点击画面开始瞄准 · Esc 打开战术菜单", 10);
-  });
-  engine.addEventListener("lock", ({ detail: locked }) => {
-    if (locked) menus.pages.pause.querySelector('[data-act="resume"] em').textContent = "›";
-    if (!locked && inMatch() && game.state === "playing") engine.pause();
-  });
-  if (multiplayerEnabled) setInterval(() => {
+  const ping = multiplayerEnabled && setInterval(() => {
     if (net.writer) net.send({ type: "ping", nonce: performance.now() }).catch(() => {});
   }, 1500);
   if (multiplayerEnabled && query.has("pvp")) void openOnlineLobby();
+  return function releaseSession() {
+    lifetime.abort();
+    if (ping) clearInterval(ping);
+  };
 }

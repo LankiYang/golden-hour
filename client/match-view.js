@@ -47,18 +47,18 @@ export function createMatchView({
 }) {
   assertMatchCanvasReady(runtime);
   const { ctx, three: THREE, gfx, policy, devices } = runtime;
-  const { cooperative } = adapter;
+  const { cooperative, classic } = adapter;
   const progress = step => { if (!signal.aborted) onProgress?.(step); };
   const scale = () => gfx._renderScale ?? ctx.settings.renderScale;
   let modeView, scene, surface, disposed = false;
-  mountTrainingOverlay(root);
+  mountTrainingOverlay(root, classic);
   const overlay = root.querySelector('#hud'), standings = root.querySelector('#standings');
   const hud = withTacticalDisplay(createTrainingHud(root), signal, root, {
     cooperative, observer: () => scene?.watching,
     radar: (state, mark, observer) => modeView?.radar?.(state, mark, observer),
   });
   const input = createControls(target, onPause, signal, null, {
-    root, cooperative, getSettings: () => hostedInput(runtime),
+    root, cooperative, classic, getSettings: () => hostedInput(runtime),
   });
   const controls = {
     enable: input.enable, disable: input.disable, rearm: input.rearm,
@@ -81,6 +81,10 @@ export function createMatchView({
     disposed = true;
     try { audio.dispose(); }
     finally {
+      if (surface?.filters) {
+        surface.filters.dispose();
+        surface.filters = null;
+      }
       overlay.remove();
       standings.remove();
       if (scene) scene.dispose();
@@ -93,6 +97,7 @@ export function createMatchView({
     modeView = createModeView?.({
       THREE, gfx: surface.gfx, root: overlay, policy, signal, onProgress: progress, interact,
       device: () => controls.device,
+      bindingLabel: id => devices?.keyBindings?.label(id),
       interactLabel: () => controls.device === 'gamepad' ? 'LB' :
         controls.device === 'touch' ? '点按' : devices?.keyBindings?.label('interact') ?? 'H',
     });
@@ -117,6 +122,7 @@ export function createMatchView({
       screen(stage, state) {
         const playing = stage === 'playing';
         overlay.hidden = !playing;
+        if (playing) runtime.applyHudSettings?.(overlay, surface);
         hud.screen(stage, state);
         audio.setActive(playing);
       },

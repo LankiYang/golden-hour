@@ -105,6 +105,8 @@ export function createTrainingFx({ THREE: T, gfx, world, audio }) {
     sounds.event(e, me, preset, state);
     if (e.type === 'grenade') return flights.event(e);
     if (!me) return;
+    if (e.type === 'k9' && e.action === 'hit' && e.point && e.dir)
+      sparks.emit(point.fromArray(e.point), 8, 3, dir.fromArray(e.dir).negate());
     if (e.type === 'shot' && (e.local || e.id !== me.id)) {
       dir.set(e.dx, e.dy, e.dz);
       const range = e.local && e.range > 0 ? e.range : 100;

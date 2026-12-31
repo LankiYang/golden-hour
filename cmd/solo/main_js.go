@@ -87,11 +87,13 @@ func main() {
 			var hello struct {
 				game.Hello
 				IndividualReload bool `json:"individualReload"`
+				Classic          bool `json:"classic"`
 			}
 			if json.Unmarshal(raw, &hello) != nil || binding.ID != 0 {
 				return nil
 			}
 			hello.Hello.ShellReload = hello.IndividualReload
+			hello.Hello.Classic = hello.Classic
 			binding, err = h.Join(hello.Hello, peer{})
 			if err != nil {
 				peer{}.Close(err.Error())
@@ -111,6 +113,10 @@ func main() {
 		return nil
 	}))
 	m, _ := h.Catalog.PublicMap(h.Catalog.DefaultMap)
-	peer{}.Send(game.Event{"type": "ready", "catalog": h.Catalog.Public(), "map": m})
+	ready := game.Event{"type": "ready", "catalog": h.Catalog.Public(), "map": m}
+	if h.ClassicAvailable() {
+		ready["classic"] = true
+	}
+	peer{}.Send(ready)
 	select {}
 }

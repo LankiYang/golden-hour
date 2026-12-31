@@ -1,7 +1,7 @@
 import { joinHello } from "./lobby.js";
 import { MatchReportGate } from "./online-results.js";
 import { RoomScene } from "./room-scene.js";
-import { modeAdapter } from "./content-adapters.js";
+import { modeAdapter } from "./content-capabilities.js";
 import { roundRules } from "./round-hud.js";
 
 const unavailableSelection = "所选地图与模式当前不可用，请重新选择。";

@@ -24,17 +24,22 @@ export async function createStandaloneMatch({
   const cancel = () => { void net.leave(); };
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const { map: mapData, catalog } = await net.load();
+    const { map: mapData, catalog, classic } = await net.load();
     signal?.throwIfAborted();
     if (mapData.mapId !== map.id || mapData.version !== map.version || mapData.sceneSHA256 !== map.sceneSHA256)
       throw Error('单人地图版本不一致，请刷新游戏。');
-    const mode = catalog.modes?.find(entry => entry.id === modeId);
+    // A cached worker without the solo extension must not quietly launch
+    // ordinary TDM in response to a classic selection.
+    if (adapter.classic && classic !== true) throw Error('经典训练不可用，请刷新游戏。');
+    const workerMode = adapter.workerMode ?? modeId;
+    const mode = catalog.modes?.find(entry => entry.id === workerMode);
     if (mode?.clientAdapter !== adapter.clientAdapter ||
-        !catalog.maps.find(entry => entry.id === map.id)?.modes?.includes(modeId))
+        !catalog.maps.find(entry => entry.id === map.id)?.modes?.includes(workerMode))
       throw Error('该地图不支持' + adapter.name + '。');
-    const hello = joinHello('quick', '干员', undefined, { mapId: map.id, modeId });
+    const hello = joinHello('quick', '干员', undefined, { mapId: map.id, modeId: workerMode });
+    if (adapter.classic) hello.classic = true;
     const match = createMatchCore({
-      connection: net, mapData, modeId, cooperative,
+      connection: net, mapData, modeId: workerMode, cooperative, classic: adapter.classic,
       signal, onEvent, onError, onDeployment,
       connect: (connection, options) => connection.connect(options.hello),
     });

@@ -48,3 +48,33 @@ test('an opaque map can never leave a borrowed sampler on the lobby shadow pass'
   release();
   assert.deepEqual(released.sort(), ['depth', 'map']);
 });
+
+test('plain shadow casters share a depth pass only within their own map', () => {
+  const root = new THREE.Group(), other = new THREE.Group();
+  const geometry = new THREE.BoxGeometry();
+  const [a, b, textured, clipped, multi, next] = Array.from({ length: 6 }, () => {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    mesh.castShadow = true;
+    return mesh;
+  });
+  textured.material.map = new THREE.Texture();
+  clipped.material.clipShadows = true;
+  multi.material = [a.material, clipped.material];
+  root.add(a, b, textured, clipped, multi);
+  other.add(next);
+  const release = createSceneDisposer(root);
+  scopeSceneShadows(THREE, root);
+  scopeSceneShadows(THREE, other);
+  assert.ok(a.customDepthMaterial?.isMeshDepthMaterial);
+  assert.equal(a.customDepthMaterial, b.customDepthMaterial);
+  assert.notEqual(a.customDepthMaterial, textured.customDepthMaterial);
+  assert.notEqual(a.customDepthMaterial, next.customDepthMaterial);
+  assert.equal(clipped.customDepthMaterial, undefined);
+  assert.equal(multi.customDepthMaterial, undefined);
+  const releases = [];
+  for (const mesh of [a, textured, next])
+    mesh.customDepthMaterial.addEventListener('dispose', () => releases.push(mesh));
+  release();
+  release();
+  assert.deepEqual(releases, [a, textured]);
+});

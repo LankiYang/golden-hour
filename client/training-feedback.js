@@ -47,6 +47,10 @@ export function createTrainingFeedback() {
   }
   function event(e, me, state) {
     syncLife(me);
+    if (e.type === 'k9' && e.killer === me.id) {
+      if (e.action === 'hit' || e.action === 'destroyed') mark(e.action === 'hit' ? 'hit' : 'kill', false);
+      return;
+    }
     if (e.type === 'zombie-hit') {
       if (e.attacker !== me.id) return;
       mark(e.kill ? 'kill' : 'hit', e.head);

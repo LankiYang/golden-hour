@@ -6,6 +6,12 @@ import { ToyAccount } from './toy-account.js';
 
 const noop = () => {};
 
+test('the native solo launcher can mount a map without importing the lobby first', async () => {
+  const { mapSceneAdapter, modeAdapter } = await import('./content-capabilities.js');
+  for (const scene of ['hotel', 'gltf']) assert.equal(typeof mapSceneAdapter(scene)?.prepare, 'function');
+  for (const mode of ['teams', 'hardpoint', 'zombies']) assert.equal(typeof modeAdapter(mode)?.prepare, 'function');
+});
+
 async function fixture({ guest = false, cooperative = false } = {}) {
   const clouds = new Map(), calls = [], results = [], exits = [];
   const sdk = {

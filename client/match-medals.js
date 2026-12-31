@@ -1,6 +1,6 @@
 // These are kill medals, not hit counts. A head impact can fail to kill,
 // and each round can include uncredited substitutions on the same seat.
-export function createMatchMedals(stat, { networked = true } = {}) {
+export function createMatchMedals(stat, { networked = true, classic = false } = {}) {
   const chains = new Map();
   let kills = 0, deaths = 0, streak = 0;
   function medal(name) {
@@ -17,6 +17,10 @@ export function createMatchMedals(stat, { networked = true } = {}) {
   }
   function elimination(e, id) {
     if (e.local) return;
+    if (classic && e.type === 'k9' && e.action === 'destroyed' && e.killer === id) {
+      medal('K9 DESTROYED');
+      return;
+    }
     if (e.type === 'zombie-hit') {
       if (e.attacker === id && e.kill) {
         if (e.head) medal('HEADSHOT');
@@ -35,7 +39,9 @@ export function createMatchMedals(stat, { networked = true } = {}) {
     kills = e.kills;
     stat.streak = Math.max(stat.streak, ++streak);
     if (e.head) medal('HEADSHOT');
-    if (e.weapon === 'melee') medal('KNOCKOUT');
+    if (classic && e.dive) medal('DIVE KILL');
+    if (classic && e.weapon === 'k9') medal('K9 TAKEDOWN');
+    else if (e.weapon === 'melee') medal('KNOCKOUT');
     else if (e.weapon === 'frag') medal('FRAGGED');
     else if (e.range >= 35) medal('LONGSHOT');
     else if (e.range < 3 && e.weapon !== 'shotgun') medal('POINT BLANK');

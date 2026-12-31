@@ -69,6 +69,17 @@ test('pellets share one hit marker, a fatal hit becomes one kill and self damage
   assert.ok(calls[2].pan < 0);
 });
 
+test('classic K9 repeated pellet hits share one confirmation and destruction uses the last known position', () => {
+  const { state, me, event, calls, update } = fixture();
+  state.classic = { k9: [{ team: 1, x: -3, y: 0, z: -1 }] };
+  event({ type: 'k9', action: 'spawn', team: 1 });
+  for (let i = 0; i < 6; i++) event({ type: 'k9', action: 'hit', team: 1, killer: me.id });
+  update();
+  event({ type: 'k9', action: 'destroyed', team: 1, killer: me.id });
+  assert.deepEqual(calls.map(c => c.key), ['countdown', 'hit', 'blast']);
+  assert.ok(calls[2].pan < 0);
+});
+
 test('incoming audio agrees with the HUD without revealing the position of a grenade thrower', () => {
   const { state, event, calls, update } = fixture();
   state.players = [{ id: 2, x: 5, z: 0 }];

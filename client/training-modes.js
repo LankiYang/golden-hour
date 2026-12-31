@@ -2,6 +2,13 @@
 // release catalog and the Go worker must also accept the map/mode pair.
 export const defaultTrainingMode = 'tdm';
 const teams = Object.freeze({ clientAdapter: 'teams', name: '团队死斗', teamProgress: true });
+// Classic is an explicit solo option on an existing team map. It never
+// registers a room mode or becomes selectable in an online catalog.
+export const classicTraining = Object.freeze({ id: 'classic', name: '经典训练' });
+const classic = Object.freeze({
+  ...teams, name: classicTraining.name, classic: true, workerMode: defaultTrainingMode, style: 'modes/classic-view',
+  view: () => import('./modes/classic-view.js').then(module => module.createClassicView),
+});
 const survival = Object.freeze({
   clientAdapter: 'zombies', cooperative: true, teamProgress: false, actorSet: 'cordon', style: 'modes/cordon-training-hud',
   view: () => import('./modes/cordon-training.js').then(module => module.createCordonTrainingView),
@@ -20,6 +27,11 @@ const adapters = new Map([
 // JSON entries cannot opt into team progression by claiming a client adapter.
 const variantAdapter = Symbol('registered team variant');
 export function trainingAdapter(modeId, profile) {
+  if (modeId === 'classic') {
+    if (profile?.classic === true && !profile.cooperative && profile.modes?.some(mode => mode.id === defaultTrainingMode))
+      return classic;
+    return;
+  }
   const entry = profile?.modes?.find(mode => mode.id === modeId);
   const adapter = adapters.get(modeId) ?? entry?.[variantAdapter];
   if (profile && (!entry || !!profile.cooperative !== !!adapter?.cooperative)) return;

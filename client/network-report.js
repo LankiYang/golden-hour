@@ -2,7 +2,7 @@ import { setTeamPerspective } from './allegiance.js';
 import { createMatchReport } from './hosted-training-report.js';
 import { hideShotStats, showReportNotice } from './round-hud.js';
 import { pausePage } from './match-pause-board.js';
-import { teamLobby } from './modes/teams.js';
+import { teamLobby } from './modes/team-lobby.js';
 import { verifiedShots } from './shot-stats.js';
 
 const counter = value => Number.isSafeInteger(value) && value >= 0;

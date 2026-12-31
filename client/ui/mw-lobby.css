@@ -589,8 +589,15 @@ body.compact-menu[data-menu-layout="portrait"][data-menu-density="tight"] #ui #p
   }
   body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .toy-profile {
     grid-area: auto / 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     border: 0;
     padding: 0;
+  }
+  body.compact-menu[data-menu-layout="wide"] #ui #pg-main.mw-lobby .toy-profile > .btn {
+    grid-area: 1 / 2;
+    width: auto;
+    white-space: nowrap;
   }
   body.compact-menu #ui #pg-main.mw-lobby .mw-card-eyebrow {
     font-size: 9px;

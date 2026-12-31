@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { decodeOperators } from '../client/startup-geometry.js';
 import { parseStartupPackHeader } from '../client/startup-pack.js';
+import { syncFactoryIcons } from './armoury-icons.mjs';
 
 export const marker = '/* golden-hour-arsenal-v2 */';
 
@@ -250,26 +251,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const previous = hash(source), next = hash(adapted);
   if (previous !== next) {
     const updates = [];
-    // Update armoury.json: rekey source + add placeholder factory icons for the 4 new guns
-    // so 47% HUD boot never triggers a synchronous studio render before GLBs stream in!
+    // Preserve baked model art. The offline icon baker handles new models.
     const armouryURL = new URL('assets/armoury.json', root);
     const armoury = JSON.parse(fs.readFileSync(armouryURL, 'utf8'));
     if (armoury.source !== previous) throw Error('Startup pack is obsolete: armoury.json');
     armoury.source = next;
-    const flatMap = new Map(armoury.flat);
-    const cardsMap = new Map(armoury.cards);
-    const arFlat = flatMap.get('ar');
-    const arShaded = armoury.shaded?.ar;
-    for (const [id, slots] of Object.entries(weaponSlotTable)) {
-      const key = `${id}|${['optic', 'muzzle', 'underbarrel', 'magazine', 'stock'].map(s => slots[s][0]).join('.')}|factory`;
-      if (!flatMap.has(id) && arFlat) flatMap.set(id, { ...arFlat, id });
-      if (!flatMap.has(key) && flatMap.has(id)) flatMap.set(key, { ...flatMap.get(id), id });
-      if (!armoury.shaded[id] && arShaded) armoury.shaded[id] = arShaded;
-      if (!cardsMap.has(key) && armoury.shaded[id]) cardsMap.set(key, armoury.shaded[id]);
-    }
-    armoury.flat = Array.from(flatMap.entries());
-    armoury.cards = Array.from(cardsMap.entries());
-    updates.push([armouryURL, JSON.stringify(armoury)]);
+    updates.push([armouryURL, JSON.stringify(syncFactoryIcons(armoury))]);
 
     // Rekey grips.json
     const gripsURL = new URL('assets/grips.json', root);

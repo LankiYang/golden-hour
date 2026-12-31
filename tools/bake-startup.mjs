@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { decodeOperators } from "../client/startup-geometry.js";
+import { mergeStudioIcons } from "./armoury-icons.mjs";
 const root = path.resolve(import.meta.dirname, "..");
 const bundleHash = createHash("sha256").update(await fs.readFile(path.join(root, "dist/game.js"))).digest("hex");
 const exportCode = `
@@ -57,13 +58,16 @@ http
           throw Error("invalid pack");
         value.source = bundleHash;
         await fs.mkdir(path.join(root, "assets"), { recursive: true });
-        await fs.writeFile(
-          path.join(root, "assets/armoury.json"),
-          JSON.stringify(value),
-        );
+        const target = path.join(root, "assets/armoury.json");
+        const previous = await fs.readFile(target, "utf8").catch(error => {
+          if (error.code !== "ENOENT") throw error;
+          return "null";
+        });
+        const atlas = JSON.stringify(mergeStudioIcons(value, JSON.parse(previous)));
+        await fs.writeFile(target, atlas);
         console.log(
           "Baked assets/armoury.json:",
-          Buffer.byteLength(data),
+          Buffer.byteLength(atlas),
           "bytes",
         );
         res.end("ok");

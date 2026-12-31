@@ -1,6 +1,6 @@
 # Golden Hour FPS 引擎扩展指南
 
-九张团队地图共用 Go 规则、出生、导航和伤害判定。联机由服务端推进，单人训练由浏览器内的 Go WASM 线程推进。运动场内容包另外提供无尽尸潮与限时守点。五张原有地图还可以选择经典训练，沿用 JavaScript 的军犬和飞扑机制。不同入口共享数据格式，各自负责对局时钟、输入、暂停和退出。
+九张团队地图共用 Go 规则、出生、导航和伤害判定。联机由服务端推进，单人训练由浏览器内的 Go WASM 线程推进。运动场内容包另外提供无尽尸潮与限时守点。五张地图的经典训练在新入口使用本地 Go 模拟，包括军犬、飞扑与卧倒。旧入口留作对照。
 
 ## 从哪里改
 
@@ -11,7 +11,8 @@
 | 新目标、复活条件、胜负规则 | 新建实现 `ModeRuntime` 的 Go 文件 | 每个房间由 `ModeRegistration.New` 创建独立实例 |
 | 枪械参数 | [武器数值](../tools/weapon-source/balance.mjs) | [生成器](../tools/sync-weapon-catalog.mjs) 与渲染器适配脚本 |
 | 枪械槽位、模型、配件与解锁 | [武器目录](../client/weapon-catalog.js) | Go 武器表、客户端枪匠与存档 |
-| 联机地图、HUD 和大厅 | [适配器注册](../client/content-adapters.js) | [RoomScene](../client/room-scene.js) 负责装载和释放 |
+| 首页和菜单 | [入口选择](../client/entry.js)、[独立启动](../client/boot-engine.js)、[大厅组装](../client/shell-runtime.js) | [菜单](../client/shell-menus.js)、[枪匠](../client/shell-gunsmith.js)、[设置](../client/shell-settings.js)、[进度](../client/shell-progress.js) |
+| 地图、模式和大厅 | [共享能力表](../client/content-capabilities.js) | [RoomScene](../client/room-scene.js) 负责加载和释放。仅旧路径需要[兼容挂载器](../client/content-adapters.js) |
 | 单人和联机共用的战斗 | [对局核心](../client/match-core.js) 与 [战斗画面](../client/match-view.js) | [本地模拟](../client/standalone-match.js) 绑定 Worker，[联机对局](../client/network-match.js) 绑定房间已经建立的连接 |
 | 原菜单联机试用 | [OnlineGame](../client/online-game.js) 与 [房间会话](../client/room-session.js) | [模式选择](../client/network-mode.js)、[配装](../client/online-kit.js)、[联机战报](../client/network-report.js) |
 | 单人场景与功能支持 | [场景目录](../client/maps/standalone.js)、[模式目录](../client/training-modes.js) | [大厅接入](../client/hosted-training.js)、[视图](../client/training-scene.js)、[本地对局](../client/standalone-match.js) |
@@ -29,20 +30,22 @@
 
 | 入口 | 用途 | 生命周期 |
 | --- | --- | --- |
-| [原首页](http://127.0.0.1:19081/) | 本机通过原菜单进入单人训练。当前目录有 9 个团队死斗、3 个热点争夺，含运动场包时另有 2 个合作玩法 | 大厅仍需旧游戏包。训练借用同一 WebGL 画布，场景、武器、操作、战术 HUD 和模拟线程由新模块管理。退回后恢复大厅 |
-| [原版训练对照](http://127.0.0.1:19081/?training=native) | 比较同一张地图在两套渲染路径的表现 | 保留原有训练和联机入口。非回环地址仍默认使用原路径，可用 `?training=standalone` 显式开启新训练 |
+| [独立首页](http://127.0.0.1:19081/) | 从原菜单进入联机或单人。单人支持 9 个团队死斗、3 个热点争夺、5 个经典训练，另有 2 个运动场玩法 | 大厅、枪匠和对局轮流使用一个 WebGL 2 上下文。退出后恢复大厅和当前设置 |
+| [兼容大厅](http://127.0.0.1:19081/?runtime=legacy)与[原版训练](http://127.0.0.1:19081/?training=native) | 比较同一张地图的两套渲染路径 | 双入口服务支持对照，独立构建不提供旧包 |
 | [独立开发页](http://127.0.0.1:19081/training.html?map=favela&quality=high) | 5v5 团队训练、双枪、枪匠和操作调试 | 独立创建 WebGL 2 和本地模拟，不加载 `dist/game.js`。配装和战绩仅供本页调试 |
 | [独立地图漫游](http://127.0.0.1:19081/renderer.html?map=hotel) | 检查发布目录中的 glTF 场景与酒店第 3 版 | 不启动大厅、模拟、对战网络或账号 |
-| [本地联机试用](http://127.0.0.1:19081/?online=standalone&transport=webrtc) | 用原大厅、原身份检查及原房间接入独立远端干员与第一人称武器 | 仅回环地址启用。`?actors=standalone` 可单测远端干员。移除参数即走原路径 |
-| [本地联机战斗引擎](http://127.0.0.1:19081/?online=engine&transport=webrtc) | 从原房间切到独立相机、角色、武器、输入、音效、HUD 与预测 | 回环地址且开启多人服务时可用。沿用原登录、暂停与结算界面。默认联机路径保持原样 |
+| [兼容大厅内的角色对照](http://127.0.0.1:19081/?online=standalone&transport=webrtc) | 用原大厅、原房间接入独立远端干员与第一人称武器 | 仅回环地址启用。`?actors=standalone` 可单测远端干员 |
+| [兼容大厅内的战斗对照](http://127.0.0.1:19081/?online=engine&transport=webrtc) | 从旧房间切到独立相机、角色、武器、输入、音效、HUD 与预测 | 保留原大厅，方便单独定位战斗差异。只接受已启用多人服务的回环地址 |
 
-[bootstrap.js](../client/bootstrap.js) 定位宿主并注册 Three.js，调用 `startGame(runtime)`。[native-runtime.js](../client/native-runtime.js) 解析宿主对象并提供模型、场景、渲染器和输入依赖。新增宿主能力应通过适配层显式传递。[迁移说明](standalone-training.md) 区分独立页和从原大厅进入的单人对局。
+[独立入口](../client/boot-engine.js)并行加载 Three.js、菜单与联机会话，再由 [shell-runtime.js](../client/shell-runtime.js)装配设置、音频、操作、成长、枪匠与大厅。玩家仍在同一套 HTML 和菜单中操作。[对战入口](../client/pvp.js)为两条路径创建同一套连接、身份、进度与房间服务。仅兼容入口通过 [bootstrap.js](../client/bootstrap.js)传入 [legacy-play.js](../client/legacy-play.js) 的旧运行时适配器。新功能通过显式参数和菜单回调接入，独立入口无需读取 `window.GH`。
+
+本机双入口开发服务默认选择新大厅。正式双入口保持原默认值。仅分发独立客户端时，Go 原始资源目录用 `-engine-only`，静态打包用 `node tools/package-toy.mjs --engine --cordon-field --api-origin '' --out bin/engine-playtest`。空 API 地址只提供单人。两种产物共用[资源清单](../internal/transport/engine-files.json)，模型资源名和 HTML 地址规则不同。不能将 Toy 产物直接当作 Go 的 `-root`。新增依赖请核对静态导入、动态导入与 Worker 路径，运行 `node tools/check-content.mjs --engine --cordon-field`。详见[验收记录](benchmarks/engine-shell-20261231.md)。
 
 [原菜单导航](../client/ui/menu-router.js) 将页面、按键、点击、返回栈和可见性回调集中管理。训练和联机的选图页沿用现有菜单结构。添加页面时注册处理器，把未消费的动作留给宿主，避免每个页面另行包装键盘入口。入口实现见 [training-picker.js](../client/training-picker.js) 和 [online-lobby.js](../client/online-lobby.js)。
 
-[大厅场景](../client/maps/operator-stage.js) 只持有大厅相机、灯光环境、画质预算与绘制时机。它通过参数接收干员和停机坪，由[宿主适配器](../client/maps/operator-lobby.js)读取当前配装并接收菜单帧。原菜单训练通过 `borrowLobby` 暂停大厅绘制，再用 [borrowRenderSurface](../client/render-surface.js) 复用同一个渲染器。退出按最新画质和窗口尺寸恢复宿主，不能把进场时的像素比例写回玩家新选的画质。
+[独立大厅](../client/shell-stage.js)持有画布与渲染时钟，向[停机坪](../client/maps/operator-stage.js)传入干员和背景。干员从当前获准配装取主武器，使用对局骨骼、握点和大厅专属服装。枪匠与对局通过[渲染器借用接口](../client/render-surface.js)接管画布，归还时按最新画质与尺寸恢复。菜单武器预览不修改玩家生命或战斗装备。兼容入口保留[旧适配器](../client/maps/operator-lobby.js)。
 
-[武器安装器](../client/combat-models.js) 先处理当前主武器和启动时已经预取的默认步枪。首页首次呈现后，移动端同时准备一件后台模型，桌面端最多两件。空位优先给枪匠正在展示、实战手里或当前配装的主武器。大厅以外的烘焙和基准入口仍可一次性准备全部模型。新武器须验证文件解码失败、菜单切换、模型迟到和提前进入对局。
+独立入口按配装通过[模型加载器](../client/weapon-model.js)获取主武器。涂装解码与模型下载可以并行，默认枪不需要读取涂装包。大厅、对局和枪匠各自管理 GPU 纹理，在会话内共享原始像素。兼容入口继续使用[武器安装器](../client/combat-models.js)按需预热。
 
 各入口都经 [three-runtime.js](../client/three-runtime.js) 注册同版本 Three.js r180。独立页请求单独的浏览器构建。GLTFLoader 与渲染器共用构造函数和资源编号。修改 Three 版本时先确认宿主版本，再从锁定依赖运行 `npm run vendor-map-loader`。
 
@@ -62,11 +65,11 @@
 - [菜单时钟](../client/report-clock.js)把原菜单的帧时间交给当前战报。切页、隐藏和重开释放动画。减少动态效果时立即显示终值。对局中切换账号会清除原账号的成长节点、精准度和开火数，公共记分板保留。[原路径适配](../client/native-report.js)在原对局准备时预取同一份战报视图，沿用宿主的结束回调。模块未加载或没有已绑定的对局时，保留原版生成器。
 - [射击统计](../client/shot-stats.js)只接受本人成绩中的有效计数。旧战斗代码通过[回合记录](../client/round-record.js)区分恢复席位与新入场，独立联机由[网络战报](../client/network-report.js)处理，独立单人从本地模拟读取。三者共用[击杀勋章](../client/match-medals.js)。爆头勋章按致命击杀计算，一次击杀前有多次头部命中也只算一次。
 - [武器挑战](../client/weapon-challenges.js)负责条件与进度计算。[旧界面适配](../client/rpk-challenges.js)保留原入口和武器政策。结算只读上一局确认的成长与精通，加载期间同步到的其他设备击杀不会计入本局。新增挑战时同时核对枪匠、武器访问政策、局内通知、结算以及旧档恢复。
-- [纯页面检查](../tools/qa-local/report-isolated.mjs)独立验证战报。原大厅仍负责启动、输入焦点、解除鼠标锁和跳转，`dist/game.js` 仍属于发布依赖。
+- [纯页面检查](../tools/qa-local/report-isolated.mjs)独立验证战报。实际对局交给当前菜单管理焦点、解除鼠标锁和跳转。结束后返回房间无需中途展示首页。
 
 ### 接入新的内容
 
-- `trainingByMap` 读取发布目录。独立单人还要通过 `standaloneSceneSupported` 和 `trainingAdapter`。合作模式必须声明对应的角色资源集。模拟端会再次校验地图、版本、场景哈希及模式。只有支持的组合才走新训练路径，经典训练始终保留原实现。
+- `trainingByMap` 读取发布目录。独立单人还要通过 `standaloneSceneSupported` 和 `trainingAdapter`。合作模式必须声明角色资源集。模拟端再次校验地图、版本、场景哈希及模式。经典训练只在支持该能力的单人地图启用，禁止用联机命令切入。
 - 地图适配器提供场景准备、恢复及释放。酒店使用 [独立灯光与材质](../client/maps/hotel-standalone.js)，联机仍保留原酒店的活动道具和物理。为地图新增镜像或离屏通道时，每个相机要独立更新可见范围，切换到无反射档位后释放渲染目标。
 - 联机的 [RoomScene](../client/room-scene.js) 先核对目录，再装载地图和模式。地图声明 `sharedActorLayer` 后才能挂共享干员。模式声明 `independentActors` 前必须能在没有原生骨骼的座位上完成雷达、命中、物理和观战。更换场景或退房时取消正在解码的模型并清理当前层。资源超时或不兼容时按层保留原画面。
 - [远端角色](../client/online-actor-view.js) 与碰撞代理共用一次插值采样。第一人称只借用现有渲染通道的场景和相机。换枪和换弹读取当前槽位与服务端确认的配件，未就绪期间继续显示原模型。`RoomSession` 和 `Engine` 仍拥有网络、生命、输入、弹量、命中与结算。禁止再启动一套联机模拟或让展示层发送开火命令。
@@ -142,15 +145,25 @@
 1. 在 [武器目录](../client/weapon-catalog.js) 增加 `wireId`、模型、解锁策略及配件选项。每个配件槽的第一项是出厂件，也是旧档默认值。保持现有槽位、配件顺序和协议上限 `[4, 6, 10]` 不变。增加第 11 把枪时要追加协议版本，核对客户端声明、服务端允许范围及旧客户端回退测试。
 2. 在 [数值表](../tools/weapon-source/balance.mjs) 设置近远伤害 `stats.dmg`、衰减区间 `stats.range`、每分钟射速 `stats.rpm`、最远射程 `reach`、换弹秒数 `reload`、散布 `spread` 和人机交战距离 `botDistance`。采用 `extendedBuild` 的枪械还要填写 `hipBloom` 和每个非出厂配件的 `attachments`。其中 `mag`、`reserve` 是绝对弹量，其余字段为倍率。无数值影响的配件填 `{}`。生成器会检查配件 ID 和允许的字段，再导出服务端配置。
 3. 常规导入枪械沿用 `model("文件名.glb")`，共用原生步枪动作。在 [装配参数](../client/weapon-rigs.js) 填写 GLB 节点、镜具和枪口坐标及世界模型握点，单位为米。在 [第一人称握持](../client/first-person-grip.js) 校准手腕、配件握姿及换弹接触点，位置单位为毫米。第一人称、枪匠和世界模型共用装配流程，M200 另有栓动和瞄准逻辑。
-4. [独立第一人称](../client/weapon-view.js) 和 [第三人称](../client/actor-view.js) 根据模型和动作定义装配。同步确认 [预设解析](../client/weapon-presets.js)、[角色挂点](../client/weapon-sockets.js)、近远景、复活后外观和 [同步协议](protocol.md#第三人称武器外观)。经典训练与原生联机继续使用 `dist/game.js` 的动作，仍要为兼容入口提供原生武器定义并核对后坐和换弹。通过以下命令生成 Go 表和资源。渲染器有变化时，按预烘焙工具输出打开本机地址，等其完成再进行下一步。提交变更前核对 AI、握枪、缩略图和启动包均由新构建生成。
+4. [独立第一人称](../client/weapon-view.js) 和 [第三人称](../client/actor-view.js) 根据模型和动作定义装配。同步确认 [预设解析](../client/weapon-presets.js)、[角色挂点](../client/weapon-sockets.js)、近远景、复活后外观和 [同步协议](protocol.md#第三人称武器外观)。兼容入口中的旧经典训练与原生联机继续使用 `dist/game.js` 的动作，仍要为兼容入口提供原生武器定义并核对后坐和换弹。通过以下命令生成 Go 表和资源。渲染器有变化时，按预烘焙工具输出打开本机地址，等其完成再进行下一步。提交变更前核对 AI、握枪、缩略图和启动包均由新构建生成。
 
 ```sh
 npm run sync-weapons
 npm run optimize
 npm run export-bots
 npm run bake-startup
+npm run bake-weapon-icons -- --all
+cp .local/weapon-icons/armoury.json assets/armoury.json
 node tools/bake-startup-pack.mjs
 ```
+
+### 武器缩略图
+
+[缩略图生成器](../tools/bake-weapon-icons.mjs)在离线浏览器里调用[对局和枪匠共用的模型加载器](../client/weapon-model.js)，按目录的原厂配装绘制剪影、线稿与透明彩色卡片。它直接从工作目录读取模型，不需要启动游戏服务，也不加载旧引擎。浏览器依赖的安装方法见[本机验收](../tools/qa-local/README.md#准备)。
+
+- 新武器或旧图重复时，运行 `npm run bake-weapon-icons`。默认只补缺图或与已有枪相同的图。只改了某把枪的模型时，使用 `npm run bake-weapon-icons -- --weapon vector`，可重复传入 `--weapon`。统一风格时使用 `--all`。
+- 先查看 `.local/weapon-icons/comparison.png`。确认轮廓、枪口方向和默认配件后再复制同目录的 `armoury.json`。只更新缩略图无需重新运行旧引擎的烘焙步骤。保留手雷、迷彩色样和版本标识。
+- [图集检查](../tools/armoury-icons.mjs)根据配件目录生成旧大厅所需的原厂查找键。旧工具重新生成色样时保留实际模型的图标。独立构建只保留普通 ID 和对应彩色卡片。运行 `npm run check-content` 和 `node --test tools/armoury-icons.test.mjs` 检查缺失、重复、图像尺寸和新旧入口的一致性。
 
 ## 构建和回归
 
@@ -166,10 +179,12 @@ node tools/field-assets.mjs
 npm run build-solo
 npm run check-content
 npm run check-content -- --cordon-field
+npm run check-content -- --engine --cordon-field
 make check
 go test ./...
 npm test
 npm run package-toy -- --cordon-field --out bin/verify
+npm run package-toy -- --engine --cordon-field --api-origin '' --out bin/verify-engine
 ```
 
 `check-content` 读取真实 Go 目录并对照客户端场景、模式、训练组合、武器顺序与渲染资源指纹。十图命令行打包从当次源码重新编译离线程序，结果直接写入产物目录。示例未指定联机地址，发布联机版前请按 [Toy 说明](toy.md) 设置后端。浏览器双人联机、武器存档和触屏布局的手动验收入口见 [本地整合测试](../tools/qa-local/README.md)。

@@ -1,19 +1,26 @@
 // Start tools/qa-local separately. Run all four layouts, or use
 // node tools/qa-local/network-layouts.mjs --size=667x320
+// Add --engine to start on the independent home page and forbid dist/game.js.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { configureGraphics, readRoomDiagnostics, waitForMenu } from './browser.mjs';
+import { configureGraphics } from './browser.mjs';
 
-const { values } = parseArgs({ options: { size: { type: 'string' } } });
+const { values } = parseArgs({ options: { size: { type: 'string' }, engine: { type: 'boolean', default: false } } });
+const { engine } = values;
 const selected = values.size ?? process.env.SINGLE_SIZE;
 const sizes = ['1120x630', '1024x768', '844x390', '667x320'];
 assert.ok(!selected || sizes.includes(selected), 'Choose --size=' + sizes.join(' or --size='));
 const origin = 'http://127.0.0.1:18095';
-const url = origin + '/?online=engine&transport=webrtc';
+const url = origin + (engine ? '/?runtime=engine' : '/?online=engine') + '&transport=webrtc';
 const out = '.local/integration/network-layouts-' + Date.now();
-const report = { url, layouts: [], errors: [], blocked: [] };
+const report = { url, engine, layouts: [], errors: [], blocked: [], legacyRequests: 0 };
 const save = () => writeFile(out + '/report.json', JSON.stringify(report, null, 2) + '\n');
+
+function legacyBundle(target) {
+  // Both the unversioned dev path and /assets/<version>/dist/game.js may be requested.
+  return /\/dist\/game\.js$/i.test(decodeURIComponent(target.pathname));
+}
 
 function setup({ origin, label }) {
   if (location.origin !== origin) return;
@@ -40,7 +47,14 @@ function setup({ origin, label }) {
       return super.setRemoteDescription(answer);
     }
   };
-  const qa = window.qa = { stats: () => document.querySelector('#online-room')?.matchStats?.(), starts: 0, welcomes: 0 };
+  const qa = window.qa = {
+    stats: () => document.querySelector('#online-room')?.matchStats?.(),
+    onPage: name => !!document.querySelector('#ui #pg-' + name + '.on:not([inert])')
+      ?.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    inGame: () => !document.querySelector('#ui').checkVisibility() &&
+      document.querySelector('#training-layer:not([hidden])')?.checkVisibility(),
+    starts: 0, welcomes: 0,
+  };
   // Subscribe once to the real room. A render adapter may replay its events.
   const dispatch = EventTarget.prototype.dispatchEvent;
   EventTarget.prototype.dispatchEvent = function(event) {
@@ -54,6 +68,23 @@ function setup({ origin, label }) {
       });
     }
     return dispatch.call(this, event);
+  };
+}
+
+// Keep failures useful even if startup stopped before the room was attached.
+// Do not log account or reconnect information from the connection.
+function diagnostics() {
+  const q = window.qa, s = q?.stats();
+  return {
+    runtime: document.documentElement.dataset.runtime,
+    page: document.querySelector('#ui .page.on')?.id,
+    room: q?.room?.room, phase: q?.room?.phase, round: q?.room?.round,
+    stage: s?.stage, tick: s?.tick, frames: s?.frames, ammo: s?.me?.ammo,
+    transport: q?.net?.metrics.transport, connected: !!q?.net?.writer,
+    starts: q?.starts, welcomes: q?.welcomes,
+    startup: document.querySelector('#startup-error:not([hidden])')?.textContent,
+    online: document.querySelector('#online-error:not([hidden])')?.textContent,
+    loading: document.querySelector('#match-loading:not([hidden]) [role="status"]')?.textContent,
   };
 }
 
@@ -199,7 +230,7 @@ async function inspectPauseBoard(roomId) {
 async function run(size) {
   const [width, height] = size.split('x').map(Number);
   const touch = size !== '1120x630';
-  const item = { size, touch, buttons: {}, images: [], problems: [] };
+  const item = { size, touch, buttons: {}, images: [], problems: [], legacyRequests: 0 };
   report.layouts.push(item);
   const tablet = size === '1024x768';
   const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch,
@@ -284,26 +315,62 @@ async function run(size) {
     assert.deepEqual(await page.locator('.online-team-actions button').allTextContents(),
       team === 0 ? ['已在先锋', '加入余烬'] : ['加入先锋', '已在余烬']);
   }
+  async function checkRuntime() {
+    const state = await page.evaluate(() => ({
+      runtime: document.documentElement.dataset.runtime,
+      legacyGlobals: ['GH', 'GHBoot', 'GHProgress', 'GHWeaponChallenges', 'GHToyAccess'].filter(key => key in window),
+      stats: typeof document.querySelector('#online-room')?.matchStats === 'function',
+    }));
+    assert.equal(state.runtime, engine ? 'engine' : 'legacy');
+    assert.equal(state.stats, true, 'The network match adapter is missing');
+    if (engine) {
+      assert.deepEqual(state.legacyGlobals, [], 'The independent client exposed legacy state');
+      assert.equal(item.legacyRequests, 0, 'The independent client requested dist/game.js');
+    }
+    return state.runtime;
+  }
+  const paused = () => wait(() => qa.stats()?.stage === 'paused' && qa.onPage('pause') &&
+    document.querySelector('#training-layer')?.hidden && !document.pointerLockElement &&
+    document.querySelectorAll('#p-board-in .rw:not(.hd)').length === 10);
   const pause = async () => {
     if (touch) await press('#training-layer #pause');
     else await page.keyboard.press('p');
-    await wait(() => qa.stats()?.stage === 'paused' && GH.debug.ctx.hud.menus.page === 'pause' &&
-      !document.pointerLockElement && document.querySelectorAll('#p-board-in .rw:not(.hd)').length === 10);
+    await paused();
+  };
+  const viewRoom = async () => {
+    await press('#pg-pause [data-act=online]');
+    await wait(id => qa.onPage('online') && qa.room.room === id && qa.room.phase === 'live' &&
+      qa.stats()?.stage === 'paused' && !document.querySelector('#online-resume').disabled, item.room.id);
   };
   try {
+    // Count even requests that fail or follow redirects, including preloads.
+    context.on('request', request => {
+      if (legacyBundle(new URL(request.url()))) {
+        item.legacyRequests++;
+        report.legacyRequests++;
+      }
+    });
     await context.route('**/*', route => {
       const target = new URL(route.request().url());
-      if (target.origin === origin) return route.continue();
-      report.blocked.push(target.origin);
+      if (target.origin === origin && (!engine || !legacyBundle(target))) return route.continue();
+      report.blocked.push({ size, origin: target.origin, path: target.pathname });
       return route.abort();
     });
-    await context.routeWebSocket('**/*', socket => socket.close());
+    await context.routeWebSocket('**/*', socket => {
+      report.blocked.push({ size, origin: new URL(socket.url()).origin });
+      return socket.close();
+    });
     page.on('pageerror', e => report.errors.push(size + ' ' + e.message));
     await page.addInitScript(configureGraphics);
     await page.addInitScript(setup, { origin, label: 'LMNO'[sizes.indexOf(size)] });
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await waitForMenu(page);
+    await wait(() => {
+      if (document.querySelector('#startup-error')?.hidden === false) throw Error('Game startup failed');
+      if (window.firstMenuReady === false) throw Error('The first menu frame exposed an unfinished lobby');
+      return window.firstMenuReady && qa.onPage('main') && !!document.querySelector('#online-map');
+    }, null, 90000);
     assert.equal(page.url(), url);
+    item.runtime = await checkRuntime();
     item.device = await page.evaluate(() => document.body.dataset.menuDevice);
     if (tablet) assert.equal(item.device, 'tablet');
     await buttons('home', '#pg-main', ['online', 'training', 'gunsmith', 'settings', 'toy-ranks', 'mastery']);
@@ -315,7 +382,7 @@ async function run(size) {
     await press('#online-map [data-map=killhouse]');
     await buttons('hall', '#pg-online', ['online-back', 'online-create', 'online-quick', 'online-refresh', 'online-gunsmith']);
     await press('#online-create');
-    await wait(() => qa.room?.phase === 'lobby' && qa.stats()?.stage === 'lobby' &&
+    await wait(() => qa.onPage('online') && qa.room?.phase === 'lobby' && qa.stats()?.stage === 'lobby' &&
       !document.querySelector('#online-room').hidden && !document.querySelector('#online-next').disabled &&
       document.querySelector('#match-loading').hidden, null, 90000);
     // Check the untouched viewport before any button trial can scroll it.
@@ -347,7 +414,7 @@ async function run(size) {
     await press('#online-next');
     await wait(id => {
       const s = qa.stats();
-      return qa.room?.room === id && s?.stage === 'playing' && s.phase === 'live' &&
+      return qa.room?.room === id && s?.stage === 'playing' && s.phase === 'live' && qa.inGame() &&
         s.map === 'killhouse' && s.me?.alive && s.frames > 1 && document.querySelector('#match-loading').hidden;
     }, item.room.id, 90000);
     assert.equal(await page.evaluate(() => qa.stats().device), touch ? 'touch' : 'keyboard');
@@ -357,16 +424,30 @@ async function run(size) {
     if (item.board.issues.length) item.problems.push({ board: item.board.issues });
     if (tablet) assert.equal(item.board.team, 1);
     await photo('pause');
-    await press('#pg-pause [data-act=online]');
-    await wait(id => GH.debug.ctx.hud.menus.page === 'online' && qa.room.room === id && qa.room.phase === 'live' &&
-      qa.stats()?.stage === 'paused' && !document.querySelector('#online-resume').disabled, item.room.id);
+    await viewRoom();
     await roomButtons('activeRoom', tablet ? 1 : 0);
     const active = item.activeRoster = await page.evaluate(inspectSeats);
     if (active.seats !== 10 || active.issues.length) item.problems.push({ active });
-    const tick = await page.evaluate(() => qa.stats().tick);
+    await photo('active-room');
+    // Back must restore the pause page without leaving the room. Returning to
+    // combat on the next visit must advance the same round, not start another.
+    await press('#pg-online [data-act=online-back]');
+    await paused();
+    await viewRoom();
+    const prior = await page.evaluate(() => {
+      const s = qa.stats();
+      return { tick: s.tick, frames: s.frames };
+    });
     await press('#online-resume');
-    await wait(t => qa.stats()?.stage === 'playing' && qa.stats().tick > t, tick);
-    assert.deepEqual(await page.evaluate(() => [qa.room.room, qa.starts, qa.welcomes]), [item.room.id, 1, 1]);
+    await wait(({ tick, frames }) => {
+      const s = qa.stats();
+      return qa.inGame() && s?.stage === 'playing' && s.tick > tick && s.frames > frames;
+    }, prior);
+    item.resumed = await page.evaluate(() => ({
+      id: qa.room.room, round: qa.stats().round, transport: qa.net.metrics.transport,
+      starts: qa.starts, welcomes: qa.welcomes,
+    }));
+    assert.deepEqual(item.resumed, { id: item.room.id, round: item.board.round, transport: 'webrtc', starts: 1, welcomes: 1 });
     await pause();
     await settle(page.locator('#pg-pause'));
     item.reopened = await page.evaluate(inspectPauseBoard, item.room.id);
@@ -377,12 +458,14 @@ async function run(size) {
     await photo('pause-reopened');
     await press('#pg-pause [data-act=quit]');
     await press('#pg-pause [data-act=quit]');
-    await wait(() => GH.debug.ctx.hud.menus.page === 'main' && qa.stats()?.stage === 'idle' &&
-      !document.querySelector('#training-layer') && !document.pointerLockElement && !document.body.classList.contains('online-session'));
+    await wait(() => qa.onPage('main') && qa.stats()?.stage === 'idle' && !qa.net.writer &&
+      !document.querySelector('#training-layer') && !document.pointerLockElement &&
+      !document.body.classList.contains('online-session') && document.querySelector('#match-loading').hidden);
+    await checkRuntime();
     item.returned = true;
   } catch (error) {
     item.problems.push(error.message.slice(0, 360));
-    item.diagnostics = await readRoomDiagnostics(page);
+    item.diagnostics = await page.evaluate(diagnostics).catch(error => ({ error: String(error) }));
     await photo('failure').catch(() => {});
   } finally {
     await context.close();
@@ -401,7 +484,8 @@ const browser = await chromium.launch({
 });
 try {
   for (const size of selected ? [selected] : sizes) await run(size);
-  report.ok = !report.errors.length && report.layouts.every(item => item.returned && !item.problems.length);
+  report.ok = !report.errors.length && !report.blocked.length && (!engine || !report.legacyRequests) &&
+    report.layouts.every(item => item.returned && !item.problems.length);
   assert.ok(report.ok, 'Layout failures in ' + out + '/report.json');
 } finally {
   await browser.close();

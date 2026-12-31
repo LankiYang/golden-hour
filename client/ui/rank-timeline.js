@@ -8,6 +8,15 @@ const format = value => Math.round(value).toLocaleString('en-US');
 const ease = t => 1 - (1 - Math.max(0, Math.min(1, t))) ** 3;
 const PROMOTION = 2.6;
 
+export function rankLabels(rank) {
+  const capped = rank.t >= 1;
+  return {
+    title: TITLES[rank.title] ?? rank.title,
+    into: capped ? `额外 ${format(rank.into)} 经验` : `${format(rank.into)} / ${format(rank.span)} 经验`,
+    next: capped ? '满级' : '军衔 ' + (rank.rank + 1),
+  };
+}
+
 // All times are seconds from opening the report. Sampling a later phase must
 // also apply any rank change skipped between frames.
 export function rankTimeline(page, award, sound) {
@@ -22,12 +31,11 @@ export function rankTimeline(page, award, sound) {
   let last = -1, finished = false;
 
   function show(rank) {
-    const capped = rank.t >= 1;
+    const labels = rankLabels(rank);
     find('lv').textContent = String(rank.rank);
-    find('tt').textContent = TITLES[rank.title] ?? rank.title;
-    find('into').textContent = capped ? `额外 ${format(rank.into)} 经验`
-      : `${format(rank.into)} / ${format(rank.span)} 经验`;
-    find('next').textContent = capped ? '满级' : '军衔 ' + (rank.rank + 1);
+    find('tt').textContent = labels.title;
+    find('into').textContent = labels.into;
+    find('next').textContent = labels.next;
   }
 
   function promote(seconds) {

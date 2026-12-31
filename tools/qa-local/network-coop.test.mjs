@@ -4,7 +4,33 @@ import { CROUCH, World, motion, STEP } from '../../client/simulation.js';
 import { createCanvas } from '@napi-rs/canvas';
 import { createCordonSquad } from '../../client/modes/cordon-radar.js';
 import { createRadar } from '../../client/training-tactics.js';
-import { downedView, verifyDowned, verifyShotStats, waitForKnockdown } from './network-coop.mjs';
+import { coopURL, downedView, legacyBundle, observeReports, verifyDowned, verifyShotStats, waitForKnockdown } from './network-coop.mjs';
+
+test('co-op engine boots the independent page and rejects legacy scripts under versioned asset prefixes', () => {
+  assert.equal(coopURL(false), 'http://127.0.0.1:18095/?online=engine&transport=webrtc');
+  assert.equal(coopURL(true), 'http://127.0.0.1:18095/?runtime=engine&transport=webrtc');
+  for (const file of ['/dist/game.js', '/assets/version/dist/game.js?v=3', '/assets/dist%2Fgame%2Ejs'])
+    assert.equal(legacyBundle(new URL(file, coopURL(true))), true);
+  for (const file of ['/assets/version/client/online-game.js', '/client/boot-engine.js', '/assets/maps/scene.glb'])
+    assert.equal(legacyBundle(new URL(file, coopURL(true))), false);
+});
+
+test('independent report observation counts separate mounts and ignores animation changes', () => {
+  const q = { reports: [], leaks: [] }, page = {};
+  let emit;
+  observeReports(page, q, class {
+    constructor(callback) { emit = callback; }
+    observe(target, options) { assert.equal(target, page); assert.deepEqual(options, { childList: true }); }
+  });
+  const mount = (score, award) => ({ addedNodes: [
+    { matches: key => key === '.e-s', querySelectorAll: () => [score, 0].map(roll => ({ dataset: { roll: String(roll) } })) },
+    { matches: key => key === '.e-cols', querySelector: key => key === '.e-xp, .e-career' && award,
+      querySelectorAll: () => Array(award ? 2 : 1) },
+  ] });
+  emit([mount(1234, false), { addedNodes: [{}] }, mount(752, true)]);
+  assert.deepEqual(q.reports, [{ scores: [1234, 0], awarded: false }, { scores: [752, 0], awarded: true }]);
+  assert.deepEqual(q.leaks, ['report']);
+});
 
 test('guest walks into contact inside rescue range from every approach angle', () => {
   const world = new World([{ min: [-8, -1, -8], max: [8, 0, 8] }]);
@@ -123,6 +149,11 @@ test('private shot totals distinguish a non-firing spectator, missing fields and
     ({ id: 87 + i, expected, stats: { ...expected }, projected: { ...expected }, leaks: [],
       fired: String(expected.shots), roll: i ? '0' : '50' }));
   assert.equal(verifyShotStats(views, true), 'round-end');
+  const dom = views.map(view => ({ ...view, projected: null }));
+  assert.equal(verifyShotStats(dom, true, true), 'round-end');
+  assert.throws(() => verifyShotStats(dom, true), /Incorrect report totals/);
+  for (const edit of [{ fired: '7' }, { roll: '40' }, { stats: views[1].stats }, { leaks: ['report'] }])
+    assert.throws(() => verifyShotStats([{ ...dom[0], ...edit }, dom[1]], true, true), assert.AssertionError);
   const invalid = update => {
     const pair = structuredClone(views);
     update(pair);

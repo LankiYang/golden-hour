@@ -4,7 +4,7 @@ import { DEFAULT_PRIMARY_WEAPON, PRIMARY_WEAPON_IDS, WEAPON_DISPLAY_NAMES, isKno
 import { camoSwatch } from './camo-swatch.js';
 import { el } from './primitives.js';
 
-function legacyStatus(profile, weapon, need) {
+export function legacyStatus(profile, weapon, need) {
   if (need.allGold) {
     const roster = legacyGoldRoster(weapon);
     const count = roster.filter(id => legacyCamoUnlocked(profile, id, 'gold')).length;

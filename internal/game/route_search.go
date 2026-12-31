@@ -79,6 +79,10 @@ func (w *World) route(from, to Vec) []int {
 	}
 	s := &w.routes
 	s.search(w.Nodes, start, goal)
+	return s.path(start, goal)
+}
+
+func (s *routeSearch) path(start, goal int) []int {
 	if start != goal && s.prev[goal] < 0 {
 		return nil
 	}

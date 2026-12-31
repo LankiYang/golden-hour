@@ -2,7 +2,7 @@ import { setTeamPerspective } from "./allegiance.js";
 import { RoomDirectory } from "./lobby.js";
 import { lobbySelection } from "./lobby-selection.js";
 import { loadCatalog } from "./catalog.js";
-import { filterClientCatalog, modeAdapter } from "./content-adapters.js";
+import { filterClientCatalog, modeAdapter } from "./content-capabilities.js";
 import { roundRules } from "./round-hud.js";
 import { MapPicker } from "./maps/map-picker.js";
 import {

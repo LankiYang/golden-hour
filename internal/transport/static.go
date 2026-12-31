@@ -29,14 +29,12 @@ type staticFiles struct {
 	version, bundle string
 }
 
-// Only public runtime files enter this map. Read/compress once at startup,
-// never on a simulation tick or an asset request. Tests and sources stay private.
-func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles, error) {
-	files := map[string][]byte{}
+// Keep the original dual-entry release and its fallback unchanged.
+func loadDualClient(root string, files map[string][]byte) error {
 	for _, name := range []string{"index.html", "renderer.html", "training.html", "i18n-zh.js", "dist/game.js"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		files[name] = data
 	}
@@ -63,7 +61,7 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	publicAssets := []string{
 		"models/hotel-operator.glb", "first-light.mp3", "armoury.json", "operators.bin", "grips.json", "startup-pack.bin", "hotel-wood-color.webp", "hotel-wood-surface.webp", "lobby-apron.webp",
@@ -81,11 +79,48 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 			files["client/vendor/"+name] = data
 		}
 	}
+	return nil
+}
+
+// Only public runtime files enter this map. Read/compress once at startup,
+// never on a simulation tick or an asset request. Tests and sources stay private.
+func loadStatic(root string, catalog *game.Catalog, localDev, engineOnly bool) (*staticFiles, error) {
+	files := map[string][]byte{}
+	maps, _, _, err := game.LoadBundledMaps()
+	if err != nil {
+		return nil, err
+	}
+	_, field := catalog.Map("cordon-field")
+	var bundle string
+	if engineOnly {
+		bundle, err = loadEngineClient(root, files, maps, field)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := loadDualClient(root, files); err != nil {
+			return nil, err
+		}
+		bundle = fmt.Sprintf("%x", sha256.Sum256(files["dist/game.js"]))
+	}
 	// Compare disk metadata with the authoritative data embedded in this binary.
 	// Refuse a mixed client/server deployment instead of advertising a wrong map.
 	err = fs.WalkDir(assets.Maps, "maps", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
+		}
+		if engineOnly && name != "maps/catalog.json" {
+			// A source checkout may also embed older, retired map versions.
+			current := false
+			for _, m := range maps {
+				if strings.HasPrefix(name, "maps/"+m.ID+"/"+m.Version+"/") {
+					current = true
+					break
+				}
+			}
+			if !current {
+				return nil
+			}
 		}
 		expected, err := assets.Maps.ReadFile(name)
 		if err != nil {
@@ -101,10 +136,6 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		files["assets/"+name] = data
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	maps, _, _, err := game.LoadBundledMaps()
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +185,6 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 			return nil, err
 		}
 	}
-	_, field := catalog.Map("cordon-field")
 	if err := loadSoloStatic(root, files, field); err != nil {
 		return nil, err
 	}
@@ -168,7 +198,7 @@ func loadStatic(root string, catalog *game.Catalog, localDev bool) (*staticFiles
 		fmt.Fprintf(hash, "%s\x00%d\x00", name, len(files[name]))
 		hash.Write(files[name])
 	}
-	s := &staticFiles{assets: make(map[string]staticAsset), version: fmt.Sprintf("%x", hash.Sum(nil)[:12]), bundle: fmt.Sprintf("%x", sha256.Sum256(files["dist/game.js"]))}
+	s := &staticFiles{assets: make(map[string]staticAsset), version: fmt.Sprintf("%x", hash.Sum(nil)[:12]), bundle: bundle}
 	html := strings.ReplaceAll(string(files["index.html"]), "__GH_BUNDLE_VERSION__", s.bundle)
 	if localDev {
 		html = strings.Replace(html, `data-bundle="`+s.bundle+`"`, `data-bundle="`+s.bundle+`" data-local-dev="1"`, 1)

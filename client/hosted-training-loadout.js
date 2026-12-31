@@ -24,6 +24,7 @@ export function hostedTrainingLoadout(runtime, gate) {
 // Read only the approved finish's pixels. The original renderer keeps its
 // materials, texture objects and ownership of the backing bitmaps.
 export function hostedWeaponCamo(runtime) {
+  if (runtime.weaponCamo) return runtime.weaponCamo;
   const art = runtime.models?.m200Art;
   return id => {
     if (!isWeaponCamo(id) || id === 'factory') return;

@@ -1,3 +1,5 @@
+import { DOG, DOG_MASK, VISOR } from '../k9-icon.js';
+export { k9Icon } from '../k9-icon.js';
 import { el } from './primitives.js';
 import { medalPaint, svgNode } from './rank-emblem.js';
 
@@ -68,16 +70,6 @@ function pose(doc, cx, cy, limbs, ...lines) {
   group.append(svgNode(doc, 'circle', { cx, cy, r: 2.25 }),
     path(doc, limbs, { ...OUTLINE, 'stroke-width': 2.6, 'stroke-linejoin': 'round' }), ...lines);
   return [group];
-}
-
-const DOG = 'M6.2 .7L10.1 6.3H13.9L17.8 .7L20.7 9.1L19.2 13.3L15.3 16.7L14.7 21.5L12 23.3L9.3 21.5L8.7 16.7L4.8 13.3L3.3 9.1Z';
-const DOG_MASK = DOG + 'M6.6 3.9L8.7 7L5.3 8.6Z M17.4 3.9L15.3 7L18.7 8.6Z M5.6 9.8H18.4L17.5 12.7L13.2 13.7L12 13.1L10.8 13.7L6.5 12.7Z M10.9 18.5H13.1L12.7 20.7H11.3Z';
-const VISOR = 'M7.3 10.7H16.7L16.3 11.9H7.7Z';
-
-export function k9Icon(doc) {
-  const svg = svgNode(doc, 'svg', { class: 'ic', viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': 'true' });
-  svg.append(path(doc, DOG_MASK, { 'fill-rule': 'evenodd' }), path(doc, VISOR, { style: 'fill:var(--k9v,currentColor)' }));
-  return svg;
 }
 
 function k9(doc, x, y, scale, opacity = 1) {

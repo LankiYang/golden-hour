@@ -21,14 +21,14 @@ function present(hud, data) {
 }
 
 export function createMatchReport({
-  ctx, bridge, cooperative = false, networked = false, primary = ctx.settings?.primary, swatches,
+  ctx, bridge, cooperative = false, networked = false, classic = false, primary = ctx.settings?.primary, swatches,
   heading, boardRule, deployedPrimary, onUnlock, renderResult = present,
 }) {
   const { hud } = ctx;
   const stat = { medals: {}, streak: 0, unlocked: [], base: null };
   const liveStats = { shots: 0, hits: 0, head: 0 };
   let confirmedShots;
-  const medals = createMatchMedals(stat, { networked });
+  const medals = createMatchMedals(stat, { networked, classic });
   const confirmedKills = Object.create(null);
   let unbind, id, roomID, round, shot, ended = false, closed = false;
 
@@ -71,7 +71,7 @@ export function createMatchReport({
       ended = true;
       return;
     }
-    if (e.type === 'kill' || cooperative && e.type === 'zombie-hit') medals.elimination(e, id);
+    if (e.type === 'kill' || cooperative && e.type === 'zombie-hit' || classic && e.type === 'k9') medals.elimination(e, id);
     if (e.type === 'kill' && e.victim === id && !e.local) shot = null;
 
     // Keep predicted effects confined to the live pause projection. An ACK
@@ -79,6 +79,10 @@ export function createMatchReport({
     if (e.type === 'shot' && e.local && e.id === id && isKnownWeapon(e.weapon)) {
       liveStats.shots++;
       shot = { weapon: e.weapon, hit: false, head: false };
+    }
+    if (classic && e.type === 'k9' && e.action === 'hit' && e.killer === id && shot && !shot.hit) {
+      liveStats.hits++;
+      shot.hit = true;
     }
     const hit = e.type === 'damage' ? e.id !== id : cooperative && e.type === 'zombie-hit';
     if (hit && e.attacker === id && shot && e.weapon === shot.weapon) {

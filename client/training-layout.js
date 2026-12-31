@@ -17,6 +17,8 @@ export function trainingLayout(saved, { width, height }) {
     place('stick', 68, height - 80);
     place('grenade', width - 36, height - 202);
     place('melee', width - 94, height - 202);
+    place('upgrade', width - 164, height - 150);
+    place('dive', width - 164, height - 202);
   }
   return layout;
 }
@@ -42,7 +44,7 @@ export function mountTrainingLayout(root, signal, configure) {
   const actions = new Map([['stick', root.querySelector('#move')], ['pause', root.querySelector('#pause')], ['score', score]]);
   for (const button of touch.querySelectorAll('button[data-key]')) {
     const key = button.dataset.key;
-    actions.set(key === 'ads' ? 'aim' : key, button);
+    actions.set(key === 'ads' ? 'aim' : key === 'k9' ? 'upgrade' : key, button);
   }
   const enter = doc.documentElement.requestFullscreen || doc.documentElement.webkitRequestFullscreen;
   if (enter && (doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled)) {

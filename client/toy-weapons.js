@@ -157,7 +157,7 @@ export class ToyWeaponAccess extends EventTarget {
   }
 }
 
-export function installWeaponGate({ access, engine, progression, authorize, router }) {
+export function installWeaponGate({ access, engine, progression, challenges, authorize, router, publish = true }) {
   const { menus } = engine.ctx.hud;
   const activeRouter = router ?? createMenuRouter(menus);
   const page = pageShell({
@@ -213,11 +213,11 @@ export function installWeaponGate({ access, engine, progression, authorize, rout
     "unlock-check": () => void access.check({ refresh: true }),
     "unlock-login": () => void authorize({ explicit: true }).then(() => access.check({ refresh: true })),
   });
-  globalThis.GHToyAccess = access;
+  if (publish) globalThis.GHToyAccess = access;
 
   // Register social gate with the unified Gunsmith presenter when available,
   // avoiding stacked _gsRender / _gsEquip / arsenal.reset monkey-patches.
-  const growthApi = globalThis.GHWeaponChallenges;
+  const growthApi = challenges ?? globalThis.GHWeaponChallenges;
   if (typeof growthApi?.setSocialGate === "function") {
     growthApi.setSocialGate({ isUnlocked: weapon => access.canUse(weapon), onOpen: open });
   } else {
@@ -251,7 +251,7 @@ export function installWeaponGate({ access, engine, progression, authorize, rout
     };
   }
 
-  const canEquipWeapon = weapon => globalThis.GHWeaponChallenges?.canEquipWeapon?.(weapon) ?? access.canUse(weapon);
+  const canEquipWeapon = weapon => growthApi?.canEquipWeapon?.(weapon) ?? access.canUse(weapon);
   progression.setWeaponPolicy(weapon => canEquipWeapon(weapon));
   access.addEventListener("change", () => { progression.refresh(); render(); });
   if (!canEquipWeapon(engine.ctx.settings.primary)) engine.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;

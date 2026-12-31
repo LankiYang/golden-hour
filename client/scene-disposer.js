@@ -2,20 +2,24 @@
 // Their owners keep CPU data alive and explicitly list borrowed GPU textures.
 export const shaderTextures = Symbol('shaderTextures');
 
-// WebGLShadowMap retains the last opaque caster's sampler in its shared
-// depth material, even when the next caster has no map. Give opaque textured
-// casters a scene-owned depth pass so no closed GLB bitmap reaches the lobby.
+// The renderer's default depth material lives as long as the lobby canvas.
+// Own both opaque variants here so neither the last sampler nor a depth
+// program used only by plain metal/ceiling casters survives a map change.
 // Alpha-tested, clipped and displaced materials already get dedicated variants.
 const ownedDepth = new WeakSet();
 export function scopeSceneShadows(THREE, root) {
-  let depth;
+  const passes = new Map();
   root.traverse(node => {
     const m = node.material;
-    if (!node.isMesh || node.customDepthMaterial || !m?.map || m.alphaTest > 0 ||
+    if (!node.isMesh || node.customDepthMaterial || !m || Array.isArray(m) ||
+        (!m.map && !node.castShadow) || m.alphaTest > 0 ||
         m.alphaToCoverage || m.displacementMap || m.clipShadows) return;
+    const textured = !!m.map;
+    let depth = passes.get(textured);
     if (!depth) {
       depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
       ownedDepth.add(depth);
+      passes.set(textured, depth);
     }
     node.customDepthMaterial = depth;
   });

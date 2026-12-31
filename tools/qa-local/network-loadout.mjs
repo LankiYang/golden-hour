@@ -1,17 +1,21 @@
 // Run from the project root with tools/qa-local/server.go on loopback.
-// node tools/qa-local/network-loadout.mjs [--require-gear] [--high]
+// node tools/qa-local/network-loadout.mjs [--engine] [--require-gear] [--high]
+// --engine boots both clients through the independent entry point, including
+// the waiting-room and paused gunsmith, and always verifies both remote rigs.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { configureGraphics, readRoomDiagnostics, startRoom, waitForMenu } from './browser.mjs';
-import { WEAPON_BY_ID, WEAPON_IDS } from '../../client/weapon-catalog.js';
+import { WEAPON_BY_ID, WEAPON_IDS, WEAPON_DISPLAY_NAMES } from '../../client/weapon-catalog.js';
 import { standalonePreset } from '../../client/weapon-presets.js';
 
-const requireGear = process.argv.includes('--require-gear');
+const engine = process.argv.includes('--engine');
+const requireGear = engine || process.argv.includes('--require-gear');
 const high = process.argv.includes('--high');
 const base = 'http://127.0.0.1:18095';
-const url = base + '/?online=engine&transport=webrtc';
-const out = (requireGear ? '.local/w18/network-gear-' : '.local/w17/network-loadout-') + Date.now();
-const report = { url, high, started: new Date(), checks: [], errors: [], blocked: [] };
+const url = base + (engine ? '/?runtime=engine' : '/?online=engine') + '&transport=webrtc';
+const out = (engine ? '.local/integration/engine-loadout-' :
+  requireGear ? '.local/w18/network-gear-' : '.local/w17/network-loadout-') + Date.now();
+const report = { url, high, engine, started: new Date(), checks: [], errors: [], blocked: [] };
 const pages = [], both = fn => Promise.all(pages.map(fn));
 const wait = (p, fn, arg, timeout = 16000) => p.waitForFunction(fn, arg, { polling: 40, timeout });
 const click = (p, selector) => p.locator(selector).click({ timeout: 20000 });
@@ -38,7 +42,7 @@ async function control(fields) {
   return response.json();
 }
 
-function setup({ label, ids, requireGear }) {
+function setup({ label, ids, requireGear, engine, names }) {
   const growth = { xp: 480000, matches: 410, wins: 195, kills: 400 * ids.length, allAttachmentsUnlocked: false,
     weapons: Object.fromEntries(ids.map(id => [id, [400, 100, 240, 160, 90, 75]])) };
   const cloud = { gh_growth_v1_seed: JSON.stringify({ v: 1, p: growth }) };
@@ -94,6 +98,17 @@ function setup({ label, ids, requireGear }) {
   const qa = window.qa = {
     events: [], commands: [], transitions: [], builds: {}, specs: {},
     gear: requireGear ? { hello: [], frames: [] } : undefined,
+    // Read the same choice the room presents to the player. While paused,
+    // the queued primary may intentionally differ from the gun on screen.
+    primary() {
+      if (!engine) return GHProgress.readLoadout().primary;
+      const equipped = document.querySelector('#online-loadout')?.textContent;
+      return ids.find(id => equipped === names[id] + ' ›') ?? document.querySelector('#mastery .ms.eq')?.dataset.w;
+    },
+    page: () => engine ? document.querySelector('#ui .page.on')?.id.slice(3) : GH.debug.ctx.hud.menus.page,
+    settings: () => engine ? JSON.parse(localStorage.getItem('golden-hour-settings-v1')) : GH.debug.ctx.settings,
+    closed: () => !engine || (qa.canvas === document.querySelector('#c') &&
+      !document.querySelector('#gs-view[data-preview], #gs-lines circle')),
     stats: () => document.querySelector('#online-room')?.matchStats?.(),
     hud: id => document.querySelector('#training-layer .training-overlay')?.shadowRoot?.getElementById(id),
     sample() {
@@ -103,7 +118,7 @@ function setup({ label, ids, requireGear }) {
       return { tick: qa.tick, stage: state?.stage, phase: state?.phase, life: state?.me?.life,
         server: row(qa.me), local: row(state?.me), peer: row(qa.peer), model: state?.weaponModel,
         optic: state?.opticModel, magazine: state?.magazineModel, ads: state?.ads, fov: state?.fov,
-        applied: qa.builds[weapon], spec: qa.specs[weapon], primary: GHProgress.readLoadout().primary,
+        applied: qa.builds[weapon], spec: qa.specs[weapon], primary: qa.primary(),
         hud: { ammo: Number(qa.hud('ammo')?.textContent), reserve: Number(qa.hud('reserve')?.textContent.replace(/\D/g, '')),
           name: qa.hud('weapon')?.textContent, visible: !!sight?.checkVisibility(), kind: sight?.dataset.kind } };
     },
@@ -150,7 +165,11 @@ async function open(browser, label) {
   const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
   pages.push(page);
   await page.context().route('**/*', route => {
-    const origin = new URL(route.request().url()).origin;
+    const { origin, pathname } = new URL(route.request().url());
+    if (engine && pathname.endsWith('/dist/game.js')) {
+      report.blocked.push('Legacy bundle requested by ' + label);
+      return route.abort();
+    }
     if (origin === base) return route.continue();
     report.blocked.push(origin);
     return route.abort();
@@ -170,28 +189,91 @@ async function open(browser, label) {
       quality: 'high', renderVersion: 4, renderScale: 1,
     }));
   });
-  await page.addInitScript(setup, { label, ids: WEAPON_IDS, requireGear });
+  await page.addInitScript(setup, { label, ids: WEAPON_IDS, requireGear, engine, names: WEAPON_DISPLAY_NAMES });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await waitForMenu(page);
+  if (engine) {
+    await wait(page, () => {
+      if (document.querySelector('#startup-error')?.hidden === false) throw Error('Independent startup failed');
+      if (window.firstMenuReady === false) throw Error('The first menu exposed an unfinished lobby');
+      return window.firstMenuReady && qa.page() === 'main' && !!document.querySelector('#online-map');
+    }, null, 90000);
+    assert.deepEqual(await page.evaluate(() => {
+      qa.canvas = document.querySelector('#c');
+      return [document.documentElement.dataset.runtime, !!qa.canvas, typeof window.GH, typeof window.GHProgress];
+    }), ['engine', true, 'undefined', 'undefined']);
+  } else await waitForMenu(page);
   assert.equal(page.url(), url);
   await click(page, '#pg-main [data-act=online]');
-  await wait(page, () => !document.querySelector('#online-create').disabled &&
-    GHWeaponChallenges.canEquipWeapon('scar') && GHWeaponChallenges.canEquipWeapon('vector'));
-  assert.equal(await page.evaluate(() => GHProgress.readLoadout().primary), 'ar');
+  await wait(page, engine ? () => qa.page() === 'online' && !document.querySelector('#online-create').disabled &&
+    document.querySelector('[data-toy-save-state]')?.textContent === '成长云档已同步' :
+    () => !document.querySelector('#online-create').disabled &&
+      GHWeaponChallenges.canEquipWeapon('scar') && GHWeaponChallenges.canEquipWeapon('vector'));
+  assert.equal(await page.evaluate(() => qa.primary()), 'ar');
   return page;
 }
 
 async function parts(page, id, attachments) {
   await click(page, '#gs-tabs [data-w=' + id + ']');
   await click(page, '#pg-gunsmith [data-m=att]');
+  if (engine) await page.locator('#gs-tabs .on[data-w=' + id + ']:not(.gh-wlocked)').waitFor();
   for (const [slot, part] of Object.entries(attachments)) {
     await click(page, '#pg-gunsmith .slot[data-slot=' + slot + ']');
     await click(page, '#pg-gunsmith .opt[data-id=' + part + ']');
-    await wait(page, ([id, slot, part]) => GHProgress.readLoadout().builds[id]?.[slot] === part, [id, slot, part]);
+    if (engine) await page.locator('#gs-opts .opt[data-id=' + part + '].on[aria-pressed=true]').waitFor();
+    else await wait(page, ([id, slot, part]) => GHProgress.readLoadout().builds[id]?.[slot] === part, [id, slot, part]);
+  }
+  if (engine) {
+    const { capacity } = standalonePreset(id, attachments);
+    assert.equal(await page.locator('.gs-right .sb .sl b').first().evaluate(el => parseInt(el.textContent, 10)), capacity);
   }
   if (id === 'pistol') return;
-  if (await page.evaluate(() => GHProgress.readLoadout().primary) !== id) await click(page, '#gs-equip');
-  await wait(page, id => GHProgress.readLoadout().primary === id, id);
+  if (await page.evaluate(() => qa.primary()) !== id) await click(page, '#gs-equip');
+  await wait(page, id => qa.primary() === id, id);
+  if (engine) assert.ok(await page.locator('#gs-equip').isDisabled());
+}
+
+// Exclude moving SVG guides and buttons from the sampled pixels. A menu
+// that updates only its labels while a stopped match owns #c must fail.
+async function spin(page, tag) {
+  await wait(page, () => qa.page() === 'gunsmith' && !document.pointerLockElement &&
+    document.querySelector('#gs-view[data-preview=ready]') && document.querySelector('#gs-lines circle'));
+  const { x, y, width, height } = await page.locator('#gs-view').boundingBox();
+  const cx = x + width / 2, cy = y + height / 2;
+  const clip = { x: cx - width * .41, y: cy - height * .13, width: width * .82, height: height * .26 };
+  const capture = async () => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return (await page.screenshot({ clip, style: '#gs-lines { visibility:hidden !important }' })).toString('base64');
+  };
+  const shots = () => page.evaluate(() => qa.commands.filter(c => c.type === 'shot').length);
+  const count = await shots();
+  await page.mouse.move(cx, cy);
+  const before = await capture();
+  await page.mouse.down();
+  await page.mouse.move(cx + 105, cy + 28, { steps: 6 });
+  await page.mouse.up();
+  const turned = await capture();
+  await page.mouse.dblclick(cx, cy);
+  const reset = await capture();
+  const result = await page.evaluate(async encoded => {
+    const [original, turned, reset] = await Promise.all(encoded.map(async value => {
+      const bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+    }));
+    function diff(other) {
+      let changed = 0;
+      for (let i = 0; i < original.length; i++) if (Math.abs(other[i] - original[i]) > 12) changed++;
+      return changed / original.length;
+    }
+    return { drag: diff(turned), reset: diff(reset), phase: qa.room.phase, stage: qa.stats()?.stage };
+  }, [before, turned, reset]);
+  assert.ok(result.drag > .01 && result.reset < .001, tag + ': ' + JSON.stringify(result));
+  assert.equal(await shots(), count, 'Inspecting a gun fired it');
+  await photo(page, tag);
+  await check(tag, result);
 }
 
 async function join(host, guest) {
@@ -211,10 +293,11 @@ async function join(host, guest) {
     await page.evaluate(id => { qa.opponent = id; }, i ? Host : Guest);
     await click(page, '[data-act=online-gunsmith]');
     await parts(page, 'scar', i ? { magazine: scar.magazine } : { optic: scar.optic, magazine: scar.magazine });
+    if (engine && !i) await spin(page, 'room-scar-preview');
     await click(page, '#pg-gunsmith .backb');
-    await wait(page, () => GH.debug.ctx.hud.menus.page === 'online' && qa.room.phase === 'lobby' &&
+    await wait(page, () => qa.page() === 'online' && qa.closed() && qa.room.phase === 'lobby' &&
       qa.builds.scar?.magazine === 'scar30' && qa.events.some(e => e.type === 'equipped' && e.weapon === 'scar'));
-    assert.deepEqual(await page.evaluate(() => [GH.debug.network.transport, qa.specs.scar.mag, qa.specs.pistol.mag]),
+    assert.deepEqual(await page.evaluate(() => [qa.net.metrics.transport, qa.specs.scar.mag, qa.specs.pistol.mag]),
       ['webrtc', 30, 15]);
   });
   await check('Both players equipped SCAR-H in the room', await both(p => p.evaluate(() => qa.builds.scar)));
@@ -351,16 +434,17 @@ async function inspect(build, ammo, tag, fire = false) {
 
 async function changeDuringLife(host) {
   await host.keyboard.press('p');
-  await wait(host, () => qa.stats().stage === 'paused' && GH.debug.ctx.hud.menus.page === 'pause');
+  await wait(host, () => qa.stats().stage === 'paused' && qa.page() === 'pause');
   await click(host, '#pg-pause [data-act=gunsmith]');
   await parts(host, 'pistol', { optic: pistol.optic, magazine: pistol.magazine });
   await parts(host, 'vector', { optic: vector.optic, magazine: vector.magazine });
+  if (engine) await spin(host, 'paused-vector-preview');
   await photo(host, 'queued-vector');
   await click(host, '#pg-gunsmith .backb');
-  await wait(host, () => GH.debug.ctx.hud.menus.page === 'pause' && qa.commands.some(c => c.type === 'loadout' &&
+  await wait(host, () => qa.page() === 'pause' && qa.closed() && qa.commands.some(c => c.type === 'loadout' &&
     c.vector?.magazine === 'vec40' && c.vector.optic === 'vecholo' && c.pistol?.magazine === 'ext' && c.pistol.optic === 'reflex'));
   const pending = await host.evaluate(() => ({
-    primary: GHProgress.readLoadout().primary, weapon: qa.me.weapon, ammo: qa.me.ammo,
+    primary: qa.primary(), weapon: qa.me.weapon, ammo: qa.me.ammo,
     vector: qa.specs.vector.mag, pistol: qa.specs.pistol.mag,
     equips: qa.commands.filter(c => c.type === 'equip' && c.phase === 'live'),
   }));
@@ -379,7 +463,7 @@ async function changeDuringLife(host) {
 async function aim(page, pose) {
   await page.evaluate(pose => {
     const state = qa.stats(), me = state.me, other = qa.peer;
-    const { sens = 1, adsSens = .9, invertY } = GH.debug.ctx.settings;
+    const { sens = 1, adsSens = .9, invertY } = qa.settings();
     const gain = pose === 'head' ? .00145 * sens * adsSens / .9 : .00235 * sens / (state.zoom || 1);
     const x = other.x - me.x, z = other.z - me.z;
     const yaw = Math.atan2(-x, -z) + (pose === 'side' ? Math.PI / 2 : 0);
@@ -473,7 +557,7 @@ async function closeups(host, guest) {
 
 const timeline = page => page.evaluate(() => ({
   view: qa.sample(), events: qa.events, commands: qa.commands, transitions: qa.transitions,
-  specs: qa.specs, page: GH.debug.ctx.hud.menus.page, gear: qa.gear,
+  specs: qa.specs, page: qa.page(), gear: qa.gear,
   ...(qa.gear && { remote: qa.stats()?.remoteActors?.find(a => a.id === qa.opponent), aim: qa.aim }),
 }));
 await mkdir(out, { recursive: true });
@@ -509,10 +593,12 @@ try {
     await closeups(host, guest);
   }
   await control({ Action: 'end' });
-  await both(p => wait(p, () => qa.room?.phase === 'over' && GH.debug.ctx.hud.menus.page === 'end', null, 45000));
+  await both(p => wait(p, () => qa.room?.phase === 'over' && qa.page() === 'end', null, 45000));
   for (const page of [guest, host]) {
     await click(page, '#pg-end [data-act=tomenu]');
-    await wait(page, () => GH.debug.ctx.hud.menus.page === 'main' && !document.querySelector('#training-layer') && !qa.net.writer);
+    await wait(page, () => qa.page() === 'main' && qa.closed() && !document.querySelector('#training-layer') && !qa.net.writer);
+    if (engine) assert.deepEqual(await page.evaluate(() => [typeof window.GH, typeof window.GHProgress,
+      document.querySelector('#mastery .ms.eq')?.dataset.w]), ['undefined', 'undefined', page === host ? 'vector' : 'scar']);
   }
   assert.deepEqual(report.blocked, []);
   assert.deepEqual(report.errors, []);
@@ -521,7 +607,14 @@ try {
 } catch (error) {
   report.failure = error.stack;
   report.diagnostics = await both(async (page, i) => {
-    const room = await readRoomDiagnostics(page), client = await timeline(page).catch(String);
+    const room = engine ? await page.evaluate(() => ({
+      page: qa.page(), stage: qa.stats()?.stage, phase: qa.room?.phase, preview: document.querySelector('#gs-view')?.dataset.preview,
+      online: document.querySelector('#online-error:not([hidden])')?.textContent,
+      loading: document.querySelector('#match-loading:not([hidden]) [role="status"]')?.textContent,
+      sync: document.querySelector('[data-toy-save-state]')?.textContent,
+      weapon: document.querySelector('#gs-tabs .tab.on')?.dataset.w, part: document.querySelector('#gs-opts .opt.on')?.dataset.id,
+    })).catch(String) : await readRoomDiagnostics(page);
+    const client = await timeline(page).catch(String);
     await photo(page, 'failure-' + i).catch(() => {});
     return { room, client };
   });

@@ -62,13 +62,62 @@ function installAttachmentToast(hud) {
   };
 }
 
+// The original renderer predates the explicit presentation hooks. Keep the
+// compatibility wrappers here so both paths use exactly the same checks.
+function installLegacyGunsmith(runtime, presenter, challengeAPI) {
+  const { menus } = runtime.ctx.hud;
+  installAttachmentToast(runtime.ctx.hud);
+  const arsenal = runtime.ctx?.arsenal;
+  if (arsenal && typeof arsenal.reset === "function") {
+    const baseReset = arsenal.reset;
+    arsenal.reset = function (wantedPrimary, ...args) {
+      if (!challengeAPI.canEquipWeapon(wantedPrimary)) {
+        wantedPrimary = DEFAULT_PRIMARY_WEAPON;
+        if (runtime.ctx?.settings) runtime.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
+      }
+      return baseReset.call(this, wantedPrimary, ...args);
+    };
+  }
+
+  const render = menus._gsRender, equip = menus._gsEquip, pick = menus._gsPick;
+  if (render) menus._gsRender = function (...args) {
+    const result = render.apply(this, args);
+    presenter.render();
+    return result;
+  };
+  if (equip) menus._gsEquip = function (...args) {
+    if (presenter.authorizePrimary()) return equip.apply(this, args);
+  };
+  if (pick) menus._gsPick = function (id, ...args) {
+    if (presenter.authorizeAttachment(id)) return pick.call(this, id, ...args);
+  };
+}
+
+// Standalone legacy consumers can still supply the original pair of callback
+// slots. A real progress adapter always exposes bindWeaponChallenges.
+function bindLegacyProgress(progression, observer) {
+  const changed = progression.onChallengesChanged;
+  progression.onChallengesChanged = profile => {
+    changed?.();
+    observer.earned(changed ? undefined : profile);
+  };
+  const applied = progression.onProfileApplied;
+  progression.onProfileApplied = () => { applied?.(); observer.restored(); };
+}
+
 export function installWeaponChallenges({ runtime, progression, bridge = runtime?.progressBridge, account = null }) {
   if (!bridge) throw Error("缺少成长存档接入，无法安装武器配件挑战。");
   const hud = runtime.ctx.hud;
   const menus = hud.menus;
-  installAttachmentToast(hud);
+  const doc = menus.pages?.gunsmith?.ownerDocument ?? globalThis.document;
+  const defaultSocial = () => !runtime.independent;
+  let socialGate = { isUnlocked: defaultSocial, onOpen: null };
 
-  let socialGate = { isUnlocked: () => true, onOpen: null };
+  function gateFor(weapon, profile) {
+    return resolveWeaponGate(weapon, {
+      profile, socialUnlocked: Boolean(socialGate.isUnlocked(weapon)),
+    });
+  }
 
   function renderWeaponUnlockCard(noteEl, gate) {
     if (!noteEl) return;
@@ -76,18 +125,18 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
       noteEl.querySelector?.(".gh-weapon-unlock")?.remove?.();
       return;
     }
-    if (typeof document !== "undefined") {
-      const box = document.createElement("div");
+    if (doc) {
+      const box = doc.createElement("div");
       box.className = "gh-weapon-unlock";
       for (const step of gate.steps) {
-        const row = document.createElement("div");
+        const row = doc.createElement("div");
         row.className = step.done ? "gh-step-row is-done" : "gh-step-row";
         row.textContent = step.text;
         box.append(row);
       }
-      const bar = document.createElement("div");
+      const bar = doc.createElement("div");
       bar.className = "gh-prog";
-      const fill = document.createElement("i");
+      const fill = doc.createElement("i");
       fill.className = "gh-prog-fill";
       fill.style.width = `${Math.round(Math.max(0, Math.min(1, gate.progress ?? 0)) * 100)}%`;
       bar.append(fill);
@@ -104,16 +153,11 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
     canUseAttachment(weapon, id) { return attachmentStatus(bridge.readProfile(), weapon, id).done; },
     weaponUnlockStatus(weapon) { return weaponUnlockStatus(bridge.readProfile(), weapon); },
     canUseWeapon(weapon) { return isWeaponGrowthUnlocked(bridge.readProfile(), weapon); },
-    weaponGate(weapon) {
-      return resolveWeaponGate(weapon, {
-        profile: bridge.readProfile(),
-        socialUnlocked: Boolean(socialGate.isUnlocked(weapon)),
-      });
-    },
+    weaponGate(weapon) { return gateFor(weapon, bridge.readProfile()); },
     canEquipWeapon(weapon) { return challengeAPI.weaponGate(weapon).allowed; },
     setSocialGate({ isUnlocked, onOpen } = {}) {
       socialGate = {
-        isUnlocked: typeof isUnlocked === "function" ? isUnlocked : () => true,
+        isUnlocked: typeof isUnlocked === "function" ? isUnlocked : defaultSocial,
         onOpen: typeof onOpen === "function" ? onOpen : null,
       };
       if (menus.page === "gunsmith") menus._gsRender(false);
@@ -129,51 +173,38 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
       return sanitizeWeaponBuild(bridge.readProfile(), weapon, build);
     },
   };
-  globalThis.GHWeaponChallenges = challengeAPI;
-  globalThis.GHRPKChallenges = challengeAPI;
+  if (!runtime.independent) {
+    globalThis.GHWeaponChallenges = challengeAPI;
+    globalThis.GHRPKChallenges = challengeAPI;
+  }
   progression?.captureGuestLoadout?.();
 
   // Imported builds/loadouts may come from another device or an older version.
   // Sanitize locked primary weapons and locked attachments ONLY once cloud sync
   // is settled (or in standalone/local play) so Toy boot never wipes a veteran's
   // cached loadout before getCloudStorage() restores their unlocks.
-  function sanitizeCurrentLoadout() {
+  function sanitizeCurrentLoadout(profile) {
     if (account?.isToy && account.state?.status !== "ready") return;
     const saved = bridge.readLoadout();
     const builds = { ...saved.builds };
     let primary = saved.primary;
     let changed = false;
-    if (!challengeAPI.canUseWeapon(primary)) {
+    if (!isWeaponGrowthUnlocked(profile, primary)) {
       primary = DEFAULT_PRIMARY_WEAPON;
       changed = true;
     }
     for (const weapon of Object.keys(CHOICES)) {
       if (!builds[weapon]) continue;
-      const safe = challengeAPI.sanitize(weapon, builds[weapon]);
+      const safe = sanitizeWeaponBuild(profile, weapon, builds[weapon]);
       if (JSON.stringify(safe) !== JSON.stringify(builds[weapon])) changed = true;
       builds[weapon] = safe;
     }
     if (changed) bridge.writeLoadout({ ...saved, primary, builds });
   }
-  sanitizeCurrentLoadout();
 
-  const arsenal = runtime.ctx?.arsenal;
-  if (arsenal && typeof arsenal.reset === "function") {
-    const baseReset = arsenal.reset;
-    arsenal.reset = function (wantedPrimary, ...args) {
-      if (!challengeAPI.canEquipWeapon(wantedPrimary)) {
-        wantedPrimary = DEFAULT_PRIMARY_WEAPON;
-        if (runtime.ctx?.settings) runtime.ctx.settings.primary = DEFAULT_PRIMARY_WEAPON;
-      }
-      return baseReset.call(this, wantedPrimary, ...args);
-    };
-  }
-
-  const render = menus._gsRender;
-  menus._gsRender = function (...args) {
-    const result = render.apply(this, args);
-    const gsPage = this.pages?.gunsmith;
-    const weapon = this.gs?.w;
+  function renderGunsmith(profile = bridge.readProfile()) {
+    const gsPage = menus.pages?.gunsmith;
+    const weapon = menus.gs?.w;
 
     // 1. Data-driven weapon tab grid & badges (single presenter via resolveWeaponGate)
     if (gsPage?.querySelectorAll) {
@@ -184,7 +215,7 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
         tabsEl.style.setProperty("--gs-cols", String(cols));
       }
       for (const tab of tabs) {
-        const gate = challengeAPI.weaponGate(tab.dataset?.w);
+        const gate = gateFor(tab.dataset?.w, profile);
         tab.classList?.toggle?.("gh-wlocked", !gate.allowed);
         if (gate.tabBadge) {
           tab.dataset.badge = gate.tabBadge;
@@ -197,7 +228,7 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
     }
 
     // 2. Active weapon equip CTA & multi-step unlock card (both att and camo tabs)
-    const currentGate = challengeAPI.weaponGate(weapon);
+    const currentGate = gateFor(weapon, profile);
     const equipBtn = gsPage?.querySelector?.("#gs-equip");
     const noteEl = gsPage?.querySelector?.("#gs-note");
     if (equipBtn) {
@@ -209,7 +240,7 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
     }
     if (noteEl) renderWeaponUnlockCard(noteEl, currentGate);
 
-    if (!ATTACHMENTS[weapon] || this.gs.mode !== "att") return result;
+    if (!ATTACHMENTS[weapon] || menus.gs.mode !== "att") return;
     const options = gsPage.querySelector("#gs-opts");
     for (const button of options.querySelectorAll(".opt[data-id]")) {
       const challenge = challengeAPI.attachment(weapon, button.dataset.id);
@@ -221,7 +252,7 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
         bar?.remove();
         continue;
       }
-      const progress = challengeAPI.attachmentStatus(weapon, button.dataset.id);
+      const progress = attachmentStatus(profile, weapon, button.dataset.id);
       button.classList.toggle("gh-locked", !progress.done);
       button.setAttribute("aria-label", `${button.querySelector(".on-n")?.textContent ?? "配件"}；${progress.done ? "已解锁" : `未解锁：${progress.text}`}`);
       const equipped = button.querySelector(".eqd");
@@ -229,12 +260,12 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
       let challengeDetail = detail;
       let progressBar = bar;
       if (!progress.done) {
-        if (!challengeDetail) { challengeDetail = document.createElement("div"); challengeDetail.className = "gh-challenge"; button.append(challengeDetail); }
+        if (!challengeDetail) { challengeDetail = doc.createElement("div"); challengeDetail.className = "gh-challenge"; button.append(challengeDetail); }
         challengeDetail.textContent = `解锁挑战（${WEAPON_LABELS[weapon] ?? weapon}）：${progress.text}`;
         if (!progressBar) {
-          progressBar = document.createElement("div");
+          progressBar = doc.createElement("div");
           progressBar.className = "gh-prog";
-          const fill = document.createElement("i");
+          const fill = doc.createElement("i");
           fill.className = "gh-prog-fill";
           progressBar.append?.(fill);
           button.append(progressBar);
@@ -246,45 +277,40 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
         progressBar?.remove();
       }
     }
-    return result;
-  };
-
-  const baseEquip = menus._gsEquip;
-  if (typeof baseEquip === "function") {
-    menus._gsEquip = function (...args) {
-      const gate = challengeAPI.weaponGate(this.gs?.w);
-      if (gate.reason === "social" && typeof socialGate.onOpen === "function") {
-        return socialGate.onOpen();
-      }
-      if (!gate.allowed) {
-        this.cb?.sound?.("error");
-        this._gsConfirm?.(gate.confirmError ?? "武器未解锁");
-        this.pages?.gunsmith?.querySelector?.("#gs-equip")?.animate?.(
-          [{ transform: "translateX(-.6rem)" }, { transform: "translateX(.5rem)" }, { transform: "translateX(-.25rem)" }, { transform: "none" }],
-          { duration: 260 }
-        );
-        return;
-      }
-      return baseEquip.apply(this, args);
-    };
   }
 
-  const pick = menus._gsPick;
-  menus._gsPick = function (id, ...args) {
-    const weapon = this.gs?.w;
-    const challenge = challengeAPI.attachment(weapon, id);
-    if (challenge) {
-      const progress = challengeAPI.attachmentStatus(weapon, id);
-      if (!progress.done) {
-        this.cb.sound("error");
-        this._gsConfirm(`配件未解锁 · ${progress.text}`);
-        return;
-      }
+  function authorizePrimary() {
+    const gate = challengeAPI.weaponGate(menus.gs?.w);
+    if (gate.allowed) return true;
+    if (gate.reason === "social" && socialGate.onOpen) {
+      socialGate.onOpen();
+    } else {
+      menus.cb?.sound?.("error");
+      menus._gsConfirm?.(gate.confirmError ?? "武器未解锁");
+      menus.pages?.gunsmith?.querySelector?.("#gs-equip")?.animate?.(
+        [{ transform: "translateX(-.6rem)" }, { transform: "translateX(.5rem)" }, { transform: "translateX(-.25rem)" }, { transform: "none" }],
+        { duration: 260 }
+      );
     }
-    return pick.call(this, id, ...args);
-  };
+    return false;
+  }
+
+  function authorizeAttachment(id) {
+    const weapon = menus.gs?.w;
+    if (!challengeAPI.attachment(weapon, id)) return true;
+    const progress = challengeAPI.attachmentStatus(weapon, id);
+    if (progress.done) return true;
+    menus.cb.sound("error");
+    menus._gsConfirm(`配件未解锁 · ${progress.text}`);
+    return false;
+  }
+
+  const presenter = { render: renderGunsmith, authorizePrimary, authorizeAttachment };
+  if (menus.bindGunsmithPresenter) menus.bindGunsmithPresenter(presenter);
+  else if (!runtime.independent) installLegacyGunsmith(runtime, presenter, challengeAPI);
 
   const initial = bridge.readProfile();
+  sanitizeCurrentLoadout(initial);
   let knownUnlocked = unlockedAttachmentSet(initial);
   let knownUnlockedWeapons = unlockedWeaponSet(initial);
   const announce = item => {
@@ -342,31 +368,15 @@ export function installWeaponChallenges({ runtime, progression, bridge = runtime
     if (menus.page === "gunsmith") menus._gsRender(false);
   };
 
-  const onProgress = progression.onChallengesChanged;
-  progression.onChallengesChanged = profile => {
-    onProgress?.();
-    // A previous observer may change the profile. Otherwise reuse the
-    // committed snapshot instead of serializing every weapon a second time.
-    syncAndNotify(onProgress ? undefined : profile);
-  };
-  const onApplied = () => {
-    sanitizeCurrentLoadout();
-    const p = bridge.readProfile();
-    knownUnlocked = unlockedAttachmentSet(p);
-    knownUnlockedWeapons = unlockedWeaponSet(p);
-  };
-  const prevOnApplied = progression.onProfileApplied;
-  progression.onProfileApplied = () => { prevOnApplied?.(); onApplied(); };
-  const baseRefresh = progression.refresh;
-  if (typeof baseRefresh === "function") {
-    progression.refresh = (...args) => {
-      const res = baseRefresh.apply(progression, args);
-      // Sync baseline without firing stale toasts after cloud profile sync/login,
-      // and sanitize locked builds only after cloud unlocks have been restored.
-      onApplied();
-      return res;
-    };
+  function restored() {
+    const profile = bridge.readProfile();
+    sanitizeCurrentLoadout(profile);
+    knownUnlocked = unlockedAttachmentSet(profile);
+    knownUnlockedWeapons = unlockedWeaponSet(profile);
   }
+  const observer = { earned: syncAndNotify, restored };
+  if (progression.bindWeaponChallenges) progression.bindWeaponChallenges(observer);
+  else if (!runtime.independent) bindLegacyProgress(progression, observer);
   if (menus.page === "gunsmith") menus._gsRender(false);
   return challengeAPI;
 }

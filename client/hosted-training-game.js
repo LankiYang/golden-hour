@@ -42,7 +42,7 @@ export function createHostedTrainingGame({
     closeRound();
     const current = round = {};
     current.progress = createHostedTrainingProgress({
-      account, progression, modeId: mode.id, training: map.training,
+      account, progression, modeId: adapter.workerMode ?? mode.id, training: map.training,
       onOwnerChange(signed) {
         current.settlement = undefined;
         if (current === round) view?.hud?.clearUnlocks?.();
@@ -57,7 +57,7 @@ export function createHostedTrainingGame({
     });
     const loadout = hostedTrainingLoadout(runtime, gate);
     current.report = createHostedTrainingReport({
-      ctx, bridge: progression, cooperative, primary: loadout.weapon, swatches: runtime.swatches,
+      ctx, bridge: progression, cooperative, classic: adapter.classic, primary: loadout.weapon, swatches: runtime.swatches,
       heading: '单人训练 · ' + map.name, boardRule: adapter.pauseRule, renderResult,
       onUnlock(item) {
         if (current === round && !current.progress.changedAccount) view?.hud?.unlock?.(item);
@@ -193,7 +193,8 @@ export function createHostedTrainingGame({
       stats() {
         const s = session.state;
         return { stage: session.stage, device: controls.device, ...scene.stats(), phase: s?.phase,
-          mode: s?.room?.modeId, objective: s?.room?.modeState?.hillIndex,
+          mode: adapter.classic ? mode.id : s?.room?.modeId, objective: s?.room?.modeState?.hillIndex,
+          ...(adapter.classic && { classic: s?.classic }),
           remaining: s?.timeLeft, deploying: s?.room?.deploying,
           tick: s?.tick, me: s?.me && { ...s.me }, scores: s?.scores.slice(),
           difficulty: s?.room?.difficulty, ads: s?.ads,

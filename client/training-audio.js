@@ -180,10 +180,13 @@ export function createCombatSounds(audio) {
     }
     // The host emits damage per pellet and kill after the fatal pellet.
     // Flush one confirmation per frame, preferring the strongest result.
-    if (e.type === 'damage' || e.type === 'kill' || e.type === 'zombie-hit') {
+    const equipmentHit = e.type === 'k9' && e.action === 'hit' && e.killer === me.id;
+    if (e.type === 'damage' || e.type === 'kill' || e.type === 'zombie-hit' || equipmentHit) {
       if (generation !== audio.generation) pending = wound = null;
       generation = audio.generation;
-      if (e.type === 'zombie-hit') {
+      if (equipmentHit) {
+        pending ??= e;
+      } else if (e.type === 'zombie-hit') {
         if (e.attacker === me.id && (e.kill || (!pending?.kill && (!pending || e.head)))) pending = e;
       } else if (e.type === 'kill') {
         if (e.killer === me.id && e.victim !== me.id) pending = e;
@@ -200,12 +203,18 @@ export function createCombatSounds(audio) {
     }
     if (e.type === 'grenade-stock') audio.play('click', .36, .7);
     if (e.type === 'melee' && e.local) audio.play('melee', .45);
+    if (e.type === 'k9') {
+      if (e.action === 'ready' || e.action === 'spawn')
+        audio.play('countdown', .46, e.team === me.team ? 1.75 : .6, { priority: 2 });
+      if (e.action === 'destroyed') at('blast', .42, 2, state?.classic?.k9?.find(dog => dog.team === e.team), 6);
+    }
   }
   function feedback(me) {
     if (generation === audio.generation) {
       if (pending) {
         const kill = pending.type === 'kill' || pending.kill;
-        audio.play(kill ? 'kill' : 'hit', kill ? .66 : .48, pending.head ? 1.3 : 1, { priority: 3 });
+        audio.play(kill ? 'kill' : 'hit', kill ? .66 : .48, pending.type === 'k9' ? 1.48 : pending.head ? 1.3 : 1,
+          { priority: 3 });
       }
       if (wound) {
         const pan = wound.bearing === undefined ? 0 : .91 * Math.sin(wound.bearing + me.yaw);

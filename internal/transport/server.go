@@ -30,6 +30,7 @@ import (
 type Config struct {
 	Addr, HTTPAddr, PublicURL, PlayerURL, Root, CertHash string
 	Dev                                                  bool
+	EngineOnly                                           bool
 	AdminToken, BanFile                                  string
 	RequireUID                                           bool
 	TrustedProxies                                       []netip.Prefix
@@ -52,7 +53,7 @@ type Server struct {
 }
 
 func New(hub *game.Hub, c Config) *Server {
-	assets, err := loadStatic(c.Root, hub.Catalog, c.Dev && !c.RequireUID)
+	assets, err := loadStatic(c.Root, hub.Catalog, c.Dev && !c.RequireUID, c.EngineOnly)
 	if err != nil {
 		panic(fmt.Errorf("load game assets: %w", err))
 	}

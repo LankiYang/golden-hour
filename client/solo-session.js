@@ -1,3 +1,6 @@
+// This legacy launcher can be imported without the compatibility lobby.
+// Its RoomScene needs the native map and HUD mounts before the worker joins.
+import './content-adapters.js';
 import { MatchProgress, watchTrainingOwner } from './online-kills.js';
 import { RoomSession } from './room-session.js';
 import { SoloConnection } from './solo-connection.js';

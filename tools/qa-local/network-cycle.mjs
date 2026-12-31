@@ -1,6 +1,8 @@
 // Run from the project root against tools/qa-local/server.go. One tab, one
 // in-memory profile, alternating manual WebRTC rooms and offline TDM training.
 // node tools/qa-local/network-cycle.mjs --quick
+// node tools/qa-local/network-cycle.mjs --engine --map=killhouse --repeat=3
+// node tools/qa-local/network-cycle.mjs --engine --quick --warmup=2 --repeat=6 --heap-objects
 // node tools/qa-local/network-cycle.mjs --map killhouse,hotel --repeat 4
 // node tools/qa-local/network-cycle.mjs --repeat=6 --heap-sample --retainers
 import assert from 'node:assert/strict';
@@ -10,19 +12,28 @@ import { configureGraphics, readRoomDiagnostics, startRoom, waitForMenu } from '
 import { recordHeapObjects } from './heap-objects.mjs';
 
 const { values } = parseArgs({ options: {
-  quick: { type: 'boolean' }, map: { type: 'string' }, repeat: { type: 'string' },
+  quick: { type: 'boolean' }, engine: { type: 'boolean' }, map: { type: 'string' }, repeat: { type: 'string' },
+  warmup: { type: 'string' },
   'heap-sample': { type: 'boolean' }, 'heap-objects': { type: 'boolean' }, retainers: { type: 'boolean' },
 } });
 // Exercise both the GLB adapter and the baked hotel without reloading the page.
 const maps = (values.map ?? (values.quick ? 'killhouse' : 'killhouse,hotel')).split(',');
 const repeat = Number(values.repeat ?? (values.quick ? 2 : 4));
 assert.ok(Number.isSafeInteger(repeat) && repeat >= 1, '--repeat must be a positive integer');
+// Additional *complete* rounds: still check teardown, retain raw readings and
+// count every connection. No shader precompilation or synthetic allocation.
+const warmup = Number(values.warmup ?? 0), total = warmup + repeat;
+assert.ok(Number.isSafeInteger(total) && Number.isSafeInteger(warmup) && warmup >= 0,
+  '--warmup must be a non-negative integer');
+assert.ok(values.engine || !warmup, '--warmup requires --engine');
 assert.ok(maps.every(id => /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)), 'Expected comma-separated TDM map IDs');
 assert.equal(new Set(maps).size, maps.length, 'Choose each map once, use --repeat for more rounds');
-const base = 'http://127.0.0.1:18095', url = base + '/?online=engine&transport=webrtc';
+const base = 'http://127.0.0.1:18095';
+const url = base + (values.engine ? '/?runtime=engine' : '/?online=engine') + '&transport=webrtc';
 const out = '.local/integration/network-cycle-' + Date.now();
 const report = { url, maps, repeat, started: new Date(), ok: false,
   samples: [], errors: [], blocked: [], warnings: [], issues: [], workers: [], trends: [] };
+if (values.engine) Object.assign(report, { warmup, total });
 const domKeys = ['documents', 'nodes', 'jsEventListeners'];
 const save = () => writeFile(out + '/report.json', JSON.stringify(report, null, 2) + '\n');
 let browser, page, cdp, step = 'launch';
@@ -40,7 +51,7 @@ async function freeSpace() {
   if (fs.bavail * fs.bsize < 120 * 1048576) throw Error('Low disk space, stopping test');
 }
 
-function fixtures() {
+function fixtures(engine) {
   if (location.origin !== 'http://127.0.0.1:18095') return;
   const cloud = {};
   Object.defineProperty(document, 'referrer', { value: 'https://www.bilibilitoy.com/offline-qa' });
@@ -54,6 +65,33 @@ function fixtures() {
     getVideoUserActions: async () => ({ status: 'ok', items: [] }), navigate: async () => {},
   };
   const qa = window.cycleQA = { opened: 0, closed: 0, losses: 0, protocol: null, refs: [] };
+  if (engine) {
+    // Count distinct WebGL contexts, including transient or detached canvas
+    // elements. HUD swatches and icons legitimately create 2D contexts.
+    const get = HTMLCanvasElement.prototype.getContext, seen = new WeakSet();
+    qa.contexts = qa.previewFrames = 0;
+    const programs = qa.glPrograms = { created: 0, deleted: 0 };
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      const context = get.call(this, type, ...args);
+      if (context && /webgl/i.test(type) && !seen.has(context)) {
+        seen.add(context);
+        ++qa.contexts;
+        // Browser heap graphs can still show native wrappers after delete.
+        // Count the actual calls separately, without retaining GL handles.
+        const live = new WeakSet(), { createProgram, deleteProgram } = context;
+        context.createProgram = function() {
+          const program = createProgram.call(this);
+          if (program) { live.add(program); ++programs.created; }
+          return program;
+        };
+        context.deleteProgram = function(program) {
+          deleteProgram.call(this, program);
+          if (live.delete(program)) ++programs.deleted;
+        };
+      }
+      return context;
+    };
+  }
   document.addEventListener('webglcontextlost', () => ++qa.losses, true);
   window.WebTransport = undefined;
   window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -66,7 +104,7 @@ function fixtures() {
     }
     setRemoteDescription(description) {
       const candidates = description.sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:'));
-      if (candidates.some(line => !['127.0.0.1', '::1'].includes(line.split(/\s+/)[4])))
+      if ((engine && !candidates.length) || candidates.some(line => !['127.0.0.1', '::1'].includes(line.split(/\s+/)[4])))
         throw Error('Expected a loopback WebRTC answer');
       return super.setRemoteDescription(description);
     }
@@ -74,11 +112,12 @@ function fixtures() {
       const channel = super.createDataChannel(label, options);
       if (label !== 'reliable') return channel;
       const counts = this.counts, decoder = new TextDecoder();
-      // Observe only command names and phase changes. Never keep account or join payloads.
+      // Keep only counts, phase changes and the room key for the loopback test timer.
       const observe = data => {
         const text = typeof data === 'string' ? data : decoder.decode(data);
         for (const line of text.trim().split('\n')) {
-          const { type, phase } = JSON.parse(line);
+          const { type, phase, room } = JSON.parse(line);
+          if (engine && type === 'welcome') qa.room = room;
           if (typeof counts[type] === 'number') counts[type]++;
           if (type === 'room' && counts.phases.at(-1) !== phase) counts.phases.push(phase);
         }
@@ -99,7 +138,7 @@ function fixtures() {
 // Observe the real main-pass scenes. A weak reference lets the next GC reclaim
 // a disposed level, and excludes HUD/viewmodel draws and off-screen passes.
 function watchRenderer() {
-  const qa = window.cycleQA, r = GH.debug.gfx.renderer, render = r.render;
+  const qa = window.cycleQA, host = qa.runtime ?? GH.debug, r = host.gfx.renderer, render = r.render;
   Object.assign(qa, { r, gl: r.getContext(), canvas: r.domElement, homeFrames: 0, worldFrames: 0 });
   r.render = function(scene, camera) {
     const onScreen = !this.getRenderTarget() && scene.isScene && camera.isPerspectiveCamera;
@@ -107,9 +146,24 @@ function watchRenderer() {
     if (onScreen && camera.far > 100) {
       if (qa.world?.deref() !== scene) qa.world = new WeakRef(scene);
       qa.worldFrames++;
-    } else if (onScreen && GH.debug.ctx.hud.menus.page === 'main' && camera.far > 5) {
+    } else if (onScreen && host.ctx.hud.menus.page === 'main' && camera.far > 5) {
       if (qa.home?.deref() !== scene) qa.home = new WeakRef(scene);
       qa.homeFrames++;
+    } else if (qa.runtime?.menus.page === 'gunsmith' && scene.isScene && camera.isOrthographicCamera &&
+        !this.getRenderTarget() && document.querySelector('#gs-view[data-preview=ready]')) {
+      const mesh = scene.getObjectByProperty('isMesh', true);
+      if (mesh && this.info.render.triangles) {
+        if (qa.preview?.deref() !== scene) {
+          qa.preview = new WeakRef(scene);
+          qa.refs.push(['preview-' + qa.previewFrames, qa.preview]);
+        }
+        if (qa.previewMesh?.deref() !== mesh) {
+          qa.previewMesh = new WeakRef(mesh);
+          qa.refs.push(['mesh-' + qa.previewFrames, qa.previewMesh]);
+        }
+        qa.previewWeapon = qa.runtime.menus.gs.w;
+        ++qa.previewFrames;
+      }
     }
     return result;
   };
@@ -206,8 +260,27 @@ async function setup() {
       '--disable-gpu-shader-disk-cache', '--disk-cache-size=1048576',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 720 } });
-  await ctx.route('**/*', route => {
+  await ctx.route('**/*', async route => {
     const target = new URL(route.request().url());
+    if (values.engine && target.origin === base) {
+      const path = decodeURIComponent(target.pathname);
+      if (/\/(?:dist\/game|client\/bootstrap)\.js$/i.test(path)) {
+        report.blocked.push([step, path]);
+        return route.abort();
+      }
+      // Capture only this fixture's boot result, without modifying the
+      // application or installing a legacy host on the runtime path.
+      if (path.endsWith('/client/boot-engine.js')) {
+        const response = await route.fetch({ maxRedirects: 0 });
+        const source = await response.text();
+        const body = source.replace('await bootEngine();', 'window.cycleQA.runtime = await bootEngine();');
+        if (!response.ok() || body === source) {
+          report.errors.push([step, 'Unable to observe bootEngine']);
+          return route.abort();
+        }
+        return route.fulfill({ response, body });
+      }
+    }
     if (target.origin === base) return route.continue();
     report.blocked.push([step, target.origin]);
     return route.abort();
@@ -229,12 +302,23 @@ async function setup() {
     else if (message.type() === 'warning' && report.warnings.length < 20) report.warnings.push([step, text]);
   });
   await page.addInitScript(configureGraphics);
-  await page.addInitScript(fixtures);
+  await page.addInitScript(fixtures, !!values.engine);
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await (await waitForMenu(page)).dispose();
+  if (values.engine) {
+    step = 'engine-boot';
+    await wait(() => {
+      if (!document.querySelector('#startup-error').hidden) throw Error('Engine startup failed');
+      if (window.firstMenuReady === false || typeof window.GH !== 'undefined') throw Error('Unexpected startup path');
+      return window.firstMenuReady && cycleQA.runtime?.stage?.scene.getObjectByName('Lobby primary') !== undefined &&
+        cycleQA.runtime?.independent && document.documentElement.dataset.runtime === 'engine';
+    });
+    step = 'engine-profile';
+  } else await (await waitForMenu(page)).dispose();
   assert.equal(page.url(), url);
   await click('#pg-main [data-act=toy-profile-action]');
-  await wait(() => GHToyAccess.account.state.status === 'ready');
+  if (values.engine) await wait(() => document.querySelector('#pcard .pc-k')?.textContent.includes('QA-Cycle') &&
+    !document.querySelector('#pg-main [data-act=toy-profile-action]').disabled);
+  else await wait(() => GHToyAccess.account.state.status === 'ready');
   report.bundle = await page.evaluate(() => document.documentElement.dataset.bundle);
   await page.evaluate(watchRenderer);
   if (values.retainers) await page.evaluate(watchPrograms);
@@ -243,7 +327,7 @@ async function setup() {
 
 function probe(name) {
   const qa = window.cycleQA;
-  const { gfx, network, ctx } = GH.debug;
+  const { gfx, network, ctx } = qa.runtime ?? GH.debug;
   const { renderer: r, vmPass: pass } = gfx;
   const q = selector => document.querySelector(selector), count = selector => document.querySelectorAll(selector).length;
   const visible = element => !!element?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -270,7 +354,7 @@ function probe(name) {
       if (ref) qa.refs.push([name + '-' + label, new WeakRef(ref)]);
   }
   return {
-    state: GH.G.state, page: ctx.hud.menus.page, transport: network?.transport ?? null,
+    state: qa.runtime ? qa.runtime.game.state : GH.G.state, page: ctx.hud.menus.page, transport: network?.transport ?? null,
     queued: network?.queuedCommands, opened: qa.opened, closed: qa.closed, protocol: qa.protocol,
     online: summarize(online), layer: summarize(layer?.stats?.()), layerVisible: visible(layer),
     hud: visible(overlay?.querySelector('#hud')), oldHud: ['#hud', '#mag', '#cross', '#m200-scope'].filter(s => visible(q(s))),
@@ -280,9 +364,14 @@ function probe(name) {
     sessions: [...document.body.classList].filter(c => /-session$/.test(c)),
     legacy: !!(room?.weaponStats?.() || room?.actorStats?.() || gfx.scene.getObjectByName('online-actors') ||
       q('.gh-online-optic,#hud.gh-aim-mark,#gh-hardpoint')),
-    nativePass: { scene: pass.scene === gfx.vmScene, camera: pass.camera === gfx.vmCamera,
+    nativePass: qa.runtime ? null : { scene: pass.scene === gfx.vmScene, camera: pass.camera === gfx.vmCamera,
       enabled: pass.enabled, blur: gfx.vmBlurPass?.enabled ?? null },
+    contexts: qa.contexts, borrowed: qa.runtime?.stage.borrowed, previewFrames: qa.previewFrames,
+    glPrograms: qa.glPrograms,
+    preview: q('#gs-view')?.dataset.preview,
     contextStable: qa.r === r && qa.canvas === r.domElement && qa.canvas.isConnected &&
+      (!qa.runtime || (qa.contexts === 1 && qa.canvas === q('#c') && count('canvas#c') === 1 &&
+        typeof window.GH === 'undefined' && qa.runtime.stage.scene === gfx.scene)) &&
       qa.gl === r.getContext() && !qa.gl.isContextLost() && !qa.losses,
     canvas: { count: count('canvas'), width: r.domElement.width, height: r.domElement.height, ratio: r.getPixelRatio() },
     settings: { autoReset: r.info.autoReset, shadows: r.shadowMap.enabled, shadowType: r.shadowMap.type,
@@ -292,7 +381,7 @@ function probe(name) {
     homeLights: lights(qa.home?.deref()), worldLights: lights(world),
     ...r.info.memory, programs: r.info.programs.length,
     weakAlive: qa.refs.filter(([, ref]) => ref.deref()).map(([label]) => label),
-    diagnostics: window.GHDiagnostics?.report?.().current.events.map(e => [e.type, e.count]) ?? [],
+    diagnostics: (qa.runtime?.diagnostics ?? window.GHDiagnostics)?.report?.().current.events.map(e => [e.type, e.count]) ?? [],
     error: q('#online-error:not([hidden])')?.textContent, training: q('#training-status')?.textContent,
   };
 }
@@ -306,7 +395,7 @@ async function sample(name, home = false) {
     await page.waitForTimeout(200);
     // A dereference keeps its target alive through the current JS job. Leave
     // a task boundary between GCs, and inspect removed entries only afterwards.
-    if (values.retainers) {
+    if (values.retainers || values.engine) {
       await cdp.send('HeapProfiler.collectGarbage');
       await page.waitForTimeout(65);
     }
@@ -317,6 +406,8 @@ async function sample(name, home = false) {
   const baseline = report.samples[0] ?? s;
   report.samples.push(s);
   check(s.contextStable && page.url() === url, 'renderer, canvas, context or document changed');
+  if (values.engine && !name.endsWith('-lobby'))
+    check(s.borrowed === !home && !s.preview, 'canvas ownership or preview leaked');
   check(!s.loading && !s.legacy && !s.oldHud.length, 'unexpected loading or old combat HUD');
   check(!s.diagnostics.some(([key]) => /error|fallback|context-lost/.test(key)), 'runtime diagnostics');
   check(!s.protocol?.error && !s.error, 'room error');
@@ -324,6 +415,12 @@ async function sample(name, home = false) {
     s.heapMB = +(heap.usedSize / 1048576).toFixed(2);
     s.buffersMB = +(heap.backingStorageSize / 1048576).toFixed(2);
     s.dom = dom;
+    if (values.engine) {
+      Object.assign(s, { heapBytes: heap.usedSize, buffersBytes: heap.backingStorageSize });
+      check(s.glPrograms.created - s.glPrograms.deleted === s.programs, 'unreleased WebGL programs');
+      if (name.endsWith('-exit'))
+        check(!s.weakAlive.length, 'disposed room or preview retained: ' + s.weakAlive.join(', '));
+    }
     if (values.retainers) {
       const data = s.retainers = await page.evaluate(() => cycleQA.afterGC());
       console.log(name, 'removed programs still alive', data.newWrappersAlive + '/' + data.newlyRemoved,
@@ -386,6 +483,88 @@ async function startTraining(tag, map) {
   await click('#training-start');
 }
 
+// Inspect without equipping. Both the initial and switched weapons must be
+// visible in a real orthographic pass, including while a match owns #c.
+async function inspectWeapon(tag, paused) {
+  step = tag + '-gunsmith';
+  const before = await page.evaluate(() => cycleQA.previewFrames);
+  await click(paused ? '#pg-pause [data-act=gunsmith]' : '#loadcard');
+  async function painted(previous, id) {
+    await wait(({ previous, id }) => {
+      const preview = document.querySelector('#gs-view')?.dataset.preview;
+      if (preview === 'error') throw Error('Weapon preview failed');
+      return preview === 'ready' && cycleQA.runtime.menus.page === 'gunsmith' &&
+        cycleQA.previewFrames > previous && (!id || cycleQA.previewWeapon === id);
+    }, { previous, id }, 15000);
+  }
+  await painted(before);
+  const visit = await page.evaluate(() => ({ frames: cycleQA.previewFrames,
+    next: cycleQA.runtime.menus.gs.w === 'rpk' ? 'm200' : 'rpk' }));
+  await click('#gs-tabs [data-w="' + visit.next + '"]');
+  await painted(visit.frames, visit.next);
+  const frame = await page.evaluate(probe);
+  assert.ok(frame.contextStable && frame.borrowed === paused && !frame.lock);
+  assert.equal(frame.layers, Number(paused));
+  assert.equal(frame.page, 'gunsmith');
+  (report.previews ??= []).push({ tag, weapon: visit.next, frames: frame.previewFrames - before,
+    contexts: frame.contexts, borrowed: frame.borrowed, ...frame.canvas });
+  await click('#pg-gunsmith [data-act=back]');
+  await wait(target => cycleQA.runtime.menus.page === target &&
+    !document.querySelector('#gs-view')?.dataset.preview, paused ? 'pause' : 'main');
+}
+
+async function pause(isOnline) {
+  await page.keyboard.press('p');
+  await wait(online => {
+    const state = online ? document.querySelector('#online-room')?.matchStats?.() :
+      document.querySelector('#training-layer')?.stats?.();
+    const host = cycleQA.runtime ?? GH.debug;
+    return host.ctx.hud.menus.page === 'pause' && state?.stage === 'paused' && !document.pointerLockElement;
+  }, isOnline, 8000);
+}
+
+async function resumeAndReplay(tag, live, online) {
+  await inspectWeapon(tag, true);
+  step = tag + '-resume';
+  await click('#pg-pause [data-act=resume]');
+  await wait(({ online, before }) => {
+    const s = online ? document.querySelector('#online-room').matchStats() :
+      document.querySelector('#training-layer').stats();
+    return s.stage === 'playing' && cycleQA.worldFrames > before && !cycleQA.runtime.menus.page;
+  }, { online, before: live.worldFrames }, 12000);
+  const resumed = await sample(tag + '-resumed');
+  assert.equal(resumed.worldLights?.id, live.worldLights.id);
+  assert.ok(resumed.hud && resumed.layerVisible && resumed.homeFrames === live.homeFrames);
+  if (online) {
+    // Ask only the loopback QA controller to advance the timer. Go through
+    // the actual report, room and deployment buttons for the next round.
+    step = tag + '-again';
+    const Room = await page.evaluate(() => cycleQA.room);
+    assert.ok(Room);
+    const response = await fetch('http://127.0.0.1:18096/control', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ Room, Action: 'timeout' }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    await wait(() => document.querySelector('#online-room').matchStats().stage === 'over' &&
+      document.querySelector('#pg-end[aria-busy=false] [data-act=again]')?.checkVisibility(), null, 45000);
+    await click('#pg-end [data-act=again]');
+    await wait(() => document.querySelector('#online-result')?.checkVisibility());
+    await startRoom(page);
+    await wait(previous => {
+      const s = document.querySelector('#online-room').matchStats();
+      return s.round === previous + 1 && s.stage === 'playing' && s.phase === 'live' &&
+        s.me?.alive && document.querySelector('#match-loading').hidden;
+    }, live.online.round);
+    const replay = await sample(tag + '-again');
+    assert.equal(replay.worldLights?.id, live.worldLights.id);
+    assert.ok(replay.hud && replay.layers === 1 && replay.opened === live.opened && replay.closed === live.closed);
+    const wire = replay.protocol;
+    assert.deepEqual([wire.welcome, wire.start, wire['round-start'], wire['scene-ready']], [1, 2, 2, 2]);
+  }
+  await pause(online);
+}
+
 async function play(kind, map, index) {
   const online = kind === 'online', tag = [index, map, kind].join('-');
   const before = report.samples.at(-1);
@@ -420,16 +599,12 @@ async function play(kind, map, index) {
   }
 
   step = tag + '-pause';
-  await page.keyboard.press('p');
-  await wait(isOnline => {
-    const state = isOnline ? document.querySelector('#online-room')?.matchStats?.() :
-      document.querySelector('#training-layer')?.stats?.();
-    return GH.debug.ctx.hud.menus.page === 'pause' && state?.stage === 'paused' && !document.pointerLockElement;
-  }, online, 8000);
+  await pause(online);
+  if (values.engine) await resumeAndReplay(tag, live, online);
   step = tag + '-quit';
   await click('#pg-pause [data-act=quit]');
   await click('#pg-pause [data-act=quit][data-armed]');
-  await wait(frames => GH.debug.ctx.hud.menus.page === 'main' && cycleQA.homeFrames > frames &&
+  await wait(frames => (cycleQA.runtime ?? GH.debug).ctx.hud.menus.page === 'main' && cycleQA.homeFrames > frames &&
     !document.querySelector('#training-layer') && document.querySelector('#match-loading').hidden &&
     !document.pointerLockElement, live.homeFrames, 12000);
   const exit = await sample(tag + '-exit', true);
@@ -489,7 +664,7 @@ async function recordHeapProfile(final = false) {
 
 function summarizeRun() {
   const starts = report.workers.filter(([, action, name]) => action === '+' && name === 'solo-worker.js');
-  check(starts.length === repeat * maps.length && starts.every(([name]) => name.endsWith('-solo-start')),
+  check(starts.length === total * maps.length && starts.every(([name]) => name.endsWith('-solo-start')),
     'training worker created outside a solo launch or more than once');
   // Three.js reports live resource counts. CDP measures heap and buffers in bytes.
   const glKeys = ['geometries', 'textures', 'programs'];
@@ -517,6 +692,35 @@ function summarizeRun() {
       settled: settled.retainers,
     };
   }
+  if (values.engine) {
+    assert.equal(report.previews.length, 1 + 2 * total * maps.length);
+    // Without an explicit warm-up, compare against the original first pass.
+    // With it, all --repeat rounds follow the reference sample.
+    const reference = afterGC.find(s => s.name === (warmup || 1) + '-' + maps.at(-1) + '-solo-exit');
+    report.memory.reference = reference.name;
+    report.memory.glPrograms = { ...settled.glPrograms,
+      live: settled.glPrograms.created - settled.glPrograms.deleted };
+    if (report.heapObjects?.length > 1) {
+      // Heap graph counts and Runtime.getHeapUsage are sampled at separate
+      // instants. Keep the original values, never subtract code from the gate.
+      const a = report.heapObjects[0], b = report.heapObjects.at(-1);
+      report.memory.classification = { rounds: [a.round, b.round],
+        usedDeltaBytes: b.usedSize - a.usedSize, codeDeltaBytes: b.codeBytes - a.codeBytes,
+        backingDeltaBytes: b.backingStorageSize - a.backingStorageSize };
+    }
+    Object.assign(report.memory.heapMiB, { firstRound: firstRound.heapMB,
+      deltaAfterFirstRound: +(settled.heapMB - firstRound.heapMB).toFixed(2), reference: reference.heapMB,
+      deltaFromReference: +((settled.heapBytes - reference.heapBytes) / 1048576).toFixed(2) });
+    Object.assign(report.memory.buffersMiB, { firstRound: firstRound.buffersMB,
+      deltaAfterFirstRound: +(settled.buffersMB - firstRound.buffersMB).toFixed(2), reference: reference.buffersMB,
+      deltaFromReference: +((settled.buffersBytes - reference.buffersBytes) / 1048576).toFixed(2) });
+    for (const key of glKeys) check(settled[key] === firstRound[key], 'post-warmup GPU count changed: ' + key);
+    check(settled.dom.documents === firstRound.dom.documents, 'extra documents after warm-up');
+    check(settled.dom.nodes <= firstRound.dom.nodes + 16, 'DOM node growth after warm-up');
+    check(settled.dom.jsEventListeners <= firstRound.dom.jsEventListeners + 4, 'listener growth after warm-up');
+    check(settled.heapBytes - reference.heapBytes < 2 * 1048576, 'retained JS heap after warm-up');
+    check(settled.buffersBytes - reference.buffersBytes < 2 * 1048576, 'retained backing stores after warm-up');
+  }
   console.log('memory', JSON.stringify(report.memory));
   for (const map of maps) for (const kind of ['online', 'solo']) {
     const exits = report.samples.filter(s => s.name.replace(/^\d+-/, '') === map + '-' + kind + '-exit');
@@ -540,20 +744,22 @@ function summarizeRun() {
 }
 
 await mkdir(out, { recursive: true });
+if (warmup) console.log(warmup, 'extra full warm-up rounds, recorded in all trends');
 console.log('network-cycle', maps.join(','), repeat, 'rounds', out + '/report.json');
 try {
   await freeSpace();
   await setup();
+  if (values.engine) await inspectWeapon('home', false);
   await sample('baseline', true);
   if (values['heap-sample']) await cdp.send('HeapProfiler.startSampling', { samplingInterval });
-  for (let index = 1; index <= repeat; ++index) {
+  for (let index = 1; index <= total; ++index) {
     for (const map of maps) {
       await freeSpace();
       await play('online', map, index);
       await play('solo', map, index);
     }
     if (values['heap-sample']) await recordHeapProfile();
-    if (values['heap-objects']) await recordHeapObjects(cdp, report, index, repeat);
+    if (values['heap-objects']) await recordHeapObjects(cdp, report, index, total);
   }
   await page.waitForTimeout(1400);
   const settled = await sample('settled', true);

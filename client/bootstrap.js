@@ -1,7 +1,7 @@
 import { bindThree } from "./three-runtime.js";
 import { installFieldKit } from "./operator-field-kit.js";
 import { installOperatorMotion } from "./operator-motion.js";
-import "./touch-controls.js";
+import { installLegacyTouchControls } from "./touch-controls.js";
 import { installOperatorGloves } from "./operator-gloves.js";
 import { installOperatorLobby } from "./maps/operator-lobby.js";
 import { preloadApron } from "./maps/lobby-apron.js";
@@ -38,6 +38,7 @@ const clearCacheMode = startupOptions.has("clear-cache");
 const connection = navigator.connection;
 const lowData = startupOptions.get("lowdata") === "1" || connection?.saveData === true ||
   ["slow-2g", "2g", "3g"].includes(connection?.effectiveType);
+installLegacyTouchControls();
 installMenuLayout();
 if (useLobby) {
   preloadApron();
@@ -546,12 +547,12 @@ const ghReadyMs = await presentInitialMenu(async () => {
     script.onerror = () => reject(Error("游戏资源加载失败，请刷新重试"));
     document.body.append(script);
   });
-  const [, { installTelemetry }, { startGame }, { createNativeRuntime }] = await Promise.all([
-    renderer, import("./telemetry.js"), import("./pvp.js"), import("./native-runtime.js"),
+  const [, { installTelemetry }, { startGame }, { createNativeRuntime }, { createLegacyPlay }] = await Promise.all([
+    renderer, import("./telemetry.js"), import("./pvp.js"), import("./native-runtime.js"), import("./legacy-play.js"),
   ]);
   runtime = await createNativeRuntime({ getHost, nativeScene, policy });
   installTelemetry(runtime.diagnostics, { stats, policy }).catch(error => console.error("Performance controller:", error));
-  await startGame(runtime);
+  await startGame(runtime, createLegacyPlay);
   const readyMs = performance.now();
   if (useLobby) document.getElementById("ltxt").textContent = "正在准备大厅";
   installNativeRaycast(runtime.training.world);

@@ -28,6 +28,7 @@ func main() {
 	publicURL := flag.String("public-url", "https://localhost:8443", "public HTTPS origin, used for WebTransport")
 	origins := flag.String("origins", "http://localhost:8080,http://127.0.0.1:8080", "additional exact allowed browser origins")
 	root := flag.String("root", ".", "directory containing index.html and client/")
+	engineOnly := flag.Bool("engine-only", false, "serve only the independent client, without dist/game.js or the legacy runtime")
 	certFile := flag.String("cert", "", "production TLS certificate chain")
 	keyFile := flag.String("key", "", "production TLS private key")
 	rtcAddr := flag.String("rtc-addr", ":8444", "UDP WebRTC ICE listen address")
@@ -151,7 +152,7 @@ func main() {
 			}
 		}
 	}
-	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
+	server := transport.New(hub, transport.Config{Addr: *addr, HTTPAddr: *httpAddr, PublicURL: *publicURL, PlayerURL: entryURL, Root: abs, EngineOnly: *engineOnly, AdminToken: *adminToken, BanFile: *banFile, RequireUID: *requireUID, TrustedProxies: trustedProxies, CertHash: hash, Dev: dev, TLS: tlsConfig, Origins: allowed, RTCAddr: *rtcAddr, RTCPublicIP: *rtcPublicIP, ICEServers: iceServers})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("Golden Hour PvP: %s; authoritative 60 Hz / snapshots 30 Hz / %d static colliders", server, len(hub.World.Colliders))

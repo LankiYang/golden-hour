@@ -4,11 +4,24 @@
 
 正式服提供五张对战地图和一张合作地图。核弹小镇支持团队死斗和热点争夺，运动场支持无尽尸潮和限时守点。联机由 Go 服务端裁决，支持 WebTransport、WebRTC 和 WebSocket。
 
-文档：[Toy 运行与发布](docs/toy.md) · [联机协议](docs/protocol.md) · [性能记录](docs/performance.md)。
+[Toy 运行与发布](docs/toy.md) · [联机协议](docs/protocol.md) · [性能记录](docs/performance.md) · [独立入口浏览器验收](docs/benchmarks/engine-shell-20261231.md)
 
 当前开发版另含「训练仓库」「锈蚀地带」「坠机之地」「贫民窟」，可在联机和单人训练的团队死斗中选择。九张对战地图在联机和标准单人训练中共用 Go 的 5 对 5 规则、导航、战斗和出生逻辑。地图来自用户提供的 BSP，发布前需另行核实授权。详见[导入与验证](docs/source-maps.md)。
 
 ## 构建当前版本
+
+本机开发首页已切换到独立客户端。它复用原来的菜单、操作、账号和进度流程，大厅、枪匠和对局共用一张画布。完整目录的单人训练有 19 种地图及模式组合，包括 5 张图的经典训练。双入口发布包仍以兼容版为默认。独立包可以不包含 `dist/game.js`、旧启动器和原生干员包。
+
+独立静态包可按以下命令在本机生成。最后一个参数留空时关闭联机，适合验收单人和静态资源。若要打联机包，请使用已配置的 HTTPS 对战服务地址。单独添加 `--engine` 不会改变正式服或已有发布包。
+
+```sh
+npm ci
+node tools/field-assets.mjs
+node tools/check-content.mjs --engine --cordon-field
+node tools/package-toy.mjs --engine --cordon-field --out bin/engine-playtest --api-origin ''
+```
+
+兼容构建保留旧大厅和渲染器。
 
 ```sh
 npm ci
@@ -45,7 +58,7 @@ npm run package-toy -- --cordon-field --api-origin https://game.example.com:8008
 ./scripts/dev.sh
 ```
 
-打开 **http://127.0.0.1:19081/**，从原生主菜单选择「联机对战」。选择地图和模式后，点击「快速加入」即可加入公开对局、接替人机；没有可加入的公开房间时自动建房，补满 10 个席位并开始 3 秒倒计时。主动「创建房间」保持编队状态，由房主点击开战；大厅直接选房不会替房主开局。房间均公开，不再提供房间码、邀请链接或私密房流程。进入战场后使用 WASD、鼠标左键开火、右键瞄准、Shift 冲刺、空格跳跃、C 蹲下、R 换弹、1/2 切枪、Tab 战绩、Esc 释放鼠标。
+打开[本机首页](http://127.0.0.1:19081/)，从原菜单选择「联机对战」。选择地图和模式后，点击「快速加入」即可加入公开对局、接替人机。没有可加入的公开房间时自动建房，补满 10 个席位并开始 3 秒倒计时。主动「创建房间」保持编队状态，由房主点击开战。大厅直接选房不会替房主开局。房间均公开，不再提供房间码、邀请链接或私密房流程。进入战场后使用 WASD、鼠标左键开火、右键瞄准、Shift 冲刺、空格跳跃、C 蹲下、R 换弹、1/2 切枪、Tab 战绩、Esc 释放鼠标。
 
 `npm run dev`、`make run` 和 `./scripts/dev.sh` 无参启动时均允许免登录联机，仅监听本机 `127.0.0.1` 的 19081（HTTP）、19643（HTTPS 和 WebTransport）和 19644（WebRTC）端口。脚本优先使用 Go 运行当前源码，找不到 Go 工具链时才尝试 `bin/golden-hour-server`。
 
@@ -103,11 +116,11 @@ Windows 对局内会取消 Ctrl+D、Ctrl+Shift+S 等游戏绑定键组合的浏�
 - 最多 200 ms 的目标命中盒回溯；射手位置始终来自服务端。客户端不能提交位置、伤害值或命中结论。
 - 精确 Origin 校验、有限的消息 / 房间 / 会话容量、发送速率限制、慢客户端处理、退出确认，以及静态文件访问白名单。
 
-PvP 的规则与模拟代码均为新增。`dist/game.js` 提供原型的原生菜单、HUD、画面、角色、武器动画和音效，由 `client/native-runtime.js` 提供运行时接口，`client/engine.js` 协调房间，`client/native-room.js` 管理对原型接口的接管与恢复。
+[独立启动器](client/boot-engine.js)加载 [Three.js 运行时](client/three-runtime.js)和[大厅](client/shell-runtime.js)。[单人](client/standalone-match.js)和[联机](client/network-match.js)共用[战斗核心](client/match-core.js)、[画面](client/match-view.js)、武器与 HUD。经典单人通过 Go WASM 支持飞扑、卧倒和军犬，无需连接联机服务。兼容入口继续由 `client/native-runtime.js` 读取旧包，通过 `client/legacy-play.js` 接入相同房间和账号流程。
 
 本地服务的 `/renderer.html?map=favela` 可独立浏览地图，`/training.html?map=favela` 可体验独立 5v5 单人训练。参见[已完成与待办](docs/standalone-training.md)。操作、画质档位和扩展接口见[渲染入口](docs/engine.md#渲染入口)。
 
-**本机试用新联机引擎**　在仓库根目录运行 `./scripts/dev.sh -cordon-field -require-uid=false '-ice-servers=[]'`。此命令仅监听本机并允许访客试玩，包含运动场。打开[原首页的联机试用](http://127.0.0.1:19081/?online=engine&transport=webrtc)，按原来的「联机对战」流程进入。房间、平台身份、枪匠和结算沿用原菜单，房内换用和单人训练共用的战斗核心与画面。去掉 `online` 参数可回到原联机路径。试用开关只接受回环地址，静态单人包未配置对战服务时不会启用。[验收记录与已知边界](docs/benchmarks/engine-20261231.md)
+**本机完整试玩**　在仓库根目录执行 `node tools/field-assets.mjs`，再运行 `./scripts/dev.sh -cordon-field -require-uid=false -match-history=false -combat-evidence=false '-ice-servers=[]'`。打开[首页](http://127.0.0.1:19081/)即可使用新引擎。需要对照时可打开[旧大厅](http://127.0.0.1:19081/?runtime=legacy)或[旧大厅与旧训练](http://127.0.0.1:19081/?training=native)。同源 Go 服务加 `-engine-only` 后只分发独立入口，无法用查询参数切回旧包。该开关不改变身份要求。详见[架构和复测](docs/standalone-training.md)。
 
 联机人机使用原版视野锥、可见性与声音感知、失去目标后的最后可见位置、转枪收敛和移动目标误差、反应时间、短点射 / 停顿、散布及武器距离衰减。创建房间沿用原生设置中的人机难度，默认普通；之后加入不覆盖，全房间共用，并在大厅和房间原有文字中显示。原版普通难度包含 0.8 伤害倍率，不再使用原先近乎瞬间锁定、持续满射速的简化逻辑。Go 单人模拟器与联机共用移动、命中盒、射击和重生逻辑。单人团队死斗另有玩家手雷规则，联机尚未开放手雷、军犬和穿透。
 
@@ -132,7 +145,7 @@ PvP 的规则与模拟代码均为新增。`dist/game.js` 提供原型的原生�
 
 复现服务端基准：`go test ./internal/game -run '^$' -bench Hotel -benchmem`。对照数据、适用范围与验证记录见 [性能记录](docs/performance.md)。浏览器诊断仅保存在本页 DOM，不上传。
 
-原型只有打包文件，渲染层改动由 `npm run optimize` 顺序执行唯一匹配补丁；`tools/adapt-effects.mjs` 接入独立分辨率、阴影刷新与灯光预算，最后由 `tools/adapt-weapon-balance.mjs` 同步武器数值。重复运行不会重复修改。更换上游构建后需重新适配补丁与地图导出。
+仅在维护旧兼容入口时，原型使用打包文件，渲染层改动由 `npm run optimize` 顺序执行唯一匹配补丁。`tools/adapt-effects.mjs` 接入独立分辨率、阴影刷新与灯光预算，最后由 `tools/adapt-weapon-balance.mjs` 同步武器数值。重复运行不会重复修改。更换上游构建后需重新适配补丁与地图导出。
 
 在资产桥接与启动预烘焙完成后，`node tools/adapt-clarity.mjs` 可重放画面选项和木门框材质标记，再运行 `npm run export-bots` 刷新对照数据的构建指纹。
 

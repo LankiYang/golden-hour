@@ -22,6 +22,7 @@ function harness(prefs = {}, extra = {}, host) {
   move.firstElementChild = { style: {} };
   move.getBoundingClientRect = () => ({ left: -56, top: -56, width: 112, height: 112 });
   const actions = { fire: node('fire'), ads: node('ads'), melee: node('melee'), sprint: node('sprint') };
+  if (host?.classic) Object.assign(actions, { k9: node('k9'), dive: node('dive') });
   touch.querySelectorAll = () => Object.values(actions);
   let id = 0, pauses = 0, resumes = 0;
   const pad = { index: 0, id: 'pad', mapping: 'standard', connected: true,
@@ -52,6 +53,38 @@ function harness(prefs = {}, extra = {}, host) {
   return { controls, actions, win, canvas, touch, move, pad, reads, writes, controller, frame, frames, finger, saved, pause,
     get pauses() { return pauses; }, get resumes() { return resumes; } };
 }
+
+test('classic dive and K9 are one-shot edges on keyboard, touch and pad, never carried across deployment', () => {
+  const { controls, win, finger, actions, pad } = harness({}, {}, { classic: true });
+  controls.enable(false);
+  const read = (live = true) => {
+    const { dive, k9 } = controls.read(false, 1, .016, live);
+    return [dive, k9];
+  };
+  emit(win, 'keydown', { code: 'KeyX' });
+  emit(win, 'keydown', { code: 'Digit3' });
+  assert.deepEqual(read(false), [false, false]);
+  assert.deepEqual(read(), [false, false]);
+  emit(win, 'keyup', { code: 'KeyX' });
+  emit(win, 'keyup', { code: 'Digit3' });
+  emit(win, 'keydown', { code: 'KeyZ' });
+  emit(win, 'keydown', { code: 'KeyB' });
+  assert.deepEqual(read(), [true, true]);
+  assert.deepEqual(read(), [false, false]);
+  finger(actions.dive, 1);
+  finger(win, 1, 'pointerup');
+  finger(actions.k9, 2);
+  finger(win, 2, 'pointercancel');
+  assert.deepEqual(read(), [true, false]);
+  pad.buttons[13].pressed = pad.buttons[14].pressed = true;
+  assert.deepEqual(read(), [true, true]);
+  assert.deepEqual(read(), [false, false]);
+  controls.disable();
+  const normal = harness();
+  normal.controls.enable(false);
+  assert.equal(normal.controls.bindings.has('KeyB'), false);
+  assert.equal(normal.controls.read().dive, undefined);
+});
 
 test('unavailable storage uses standalone defaults, saved keys take priority and old global handlers never run', () => {
   const denied = { getItem() { throw Error('blocked'); } };

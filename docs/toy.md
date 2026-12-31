@@ -16,7 +16,7 @@ Toy 是 B站托管的 HTML / JavaScript 可交互作品。玩家打开 B站入�
 
 > [!IMPORTANT]
 > **线上发布前必读（防止误发或前后端脱节）**
-> 1. **必须显式指定联机后端地址**：`tools/package-toy.mjs` 不再硬编码默认服务器地址。未传 `--api-origin` 且未设置 `GH_API_ORIGIN` 时，打包产物会写入 `data-api-origin=""`（纯单人模式，点击联机提示暂未开放）。发布线上联机版本前，务必核对 `bin/toy/index.html` 中的 `data-api-origin` 为正确的生产 HTTPS Origin，并在预览中实测联机大厅连通。
+> 1. **发布联机版本时必须显式指定后端地址。** 未传 `--api-origin` 且未设置 `GH_API_ORIGIN` 时，打包产物会写入 `data-api-origin=""`，只开放单人训练。上传前请核对本次输出目录中 `index.html` 的 `data-api-origin` 为正确的生产 HTTPS Origin，并在预览中实测联机大厅连通。
 > 2. **仓库改动与线上运行相互独立**：修改、清理或公开 GitHub 仓库不会自动改变线上已发布的 Toy 包或正在运行的 Go 服务端；同样，Toy 审核通过只更新静态前端，不会重启或更新 Go 服务端。凡改动涉及 Go 服务端代码、武器数值、协议或地图 `gameplay.json` / `world.json`，前端过审后必须同步部署服务端，避免线上前后端版本不匹配。
 > 3. **私密运维配置不入公开库**：生产服务器的部署脚本、systemd 配置、TLS 证书与管理员密钥保存在本地或服务器私密目录（不被 Git 跟踪）。换机发布或运维前需自行同步私密部署配置，严禁提交到公开仓库。
 
@@ -37,19 +37,28 @@ GH_API_ORIGIN=https://game.example.com:8008 npm run package-toy -- --cordon-fiel
 - 未设置 `--api-origin` 和 `GH_API_ORIGIN`（或显式传入空字符串 `--api-origin ''`）时，默认生成纯单人训练包。
 - 参数以 `node tools/package-toy.mjs --help` 为准；空 `data-api-origin` 是关闭标记，不会回退到 Toy 所在域名；原生开发页未设置该属性时仍可使用同源后端。非空 `--api-origin` 必须是完整 Origin，不能含路径、查询参数或登录信息，公网必须 HTTPS（localhost HTTP 开发除外）。
 
-脚本依据 `tools/package-toy.mjs` 的显式白名单复制入口、汉化、渲染器、武器和地图资源、浏览器模块及 CSS，将实际渲染器 SHA-256 写入 `data-bundle`，并注入 `data-api-origin`。它使用临时目录生成完整包再原子替换输出，旧输出内的杂项不会被保留。
+默认构建提供兼容入口，`data-bundle` 取自旧渲染包的 SHA-256。显式加上 `--engine` 可生成独立客户端，按 [Go 与静态包共用的文件清单](../internal/transport/engine-files.json)和地图目录装配，不读取旧渲染包。此时 `data-bundle` 是预烘焙资源的来源标识，脚本核对手臂、迷彩、军械库和握持数据的来源一致。它不代表整个静态包的文件摘要。两条路径都会注入 `data-api-origin`，在临时目录生成完整包后替换输出，已有输出目录内的杂项无法保留。
+
+本机检查独立版时可使用不同的输出路径，避免覆盖现有候选包。
+
+```sh
+node tools/check-content.mjs --engine --cordon-field
+node tools/package-toy.mjs --engine --cordon-field --api-origin '' --out bin/engine-playtest
+```
+
+此命令生成单人测试包，未上传。联机构建需要明确配置对战服务。独立入口和兼容入口共用原存档键与平台授权规则。验证步骤见[浏览器验收](../tools/qa-local/README.md#独立入口的浏览器验收)。
 
 注意事项：
 
-- **上传 `bin/toy`，绝不上传整个仓库或整个 `bin`。** `.local`、证书、Go 源码、测试、`.git`、`node_modules` 都不是 Toy 页面资源，不应进入包。
-- `dist/game.js` 必须已存在；脚本不会编译、优化或重新烘焙渲染器。若本次修改了原型或预烘焙资源，先按 [README](../README.md) 完成对应产物流程，再打包。
+- 只上传本次确认过的输出目录。兼容包默认使用 `bin/toy`，独立包默认使用 `bin/toy-engine`，传入 `--out` 时以指定的目录为准。不要上传整个仓库、`bin`、`.local`、证书、Go 源码、测试、`.git` 或 `node_modules`。
+- 只有兼容包需要预先生成 `dist/game.js`。两个构建都使用预烘焙素材。改过枪模时按[武器缩略图流程](engine.md#武器缩略图)更新并检查。独立包会移除旧武器图集中的重复配装键，保留普通武器 ID、迷彩色样和手雷。
 - 包内使用相对资源路径；不要改为 `/assets/...`、`/client/...` 等站点根路径。目录根应只有明确的 `index.html` 入口。若以后引入前端路由，优先 hash 路由。
 - 分享使用带 `index.html` 的正式入口。不生成房间邀请码或链接入房参数；联机开放时从大厅按房主昵称选房。
 - 打包只写本地产物，**不会上传、提交审核或更新 Go 服务**。
 
 ## 3. 发布流程概览（自检 → 预览 → 提交）
 
-使用官方 Toy CLI 管理发布，命令参数以当前安装版本的 `toy --help-json` 为准：
+使用官方 Toy CLI 管理发布，命令参数以当前安装版本的 `toy --help-json` 为准。下列命令以兼容包 `bin/toy` 为例。使用 `--engine` 时将各步目录改为 `bin/toy-engine`，若传了 `--out` 则统一使用该输出目录。预览和提审之间不要重建或更换产物。
 
 1. 检查账号与现有作品：`toy whoami --json`、`toy mylist --json`。正常迭代始终更新现有作品 ID，保留已发布的 `slug`，不删除重建。
 2. 核对打包产物 `bin/toy/index.html` 中的 `data-api-origin` 是否已注入目标生产后端 HTTPS Origin（切勿误将空值单人包当作联机版提交），并对 `bin/toy` 做内容预检（相对路径、入口、体积、SDK 调用节奏）。
@@ -71,7 +80,7 @@ GH_API_ORIGIN=https://game.example.com:8008 npm run package-toy -- --cordon-fiel
 
 | 症状 | 检查重点 |
 | --- | --- |
-| 静态资源 404 / 只见空白 | 看 iframe 内的实际文档、资源 URL 和错误；确认上传的是 `bin/toy`、入口在根、没有站点根绝对资源路径。 |
+| 静态资源 404 / 只见空白 | 查看 iframe 内的实际文档、资源 URL 和错误，确认上传的是已验收的输出目录，入口在根目录且资源采用相对路径。 |
 | 配置 / 大厅离线、提示证书错误 | 先区分浏览器 TLS 拒绝与 CORS 拒绝；核验后端证书链、有效期与主机名/IP SAN。 |
 | HTTPS 可访问但 CORS / 预检 403 | 查看实际请求 Origin、端口与服务端 `-origins`，核对信令方法和 Content-Type；能在独立标签打开页面不证明跨源许可正确。 |
 | 大厅可读但无法进入对局 | 继续看 WebTransport 支持和 UDP 端口、WebRTC 信令及 ICE UDP 端口、NAT / 防火墙。普通 HTTP 反代不会自动转发 QUIC 或 ICE。 |

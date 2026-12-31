@@ -63,6 +63,12 @@ time { font-weight:bold; font-size:17px; }
 #reticle i:nth-child(2) { --angle:90deg; }
 #reticle i:nth-child(3) { --angle:180deg; }
 #reticle i:nth-child(4) { --angle:270deg; }
+#reticle:not(.ads),#reticle:not(.ads) i { background:var(--hip-color,#fff); }
+#hud[data-hide-hints] :is(#tip,.ammo kbd) { display:none; }
+#hud .health { scale:var(--readout-scale,none); transform-origin:bottom left; }
+#hud .ammo { scale:var(--readout-scale,none); transform-origin:bottom right; }
+#hud:has(#touch:not([hidden])) .ammo { transform-origin:bottom center; }
+#hud[data-stick=right]:has(#touch:not([hidden])) .health { transform-origin:bottom right; }
 #hit { width:30px; height:30px; transform:translate(-50%,-50%) rotate(45deg); opacity:0; color:white; filter:drop-shadow(0 0 2px #000); }
 #hit::before,#hit::after { position:absolute; top:14px; height:2px; width:30px; content:''; background:linear-gradient(90deg,currentColor 30%,transparent 30% 70%,currentColor 70%); }
 #hit::after { transform:rotate(90deg); }

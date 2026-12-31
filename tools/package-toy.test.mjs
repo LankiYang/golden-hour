@@ -6,7 +6,10 @@ import path from "node:path";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { packageToy } from "./package-toy.mjs";
+import { decodeStartupPack, parseStartupPackHeader } from "../client/startup-pack.js";
+import { hydrateArmoury } from "../client/startup-cache.js";
+import { WEAPON_IDS } from "../client/weapon-catalog.js";
+import { engineArmoury, engineStartupPack, packageToy } from "./package-toy.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 async function temporary(t) {
@@ -53,6 +56,12 @@ async function checkTraining(base) {
       if (adapter.view) assert.equal(typeof await adapter.view(), 'function');
     }
     assert.equal(usesTrainingEngine({ map, mode: { id: 'classic' }, preview: true }), false);
+    assert.equal(usesTrainingEngine({ map, mode: { id: 'classic' }, independent: true }), !!map.training.classic);
+    if (map.training.classic) {
+      const classic = trainingAdapter('classic', map.training);
+      await fs.access(new URL('client/' + classic.style + '.css', base));
+      assert.equal(typeof await classic.view(), 'function');
+    }
   }
   for (const id of ['hotel', 'nuketown', 'sublevel-07', 'shipment', 'terminal', 'killhouse', 'rust', 'crash', 'favela']) {
     const map = catalog.maps.find(entry => entry.id === id);
@@ -75,7 +84,7 @@ async function checkTraining(base) {
 
 // Check sources without building a package, then apply the same checks to the
 // shipped files. Follow static imports, re-exports, lazy imports and worker URLs.
-async function checkBrowserModules(directory, names) {
+async function checkBrowserModules(directory, names, engineOnly = false) {
   const modules = new Map();
   const scripts = names ?? await files(path.join(directory, 'client'), 'client/');
   for (const name of scripts) {
@@ -87,7 +96,8 @@ async function checkBrowserModules(directory, names) {
     const workers = source.matchAll(/\bnew URL\(\s*["'`](\.[^"'`]+\.js)(?:[?#][^"'`]*)?["'`]\s*,\s*import\.meta\.url/g);
     for (const [, dependency] of [...dependencies, ...workers]) {
       const target = path.posix.join(path.posix.dirname(name), dependency.split(/[?#]/)[0]);
-      if (target.endsWith('.js')) imports.push(target);
+      // The runtime selector preloads a classic script on the legacy path.
+      if (target.endsWith('.js') && target !== 'dist/game.js') imports.push(target);
       if (names) assert.ok(names.includes(target), `${name} imports missing public resource ${target}`);
     }
   }
@@ -102,12 +112,33 @@ async function checkBrowserModules(directory, names) {
   }
 
   const home = await fs.readFile(path.join(directory, 'index.html'), 'utf8');
-  assert.match(home, /<script\b[^>]*src=["']\.\/client\/bootstrap\.js["']/);
-  assert.doesNotMatch(home, /\bonline=engine\b|\bclient\/(?:online-game|network-match)\.js\b/i);
-  const menu = dependenciesOf('client/bootstrap.js');
-  for (const name of ['pvp', 'hosted-training', 'hosted-training-game'])
+  assert.doesNotMatch(home, /dist\/game\.js|\bonline=engine\b|\bclient\/(?:bootstrap|online-game|network-match)\.js\b/i);
+  if (engineOnly) {
+    assert.match(home, /<script\b[^>]*src=["']\.\/client\/boot-engine\.js["']/);
+    assert.match(home, /<html\b[^>]*data-runtime="engine"/);
+    assert.doesNotMatch(home, /client\/entry\.js/);
+  } else {
+    assert.match(home, /<script\b[^>]*src=["']\.\/client\/entry\.js["']/);
+    assert.doesNotMatch(home, /data-runtime="engine"/);
+    const entries = dependenciesOf('client/entry.js');
+    for (const name of ['boot-engine', 'bootstrap', 'legacy-play', 'content-adapters', 'maps/hotel-scene',
+      'online-presentation', 'classic-training', 'maps/training-world'])
+      assert.ok(entries.has('client/' + name + '.js'), 'Entry missing ' + name);
+  }
+  const menu = dependenciesOf('client/boot-engine.js');
+  for (const name of ['shell-runtime', 'shell-filters', 'pvp', 'content-capabilities', 'modes/team-lobby',
+    'hosted-training', 'hosted-training-game', 'online-game', 'network-match'])
     assert.ok(menu.has('client/' + name + '.js'), 'Menu missing ' + name);
   assert.ok(!menu.has('client/training.js') && !menu.has('client/renderer.js'));
+  for (const name of menu) {
+    if (name === 'assets/training/wasm_exec.js') continue;
+    assert.doesNotMatch(name, /^client\/(?:entry|bootstrap|legacy-play|native-runtime|audio-bake|combat-models)\.js$/);
+    assert.doesNotMatch(name, /^client\/(?:content-adapters|classic-training|online-presentation|online-viewmodel|online-actor-view|maps\/(?:scene-registry|hotel-scene|gltf-scene|map-hud|training-world)|modes\/(?:teams|zombies|hardpoint|defusal))\.js$/);
+    const { source } = modules.get(name);
+    assert.doesNotMatch(source, /["'`][^"'\n`]*(?:dist\/game\.js|assets\/operators\.bin)|\b(?:window|globalThis)\.GH\b/, name);
+    assert.doesNotMatch(source, /\bimport\s*\((?!\s*["'`][^"'`$]+["'`]\s*\))/, name + ' has a computed import');
+  }
+  const reachable = new Set(menu);
 
   const report = dependenciesOf('client/ui/report-view.js', 'client/ui/report-animation.js');
   for (const file of report) {
@@ -115,7 +146,7 @@ async function checkBrowserModules(directory, names) {
       'Report rendering must not import a launcher, account, network or gunsmith installer');
   }
   assert.ok(report.has('client/weapon-challenges.js'));
-  const hostOnly = new Set(['engine', 'bootstrap', 'pvp', 'net', 'api-config', 'webrtc', 'socket-transport',
+  const hostOnly = new Set(['engine', 'entry', 'boot-engine', 'bootstrap', 'legacy-play', 'pvp', 'net', 'api-config', 'webrtc', 'socket-transport',
     'match-view', 'match-pause-board',
     'connection-policy', 'glass', 'weapon-recovery', 'training-kills', 'progress-ledger', 'telemetry']);
   for (const page of ['training', 'renderer']) {
@@ -129,9 +160,10 @@ async function checkBrowserModules(directory, names) {
     assert.ok(entries.includes('client/' + page + '.js'));
     const deps = dependenciesOf(...entries);
     for (const name of deps) {
+      reachable.add(name);
       if (name === 'assets/training/wasm_exec.js') continue;
       const message = page + '.html depends on ' + name;
-      assert.doesNotMatch(name, /^client\/(?:native-|hosted-training|online-|network-|toy-|room-|menu-|lobby|ui\/|maps\/(?:lobby-|operator-))/, message);
+      assert.doesNotMatch(name, /^client\/(?:shell-|native-|hosted-training|online-|network-|toy-|room-|menu-|lobby|ui\/|maps\/(?:lobby-|operator-))/, message);
       assert.ok(!hostOnly.has(path.posix.basename(name, '.js')), message);
       const { source } = modules.get(name);
       // A computed specifier would bypass the dependency traversal above.
@@ -147,6 +179,10 @@ async function checkBrowserModules(directory, names) {
       for (const name of deps) assert.doesNotMatch(name, /^client\/(?:solo-|training\.js|standalone-match\.js|match-core\.js)/);
     }
   }
+  if (engineOnly) {
+    const unused = [...modules.keys()].filter(name => !reachable.has(name));
+    assert.deepEqual(unused, [], 'Only ship scripts reachable from the three engine pages');
+  }
   for (const name of dependenciesOf('client/match-core.js', 'client/training-session.js')) {
     assert.doesNotMatch(name, /\/(?:maps|vendor)\/|\/(?:solo-.+|three-runtime|.*-view|training-(?:hud|scene|controls))\.js$/);
   }
@@ -156,6 +192,60 @@ async function checkBrowserModules(directory, names) {
 
 test('standalone pages stay independent of the original menu, accounts and real transports', async () => {
   await checkBrowserModules(root);
+});
+
+const arrayBuffer = bytes => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
+test('the engine keeps every plain armoury icon and the exact cards used by the shell', async () => {
+  const input = await fs.readFile(path.join(root, 'assets/armoury.json'));
+  const original = JSON.parse(input);
+  const bytes = engineArmoury(input, original.source);
+  const slim = JSON.parse(bytes);
+  assert.deepEqual(slim, { ...original, cards: [], flat: original.flat.filter(([id]) => !id.includes('|')) });
+  assert.ok(bytes.length < input.length);
+  assert.deepEqual(engineArmoury(bytes, original.source), bytes);
+  const studio = {}, full = {};
+  assert.ok(hydrateArmoury(studio, slim) && hydrateArmoury(full, original));
+  assert.equal(studio.cards.size, 0);
+  for (const id of ['frag', ...WEAPON_IDS]) {
+    assert.ok(studio.flat.has(id) && studio.shaded[id], id);
+    assert.deepEqual(studio.flat.get(id), full.flat.get(id), id);
+    assert.equal(studio.shaded[id], full.shaded[id], id);
+  }
+});
+
+test('engine armoury validation rejects mixed art and malformed entries before discarding aliases', async () => {
+  const input = await fs.readFile(path.join(root, 'assets/armoury.json'));
+  const { source } = JSON.parse(input);
+  assert.throws(() => engineArmoury(input.subarray(0, 50), source));
+  for (const edit of [
+    pack => { pack.schema = 2; }, pack => { pack.source = '0'.repeat(64); },
+    pack => { pack.flat = null; }, pack => { pack.cards = {}; }, pack => { delete pack.swatches; },
+    pack => { pack.flat.push(['invalid']); }, pack => { pack.flat.push([7, {}]); },
+    pack => { pack.flat.push(pack.flat[0]); }, pack => { pack.flat.push(['bad|alias', null]); },
+    pack => { pack.flat = pack.flat.filter(([id]) => id !== 'frag'); },
+    pack => { pack.flat = pack.flat.filter(([id]) => id !== 'rpk'); },
+    pack => { pack.flat[0][1].aspect = 'wide'; }, pack => { delete pack.shaded.pistol; },
+    pack => { pack.cards.push(['bad', null]); }, pack => { pack.swatches[0][1] = ''; },
+  ]) {
+    const pack = JSON.parse(input);
+    edit(pack);
+    assert.throws(() => engineArmoury(Buffer.from(JSON.stringify(pack)), source), /armoury/i, edit.toString());
+  }
+});
+
+test('the independent pack retains the decoded arms and camo maps, without unrelated startup chunks', async () => {
+  const original = await fs.readFile(path.join(root, 'assets/startup-pack.bin'));
+  const { source, bytes } = engineStartupPack(original);
+  const data = arrayBuffer(bytes);
+  assert.ok(bytes.length < original.length / 2);
+  const { header } = parseStartupPackHeader(data, source);
+  assert.deepEqual(Object.keys(header).sort(), ['arms', 'camos', 'chunks', 'schema', 'source']);
+  assert.deepEqual(Object.keys(header.camos), ['packs']);
+  const full = await decodeStartupPack(arrayBuffer(original), source);
+  const reduced = await decodeStartupPack(data, source);
+  assert.deepEqual(reduced.arms, full.arms);
+  assert.deepEqual(reduced.camos.packs, full.camos.packs);
+  assert.throws(() => engineStartupPack(original.subarray(0, 100)), /Invalid startup pack/);
 });
 
 // Exercise the package as a static host would, including a versioned Toy prefix.
@@ -171,6 +261,48 @@ async function serve(t, directory) {
   t.after(() => new Promise(resolve => { instance.close(resolve); instance.closeAllConnections(); }));
   return `http://127.0.0.1:${instance.address().port}${prefix}index.html`;
 }
+
+test('the engine-only Toy package boots directly without reading or shipping the legacy runtime', async t => {
+  const out = path.join(await temporary(t), 'engine');
+  const forbidden = /(?:^|\/)(?:dist\/|assets\/hotel-wood-|client\/(?:bootstrap|legacy-play|entry|native-runtime|audio-bake-worker|content-adapters|online-presentation|maps\/hotel-scene)\.js$)/;
+  for (const method of ['readFile', 'lstat', 'copyFile']) {
+    const original = fs[method];
+    t.mock.method(fs, method, (file, ...args) => {
+      assert.doesNotMatch(String(file).replaceAll('\\', '/'), forbidden);
+      return original(file, ...args);
+    });
+  }
+  const result = await packageToy({ root, out, engine: true, apiOrigin: '' });
+  t.mock.restoreAll();
+  const names = await files(out);
+  assert.equal(names.length, result.files);
+  for (const name of names) assert.doesNotMatch(name, forbidden);
+  await checkBrowserModules(out, names, true);
+  const page = await serve(t, out);
+  const html = await (await fetch(page)).text();
+  assert.match(html, /data-api-origin=""/);
+  assert.doesNotMatch(html, /data-local-dev|data-share-url|__GH_BUNDLE_VERSION__/);
+  assert.equal(html.match(/data-bundle="([^"]*)"/)[1], result.bundleHash);
+  for (const [, url] of html.matchAll(/(?:src|href)="(\.\/[^"#]*)"/g))
+    assert.equal((await fetch(new URL(url, page))).status, 200, url);
+  for (const name of ['dist/game.js', 'client/entry.js', 'client/bootstrap.js', 'assets/operators.bin'])
+    assert.equal((await fetch(new URL(name, page))).status, 404, name);
+  const data = await (await fetch(new URL('assets/startup-pack.bin', page))).arrayBuffer();
+  const { header } = parseStartupPackHeader(data, result.bundleHash);
+  assert.ok(header.arms && header.camos.packs && !header.operators);
+  for (const name of ['assets/armoury.json', 'assets/grips.json']) {
+    const pack = await (await fetch(new URL(name, page))).json();
+    assert.equal(pack.source, result.bundleHash, name);
+  }
+  assert.deepEqual(await fs.readFile(path.join(out, 'assets/armoury.json')),
+    engineArmoury(await fs.readFile(path.join(root, 'assets/armoury.json')), result.bundleHash));
+  const base = pathToFileURL((await fs.realpath(out)) + path.sep);
+  const { bootEngine } = await import(new URL('client/shell-runtime.js', base));
+  const { OnlineGame } = await import(new URL('client/online-game.js', base));
+  assert.equal(typeof bootEngine, 'function');
+  assert.equal(typeof OnlineGame, 'function');
+  await checkTraining(base);
+});
 
 test("Toy package serves complete public resources below a versioned path with a real renderer hash", async t => {
   const directory = await temporary(t);

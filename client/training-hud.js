@@ -115,7 +115,7 @@ export function createTrainingHud(root = document) {
     }
     if (!me) return;
     if (e.type === 'shot' && e.local) spread = Math.min(10, spread + 4);
-    if (e.type !== 'damage' && e.type !== 'kill' && e.type !== 'zombie-hit') return;
+    if (e.type !== 'damage' && e.type !== 'kill' && e.type !== 'zombie-hit' && e.type !== 'k9') return;
     fx.event(e, me, state);
     if (e.type === 'zombie-hit' && e.attacker === me.id && e.kill) {
       // Co-op score depends on the zone, chain and wave. Never advertise a
@@ -129,7 +129,7 @@ export function createTrainingHud(root = document) {
     const who = id => id === me.id ? '你' : roster.get(id)?.name || ('干员 ' + id);
     if (e.killer === me.id && e.victim !== me.id) {
       el.notice.firstElementChild.hidden = false;
-      text('elimination', e.head ? '爆头击杀' : '击杀');
+      text('elimination', e.weapon === 'k9' ? 'K9 击倒' : e.head ? '爆头击杀' : e.dive ? '扑杀' : '击杀');
       text('target-name', who(e.victim));
       el.chain.hidden = fx.chain < 2;
       if (fx.chain > 1) text('chain', fx.chain + ' 连杀');
@@ -144,7 +144,7 @@ export function createTrainingHud(root = document) {
     }
     const weapon = doc.createElement('small');
     if (e.killer && e.killer !== e.victim) {
-      const label = WEAPON_BY_ID[e.weapon]?.short || (e.weapon === 'melee' ? '近战' : '手雷');
+      const label = WEAPON_BY_ID[e.weapon]?.short || (e.weapon === 'melee' ? '近战' : e.weapon === 'k9' ? 'K9' : '手雷');
       weapon.textContent = label + (e.head ? ' · 爆头' : '');
       if (e.head) weapon.className = 'headshot';
       line.append(actor(e.killer), weapon, actor(e.victim));

@@ -1,5 +1,5 @@
 import { RoomContent } from "./room-content.js";
-import { mapSceneAdapter, modeAdapter } from "./content-adapters.js";
+import { mapSceneAdapter, modeAdapter } from "./content-capabilities.js";
 import { loadMapData } from "./catalog.js";
 
 export function disposeAdapter(cleanup) {

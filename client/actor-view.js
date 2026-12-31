@@ -92,7 +92,7 @@ function distantRifle(T, geometry) {
 
 // Fit the two-bone chain with the bind elbow as the pole. Preserve segment
 // lengths and default to the authored wrist roll. Only run on the template.
-function fitLimb(T, shoulder, elbow, wrist, target, poleOverride, wristTurn) {
+export function fitLimb(T, shoulder, elbow, wrist, target, poleOverride, wristTurn) {
   const position = bone => bone.getWorldPosition(new T.Vector3());
   const origin = position(shoulder), joint = position(elbow), tip = position(wrist);
   const orientation = wrist.getWorldQuaternion(new T.Quaternion());

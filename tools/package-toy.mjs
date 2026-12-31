@@ -1,8 +1,9 @@
 import { buildFieldData, buildSolo } from "./build-solo.mjs";
 import { rendererWeapons } from "./weapon-source/balance.mjs";
 import { parseStartupPackHeader } from "../client/startup-pack.js";
+import { isArmouryImage as image } from "./armoury-icons.mjs";
 import { checkWeaponCatalog } from "./sync-weapon-catalog.mjs";
-import { MODEL_WEAPONS } from '../client/weapon-catalog.js';
+import { MODEL_WEAPONS, WEAPON_IDS } from '../client/weapon-catalog.js';
 import { previewFile } from '../client/maps/map-profiles.js';
 import { gzipSync } from 'node:zlib';
 import fs from "node:fs/promises";
@@ -16,61 +17,30 @@ import { mapPublicFiles } from './map-bundles.mjs';
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const defaultApiOrigin = "";
+// Only the dual-entry package can choose the legacy runtime. Keep these
+// inputs separate so --engine can also build in a tree without dist/.
+const legacyFiles = [
+  "dist/game.js", "client/entry.js", "client/bootstrap.js", "client/legacy-play.js", "client/native-runtime.js", "client/native-room.js",
+  "client/native-raycast.js", "client/audio-bake.js", "client/audio-bake-worker.js", "client/combat-models.js",
+  "client/operator-gloves.js", "client/operator-motion.js", "client/m200-handling.js", "client/weapon-rigs.js",
+  "client/engine.js", "client/locomotion.js", "client/impact-surfaces.js", "client/session-equipment.js",
+  "client/online-feedback.js", "client/reload-sync.js", "client/weapon-recovery.js", "client/solo-session.js",
+  "client/round-record.js", "client/native-report.js", "client/training-kills.js", "client/telemetry.js",
+  "client/maps/operator-lobby.js", "client/maps/lobby-operator.js", "client/maps/lobby-pose.js",
+  "client/maps/lobby-head.js", "client/maps/lobby-tailor.js",
+  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js",
+  "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/training-world.js", "client/maps/gltf-scene.js",
+  "client/bench.js", "client/classic-training.js", "client/content-adapters.js", "client/glass.js", "client/maps/map-hud.js",
+  "client/modes/teams.js", "client/modes/cordon-hud.js", "client/modes/defusal-view.js", "client/modes/defusal.js",
+  "client/modes/hardpoint.js", "client/modes/team-spectator.js", "client/modes/zombies.js", "client/scene-layers.js",
+  "client/online-actor-view.js", "client/online-presentation.js", "client/online-viewmodel.js", "client/online-weapon-motion.js",
+  "client/remote-actors.js", "client/viewmodel-pass.js",
+];
+// Shared with the same-origin Go server. Models and map releases come
+// from their respective catalogs, never a recursive public directory.
 const publicFiles = [
-  "index.html", "i18n-zh.js", "dist/game.js", "assets/first-light.mp3", "client/menu-score.js", "assets/armoury.json", "client/packed-assets.js", "assets/grips.json", "assets/startup-pack.bin",
-  "assets/hotel-wood-color.webp", "assets/hotel-wood-surface.webp", "client/maps/hotel-wood.js", "client/maps/hotel-baked.js", "client/maps/hotel-scene.js", "client/maps/scene-registry.js", "client/maps/operator-lobby.js", "client/maps/operator-stage.js",
-  "assets/lobby-apron.webp", "client/maps/lobby-apron.js", "client/maps/lobby-operator.js", "client/maps/lobby-pose.js",
-  "client/maps/lobby-head.js", "client/maps/lobby-kit.js", "client/maps/lobby-tailor.js",
-  ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file), "client/combat-models.js", "client/first-person-grip.js", "client/operator-gloves.js", "client/operator-field-kit.js", "client/operator-motion.js", "client/m200-handling.js",
-  "client/api-config.js", "client/audio-bake.js", "client/audio-bake-worker.js", "client/bench.js", "client/bootstrap.js", "client/catalog.js", "client/content-adapters.js", "client/desktop-input.js",
-  "client/maps/map-picker.js", "client/maps/training-catalog.js", "client/maps/training-world.js",
-  "client/maps/map-profiles.js",
-  "client/maps/gltf-scene.js", "client/maps/scene-download.js", "client/maps/map-hud.js", "client/modes/teams.js", "client/modes/hardpoint.js", "client/modes/defusal.js", "client/modes/defusal-view.js", "client/modes/team-spectator.js", "client/modes/zombies.js", "client/modes/cordon-radar.js", "client/modes/cordon-motion.js", "client/modes/cordon-surface.js", "client/modes/cordon-hud.js", "client/maps/cordon-water.js", "client/room-content.js", "client/scene-layers.js", "client/match-loading.js",
-  "training.html", "assets/models/hotel-operator.glb", "client/training.js", "client/training.css",
-  "client/maps/hotel-standalone.js", "client/maps/hotel-standalone-materials.js",
-  "client/modes/coop-summary.js", "client/modes/infected-view.js", "client/modes/cordon-supplies.js",
-  "client/modes/cordon-training.js", "client/modes/cordon-training-hud.js", "client/modes/cordon-training-hud.css",
-  "client/training-modes.js", "client/modes/hardpoint-view.js", "client/modes/hardpoint-view.css",
-  "client/training-picker.js", "client/hosted-training.js", "client/hosted-training-game.js", "client/hosted-training-loadout.js",
-  "client/report-clock.js", "client/ui/report-view.js", "client/ui/report-frame.js", "client/ui/report-tabs.js",
-  "client/ui/report-animation.js", "client/ui/rank-timeline.js", "client/ui/rank-emblem.js",
-  "client/ui/report-camos.js", "client/ui/camo-swatch.js", "client/ui/report-growth.js",
-  "client/ui/report-performance.js", "client/ui/report-medals.js",
-  "client/hosted-training-progress.js", "client/hosted-training-report.js", "client/shot-stats.js", "client/weapon-camo.js",
-  "client/training-layout.js", "client/training-layout.css", "client/training-overlay.js",
-  "client/training-audio.js", "client/training-feedback.js", "client/training-tactics.js", "client/maps/radar-plan.js",
-  "client/training-keys.js", "client/training-keys.css", "client/training-settings.js", "client/training-input.js", "client/training-tactics.css",
-  "client/training-scene.js", "client/training-controls.js", "client/training-fx.js", "client/training-hud.js", "client/render-surface.js",
-  "client/combat-rigs.js", "client/weapon-presets.js", "client/attachment-profiles.js", "client/carbine-model.js", "client/gunsmith-preview.js", "client/m200-profile.js", "client/m200-view.js", "client/compact-model.js", "client/compact-view.js", "client/weapon-sockets.js", "client/training-loadouts.js", "client/training-loadout-menu.js", "client/rifle-model.js",
-  "client/scene-disposer.js", "client/snapshot-codec.js", "client/join-hello.js", "client/match-core.js", "client/weapon-model.js", "client/training-session.js",
-  "client/actor-pool.js", "client/actor-gear.js", "client/match-layer.js", "client/match-view.js", "client/match-pause-board.js",
-  "client/standalone-match.js", "client/standalone-glass.js", "client/glass-state.js", "client/solo-connection.js", "client/actor-view.js", "client/actor-kit.js", "client/weapon-view.js", "client/view-arms.js", "client/weapon-balance.js",
-  "renderer.html", "client/renderer.js", "client/renderer.css", "client/scene-viewer.js",
-  "client/maps/map-materials.js", "client/maps/static-batch.js",
-  "client/native-runtime.js", "client/maps/map-scene.js", "client/maps/map-registry.js", "client/maps/standalone.js", "client/three-runtime.js",
-  "client/vendor/three-core-180.js", "client/vendor/three-module-180.js",
-  "client/vendor/three-core.js", "client/vendor/gltf-loader.js", "client/vendor/buffer-geometry-utils.js", "client/vendor/LICENSE.txt",
-  "client/vendor/meshopt-decoder.js", "client/vendor/meshopt-LICENSE.txt",
-  "client/round-hud.js", "client/round-record.js", "client/match-medals.js", "client/native-report.js", "client/local-prediction.js", "client/remote-actors.js", "client/reload-sync.js", "client/weapon-recovery.js", "client/snapshot-stream.js", "client/online-feedback.js", "client/shot-pattern.js",
-  "client/online-presentation.js", "client/online-actor-view.js",
-  "client/online-game.js", "client/online-kit.js", "client/online-builds.js", "client/online-layer.js", "client/modes/cordon-spectator-view.js", "client/online-match-view.js",
-  "client/network-match.js", "client/network-mode.js", "client/network-report.js",
-  "client/online-viewmodel.js", "client/online-weapon-motion.js", "client/viewmodel-pass.js", "client/optic-mark.css",
-  "client/connection-policy.js", "client/room-scene.js", "client/room-session.js", "client/solo-session.js", "client/solo-grenades.js", "client/solo-worker.js", "client/session-timing.js", "client/solo-clock.js", "client/online-lobby.js",
-  "client/solo-map.js", "client/classic-training.js", "client/action-policy.js", "client/session-equipment.js", "client/native-room.js", "client/weapon-rigs.js",
-  "client/engine.js", "client/lobby.js", "client/lobby-selection.js", "client/net.js", "client/socket-transport.js", "client/native-raycast.js", "client/performance-policy.js",
-  "client/pointer-lock.js", "client/locomotion.js", "client/impact-surfaces.js", "client/glass.js", "client/allegiance.js",
-  "client/touch-layout.js", "client/touch-settings.js", "client/gyro-aim.js", "client/screen-orientation.js",
-  "client/input-devices.js", "client/input-settings.js", "client/aim-input.js", "client/gamepad-controls.js", "client/key-bindings.js", "client/key-binding-settings.js",
-  "client/pvp.js", "client/simulation.js", "client/startup-cache.js", "client/startup-geometry.js", "client/startup-pack.js",
-  "client/telemetry.js", "client/touch-controls.js", "client/touch-input.js", "client/menu-layout.js",
-  "client/toy-account.js", "client/toy-container.js", "client/toy-menu.js", "client/toy-play-auth.js", "client/training-kills.js",
-  "client/online-kills.js", "client/online-results.js", "client/runtime-diagnostics.js",
-  "client/camo-catalog.js", "client/rank-progress.js", "client/combat-progress.js",
-  "client/weapon-catalog.js", "client/progress-ledger.js", "client/native-progress.js", "client/weapon-challenges.js", "client/rpk-challenges.js", "client/toy-weapons.js",
-  "client/ui/primitives.js", "client/ui/menu-router.js", "client/ui/menu-slots.js", "client/ui/lobby-theme.js", "client/ui/mw-lobby.css",
-  "client/webgl-context.js", "client/webrtc.js",
-  "client/pvp.css", "client/touch-controls.css", "client/menu-layout.css",
+  ...JSON.parse(await fs.readFile(new URL("../internal/transport/engine-files.json", import.meta.url), "utf8")),
+  ...MODEL_WEAPONS.map(w => "assets/models/" + w.model.file),
 ];
 const inside = (parent, child) => {
   const relative = path.relative(parent, child);
@@ -142,8 +112,87 @@ export function validateStartupAssets(bundle, pack) {
   return hash;
 }
 
+// shell-art.js looks up flat icons and shaded cards by weapon ID. Keep
+// hydrateArmoury's two array fields, including an empty legacy card map.
+export function engineArmoury(data, source) {
+  const pack = JSON.parse(data);
+  if (pack?.source !== source || !/^[a-f0-9]{64}$/.test(source))
+    throw Error("Startup asset source mismatch: assets/armoury.json");
+  if (pack.schema !== 1 || !pack.shaded || typeof pack.shaded !== 'object' || Array.isArray(pack.shaded) ||
+      !Object.values(pack.shaded).every(image)) throw Error("Invalid armoury metadata.");
+  const flat = [];
+  for (const name of ['flat', 'cards', 'swatches']) {
+    if (!Array.isArray(pack[name])) throw Error("Invalid armoury table: " + name);
+    const seen = new Set();
+    for (const pair of pack[name]) {
+      if (!Array.isArray(pair) || pair.length !== 2) throw Error("Invalid armoury entry: " + name);
+      const [key, value] = pair;
+      if (typeof key !== 'string' || !key || seen.has(key)) throw Error("Invalid armoury key: " + name);
+      seen.add(key);
+      if (name === 'flat') {
+        if (!image(value?.sil) || !image(value.line) || !Number.isFinite(value.aspect) || value.aspect <= 0)
+          throw Error("Invalid armoury icon: " + key);
+        if (!key.includes('|')) flat.push(pair);
+      } else if (!image(value)) throw Error("Invalid armoury image: " + key);
+    }
+    if (name === 'flat') {
+      for (const id of ['frag', ...WEAPON_IDS]) {
+        if (!seen.has(id) || !Object.hasOwn(pack.shaded, id)) throw Error("Missing armoury artwork: " + id);
+      }
+    }
+  }
+  pack.flat = flat;
+  pack.cards = [];
+  // Match the Go encoder's ordering of the outer map, leaving each retained
+  // record and the ordering of the engine-visible tables unchanged.
+  return Buffer.from(JSON.stringify(Object.fromEntries(Object.keys(pack).sort().map(key => [key, pack[key]]))));
+}
+
+// Re-index the existing GHSP v1 chunks. The independent renderer consumes
+// gloves, sleeves and weapon finishes, never the old operators or scenery.
+// Preserve the artwork source id shared with armoury.json and grips.json.
+export function engineStartupPack(pack) {
+  const { header, dataStart } = parseStartupPackHeader(pack.buffer.slice(pack.byteOffset, pack.byteOffset + pack.length));
+  const { source, arms } = header;
+  const packs = header.camos?.packs;
+  if (!/^[a-f0-9]{64}$/.test(source) || !arms?.geometry || !packs)
+    throw Error("Missing independent startup assets.");
+  const ids = new Map(), chunks = [];
+  const align = n => Math.ceil(n / 8) * 8;
+  let size = 0;
+  function retain(ref) {
+    if (!ref || typeof ref !== "object") return;
+    if (!Object.hasOwn(ref, "chunk")) {
+      for (const child of Object.values(ref)) retain(child);
+      return;
+    }
+    const id = ref.chunk, chunk = header.chunks[id];
+    if (!Number.isInteger(id) || !chunk) throw Error("Invalid startup chunk reference.");
+    if (!ids.has(id)) {
+      ids.set(id, chunks.length);
+      chunks.push({ ...chunk, offset: size });
+      size += align(chunk.byteLength);
+    }
+    ref.chunk = ids.get(id);
+  }
+  retain(arms);
+  retain(packs);
+  const json = Buffer.from(JSON.stringify({ schema: 1, source, chunks, arms, camos: { packs } }));
+  const start = 8 + align(json.length);
+  const bytes = Buffer.alloc(start + size);
+  bytes.write("GHSP");
+  bytes.writeUInt32LE(json.length, 4);
+  json.copy(bytes, 8);
+  for (const [original, id] of ids) {
+    const from = dataStart + header.chunks[original].offset;
+    pack.copy(bytes, start + chunks[id].offset, from, from + chunks[id].byteLength);
+  }
+  return { bytes, source };
+}
+
 export async function packageToy({
-  root = projectRoot, field = false, rebuildSolo = false, out = "bin/toy", apiOrigin: configuredOrigin = (process.env.GH_API_ORIGIN ?? defaultApiOrigin).trim(), preferredTransport,
+  root = projectRoot, field = false, rebuildSolo = false, engine = false, out = engine ? "bin/toy-engine" : "bin/toy",
+  apiOrigin: configuredOrigin = (process.env.GH_API_ORIGIN ?? defaultApiOrigin).trim(), preferredTransport,
 } = {}) {
   await checkWeaponCatalog();
   root = await fs.realpath(root);
@@ -167,7 +216,7 @@ export async function packageToy({
   }
 
   // Validate every input before touching an existing output.
-  const files = [...publicFiles, ...await mapPublicFiles(root)];
+  const files = [...publicFiles, ...(engine ? [] : legacyFiles), ...await mapPublicFiles(root)];
   const extras = field ? await fieldAssets(root) : new Map();
   // The default package uses the checked-in simulator, without requiring Go
   // or a restored cooperative map. Field releases rebuild it from source.
@@ -199,16 +248,34 @@ export async function packageToy({
     return [id, JSON.parse(extras.get(name) ?? await fs.readFile(path.join(root, name)))];
   })));
   extras.set(catalog, Buffer.from(JSON.stringify(registry)));
-  const bundle = await fs.readFile(path.join(root, "dist/game.js"));
   const pack = await fs.readFile(path.join(root, "assets/startup-pack.bin"));
-  const bundleHash = validateStartupAssets(bundle, pack);
-  extras.set("assets/startup-pack.bin", pack);
+  let bundleHash;
+  if (engine) {
+    const { source, bytes } = engineStartupPack(pack);
+    bundleHash = source;
+    extras.set("assets/startup-pack.bin", bytes);
+    const armoury = "assets/armoury.json", grips = "assets/grips.json";
+    extras.set(armoury, engineArmoury(await fs.readFile(path.join(root, armoury)), source));
+    const poses = await fs.readFile(path.join(root, grips));
+    if (JSON.parse(poses).source !== source) throw Error("Startup asset source mismatch: " + grips);
+    extras.set(grips, poses);
+  } else {
+    const bundle = await fs.readFile(path.join(root, "dist/game.js"));
+    bundleHash = validateStartupAssets(bundle, pack);
+    extras.set("dist/game.js", bundle);
+    extras.set("assets/startup-pack.bin", pack);
+  }
   let html = await fs.readFile(path.join(root, "index.html"), "utf8");
   if (!/<html\b[^>]*\bdata-bundle="[^"]*"/i.test(html)) throw Error("index.html is missing its data-bundle attribute.");
+  if (engine) {
+    if (!html.includes('src="./client/entry.js"') || /dist\/game\.js|client\/bootstrap\.js/.test(html))
+      throw Error("index.html must boot through the runtime entry without legacy preloads.");
+    html = html.replaceAll("./client/entry.js", "./client/boot-engine.js");
+  }
   html = html.replace(/<html\b[^>]*>/i, tag => tag
-    .replace(/\sdata-(?:api-origin|preferred-transport|share-url|local-dev)=(?:"[^"]*"|'[^']*')/gi, "")
+    .replace(/\sdata-(?:api-origin|preferred-transport|share-url|local-dev|runtime)=(?:"[^"]*"|'[^']*')/gi, "")
     .replace(/\bdata-bundle="[^"]*"/i, `data-bundle="${bundleHash}"`)
-    .replace(/>$/, ` data-api-origin="${escapeAttribute(origin)}"${transportAttribute}>`));
+    .replace(/>$/, ` data-api-origin="${escapeAttribute(origin)}"${transportAttribute}${engine ? ' data-runtime="engine"' : ""}>`));
   if (html.includes("__GH_BUNDLE_VERSION__")) throw Error("Unresolved bundle hash placeholder.");
 
   await fs.mkdir(path.dirname(destination), { recursive: true });
@@ -220,7 +287,6 @@ export async function packageToy({
       const target = path.join(staging, name);
       await fs.mkdir(path.dirname(target), { recursive: true });
       if (name === "index.html") await fs.writeFile(target, html);
-      else if (name === "dist/game.js") await fs.writeFile(target, bundle);
       else if (name.endsWith('.glb')) {
         const raw = extras.get(name) ?? await fs.readFile(path.join(root, name));
         const hash = createHash('sha256').update(raw).digest('hex').slice(0, 16);
@@ -244,8 +310,10 @@ export async function packageToy({
 }
 
 const help = `Build the public-only Golden Hour Toy package (no upload or review submission).
-Usage: node tools/package-toy.mjs [--cordon-field] [--api-origin ORIGIN] [--preferred-transport webrtc] [--out DIRECTORY]
+Usage: node tools/package-toy.mjs [--engine] [--cordon-field] [--api-origin ORIGIN] [--preferred-transport webrtc] [--out DIRECTORY]
 
+--engine      Build a standalone shell without the legacy runtime or dist/game.js.
+              Defaults to bin/toy-engine so bin/toy is not replaced.
 --cordon-field  Build the solo simulator and include the stadium for offline and cooperative play.
 --api-origin  Backend Origin; HTTPS required except localhost HTTP development.
               Defaults to GH_API_ORIGIN when set, otherwise empty (solo-only).
@@ -265,12 +333,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     const { values } = parseArgs({ options: {
       "api-origin": { type: "string" }, "preferred-transport": { type: "string" }, out: { type: "string" },
-      "cordon-field": { type: "boolean" }, help: { type: "boolean" },
+      engine: { type: "boolean" }, "cordon-field": { type: "boolean" }, help: { type: "boolean" },
     }, allowPositionals: false });
     if (values.help) console.log(help);
     else {
       console.log(JSON.stringify(await packageToy({
-        field: values["cordon-field"], rebuildSolo: true, out: values.out, apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
+        engine: values.engine, field: values["cordon-field"], rebuildSolo: true, out: values.out,
+        apiOrigin: values["api-origin"], preferredTransport: values["preferred-transport"],
       }), null, 2));
     }
   } catch (error) {

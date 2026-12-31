@@ -2,7 +2,7 @@ import { isWeaponCamo } from '../camo-catalog.js';
 
 // Low-data startup can skip the armoury. Keep a small recognisable pattern
 // for each finish without creating weapon textures or waiting for a download.
-function paint(id, x, y) {
+export function paint(id, x, y) {
   switch (id) {
     case 'dune': return 0x80735d;
     case 'timberline': {

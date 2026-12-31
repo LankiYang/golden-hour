@@ -9,23 +9,23 @@ import { changePreferences, inputBuffer, trainingBindings, trainingPad, training
 export { inputBuffer };
 
 export function createControls(canvas, onPause, signal, onResume, {
-  root = canvas.ownerDocument, bindings: overrideBindings, initialDevice, getSettings, cooperative = false,
+  root = canvas.ownerDocument, bindings: overrideBindings, initialDevice, getSettings, cooperative = false, classic = false,
 } = {}) {
   const doc = canvas.ownerDocument, win = doc.defaultView;
   const hosted = root !== doc;
   const touch = root.querySelector('#touch'), move = root.querySelector('#move');
-  const tip = root.querySelector('#tip'), input = inputBuffer(cooperative), pointers = new Map();
+  const tip = root.querySelector('#tip'), input = inputBuffer(cooperative, classic), pointers = new Map();
   const listen = (target, type, fn) => target.addEventListener(type, fn, { signal });
   // GyroAim normally persists changes. Standalone settings stay on this page.
   const storage = { getItem(key) { return win.localStorage?.getItem(key); }, setItem() {} };
-  let bindings = overrideBindings ?? trainingBindings(storage, cooperative);
+  let bindings = overrideBindings ?? trainingBindings(storage, cooperative, classic);
   function storedLayout() {
     try { return JSON.parse(storage.getItem(LAYOUT_KEY)); } catch {}
   }
   let saved = storedLayout();
   let bounds = { left: 0, width: win.innerWidth || 844, height: win.innerHeight || 390 };
   let layout = trainingLayout(saved, bounds);
-  const pad = trainingPad(() => win.navigator.getGamepads?.(), cooperative);
+  const pad = trainingPad(() => win.navigator.getGamepads?.(), cooperative, classic);
   let preferences = trainingPreferences(storage), automatic = initialDevice ?? 'keyboard';
   const device = () => preferences.mode === 'auto' ? automatic : preferences.mode;
   let active = false, locked = false, stick, request, resumeFrame, live, aiming, scoreboard;
@@ -57,7 +57,7 @@ export function createControls(canvas, onPause, signal, onResume, {
     placement?.paint(layout);
   }
   function syncSettings(settings = {}) {
-    bindings = settings.bindings ?? overrideBindings ?? trainingBindings(storage, cooperative);
+    bindings = settings.bindings ?? overrideBindings ?? trainingBindings(storage, cooperative, classic);
     preferences = settings.preferences ? changePreferences(preferences, settings.preferences) : trainingPreferences(storage);
     if (settings.initialDevice) initialDevice = settings.initialDevice;
     if (settings.gyro) gyro.save(settings.gyro);

@@ -7,12 +7,29 @@ import {
   isEmptyUnlocks, isKnownWeapon, mergeUnlockedAttachments, mergeUnlockedWeapons,
 } from "./weapon-catalog.js";
 
+// The original renderer does not expose a notification for primary changes.
+// Only its compatibility path has to observe the old menu action.
+function attachLegacyStorage(bridge, menus, persist, primaryChanged) {
+  bridge.persist = persist;
+  const equip = menus._gsEquip;
+  if (typeof equip !== "function") return;
+  menus._gsEquip = function (...args) {
+    const before = bridge.readLoadout().primary;
+    const result = equip.apply(this, args);
+    if (before !== bridge.readLoadout().primary) primaryChanged();
+    return result;
+  };
+}
+
 // The shared rules calculate growth. This adapter publishes the resulting
 // profile to the original menu, guest storage and the authenticated ledger.
 // Authenticated saves go to account-scoped pending components, never the guest key.
 export function installNativeProgress({ runtime, account, onLoadoutChange, bridge = runtime?.progressBridge }) {
   if (!bridge) throw Error("原型缺少成长存档接入，请重新运行 optimize。");
   const menus = runtime.ctx.hud.menus;
+  // Independent hosts can protect unreadable guest saves and provide isolated
+  // storage. Resolve the browser fallback lazily inside each guarded operation.
+  const guestStorage = () => bridge.guestStorage === undefined ? globalThis.localStorage : bridge.guestStorage;
   let applying = false, pending = 0, epoch = 0, wasReady = false;
   const initialProfile = bridge.readProfile();
   let guestLoadout = loadout(bridge.readLoadout());
@@ -21,7 +38,7 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
   const guestPrimaryKey = bridge.buildKey && "gh_guest_primary_v1_" + bridge.buildKey;
   function rememberGuestPrimary() {
     try {
-      if (guestPrimaryKey) globalThis.localStorage?.setItem(guestPrimaryKey, guestLoadout.primary);
+      if (guestPrimaryKey) guestStorage()?.setItem(guestPrimaryKey, guestLoadout.primary);
     } catch { /* still isolated in this session */ }
   }
   function captureGuestLoadout() {
@@ -30,7 +47,7 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
     // can reject a valid finish using the original rifle's requirements.
     guestLoadout = loadout(bridge.readLoadout());
     let primary;
-    try { primary = guestPrimaryKey && globalThis.localStorage?.getItem(guestPrimaryKey); } catch {}
+    try { primary = guestPrimaryKey && guestStorage()?.getItem(guestPrimaryKey); } catch {}
     if (!PRIMARY_WEAPON_IDS.includes(primary) || primary === guestLoadout.primary) return;
     guestLoadout = { ...guestLoadout, primary };
     applying = true;
@@ -57,16 +74,20 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
   if (!same(initialProfile, baseline)) {
     bridge.writeProfile(baseline);
     try {
-      if (bridge.profileKey && typeof globalThis.localStorage?.setItem === "function" &&
+      if (bridge.profileKey && typeof guestStorage()?.setItem === "function" &&
           (bridge.savedProfileAtStartup === true || oldProfileHasProgress)) {
-        globalThis.localStorage.setItem(bridge.profileKey, JSON.stringify(baseline));
+        guestStorage().setItem(bridge.profileKey, JSON.stringify(baseline));
       }
     } catch {}
   }
   let legacy = structuredClone(baseline), restoringGuest = false;
   let allowWeapon = () => true;
   let archivedIdentity = null;
-  let onProfileApplied = null;
+  let challenges, appliedIdentity;
+  const owner = () => account.identityKey ?? account.state.uid ?? "__ready__";
+  const sameOwner = (identity, token) => token === epoch && account.state.status === "ready" && identity === owner();
+  function onProfileApplied() { challenges?.restored(); }
+  function onChallengesChanged(snapshot) { challenges?.earned(snapshot); }
   function refreshMenus() {
     if (!menus.root?.classList.contains("hidden")) {
       if (menus.page === "main") menus._refreshMain();
@@ -75,27 +96,39 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
   }
   function apply() {
     if (applying || pending || account.state.status !== "ready" || !account.state.progress) return;
+    const identity = owner();
     applying = true;
     try {
+      // Signed-in edits are already visible. Their account acknowledgement
+      // should not rebuild the page or reset a preview a second time.
       baseline = profile(account.state.progress);
-      bridge.writeProfile(baseline);
+      let changed = !runtime.independent || appliedIdentity !== identity || !same(bridge.readProfile(), baseline);
+      if (changed) bridge.writeProfile(baseline);
       if (account.state.loadout) {
         const saved = loadout(account.state.loadout);
         const effective = { ...saved, primary: allowWeapon(saved.primary) ? saved.primary : DEFAULT_PRIMARY_WEAPON };
-        if (!same(effective, bridge.readLoadout())) bridge.writeLoadout(effective);
+        const current = bridge.readLoadout();
+        if (!same(effective, current)) {
+          bridge.writeLoadout(effective);
+          // Legacy saves can omit factory parts. Compare the normalized
+          // result so refreshing the same partial save is silent too.
+          changed ||= !same(current, bridge.readLoadout());
+        }
       }
-      refreshMenus();
+      appliedIdentity = identity;
+      if (changed) {
+        onProfileApplied();
+        refreshMenus();
+      }
     } finally { applying = false; }
-    onProfileApplied?.();
     // Persist recovered veteran/Era-1/loadout unlocks into Toy cloud gh_unlocks_v1_*
     // once per account so they can never be revoked by future updates or new weapons.
-    const identity = account.identityKey ?? account.state.uid ?? "__ready__";
     if (archivedIdentity !== identity && account.progress?.ready && !account.progress.hasCloudUnlocks &&
         typeof account.archiveRecoveredUnlocks === "function") {
       archivedIdentity = identity;
-      const hadPending = account.progress.pending();
+      const hadPending = account.progress.pending(), token = epoch;
       void account.archiveRecoveredUnlocks().then(archived => {
-        if (archived && !hadPending && account.progress.pending()) return account.flush?.();
+        if (archived && sameOwner(identity, token) && !hadPending && account.progress.pending()) return account.flush?.();
       }).catch(() => {});
     }
   }
@@ -108,13 +141,40 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       apply();
     });
   }
+  // Importing progress and its accompanying loadout is one menu action.
+  // Authorization can change during either account operation.
+  let importing;
+  function importLegacy() {
+    if (account.state.status !== "ready") return Promise.resolve();
+    const token = epoch, identity = owner();
+    if (importing?.token === token) return importing.promise;
+    const request = importing = { token };
+    request.promise = importGuest(identity, token).finally(() => {
+      if (importing === request) importing = undefined;
+    });
+    return request.promise;
+  }
+  async function importGuest(identity, token) {
+    pending++;
+    try {
+      if (await account.importLegacy(legacy) === false || !sameOwner(identity, token)) return;
+      await account.saveLoadout(guestLoadout);
+    } finally {
+      if (token === epoch) {
+        pending--;
+        apply();
+      }
+    }
+    if (sameOwner(identity, token)) await account.flush();
+  }
   function writeProfileEdit(next) {
     bridge.writeProfile(next);
     // Direct edits bypass the renderer's local-storage fallback. Only a
     // guest write declined by the persistence hook needs that fallback here.
-    if (bridge.persist(bridge.profileKey, next) !== false || account.state.status === "ready") return;
+    const store = runtime.independent ? persist : bridge.persist ?? persist;
+    if (store(bridge.profileKey, next) !== false || account.state.status === "ready") return;
     try {
-      if (bridge.profileKey) globalThis.localStorage?.setItem(bridge.profileKey, JSON.stringify(legacy));
+      if (bridge.profileKey) guestStorage()?.setItem(bridge.profileKey, JSON.stringify(legacy));
     } catch {}
   }
   // Never publish an overflowing counter to the active menu or abort the
@@ -152,35 +212,53 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
   }
   // The renderer persists attachments before invalidating its stats cache.
   // Notify once after a complete edit, never during a cloud restore.
-  let queued = false;
+  let queued;
   function loadoutChanged() {
-    if (!onLoadoutChange || queued) return;
-    queued = true;
+    if (!onLoadoutChange) return;
+    const identity = account.state.status === "ready" ? owner() : null;
+    if (queued?.epoch === epoch && queued.identity === identity) return;
+    const change = queued = { epoch, identity };
     queueMicrotask(() => {
-      queued = false;
+      if (queued !== change) return;
+      queued = null;
+      if (change.epoch !== epoch || account.state.status === "authorizing" ||
+          identity !== (account.state.status === "ready" ? owner() : null)) return;
       onLoadoutChange();
     });
   }
-  bridge.persist = (key, value) => {
+  function saveLoadout(primary) {
     if (applying) return true;
-    if (key !== bridge.profileKey && key !== bridge.buildKey) return false;
-    if (key === bridge.buildKey) loadoutChanged();
+    loadoutChanged();
+    const next = bridge.readLoadout();
+    if (account.state.status === "ready") {
+      track(account.saveLoadout(next));
+      return true;
+    }
+    guestLoadout = loadout(next);
+    if (primary) rememberGuestPrimary();
+    return false;
+  }
+  function persist(key, value) {
+    if (applying) return true;
+    if (key !== bridge.profileKey) return key === bridge.buildKey ? saveLoadout(false) : false;
     if (account.state.status !== "ready") {
-      if (key === bridge.profileKey) { baseline = profile(value); legacy = structuredClone(baseline); }
-      else guestLoadout = loadout(bridge.readLoadout());
+      baseline = profile(value);
+      legacy = structuredClone(baseline);
       return false;
     }
     // Only a successfully restored identity owns new cloud progress. Failed
     // authorization/baseline reads continue as a separately importable guest save.
-    if (key === bridge.profileKey) {
-      const next = profile(value), delta = profileDelta(next, baseline);
-      baseline = next;
-      if (!same(delta, emptyProfile())) track(account.recordProgress(delta));
-    } else track(account.saveLoadout(bridge.readLoadout()));
+    const next = profile(value), delta = profileDelta(next, baseline);
+    baseline = next;
+    if (!same(delta, emptyProfile())) track(account.recordProgress(delta));
     return true;
-  };
+  }
+  const primaryChanged = () => saveLoadout(true);
+  if (bridge.bindPersistence) bridge.bindPersistence({ primaryChanged, buildChanged: () => saveLoadout(false) });
+  else if (!runtime.independent) attachLegacyStorage(bridge, menus, persist, primaryChanged);
   function restoreGuest(authorizing) {
     archivedIdentity = null;
+    appliedIdentity = null;
     epoch++;
     pending = 0;
     wasReady = false;
@@ -191,6 +269,7 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       bridge.writeProfile(baseline);
       const primary = !authorizing && allowWeapon(guestLoadout.primary) ? guestLoadout.primary : DEFAULT_PRIMARY_WEAPON;
       bridge.writeLoadout({ ...guestLoadout, primary });
+      onProfileApplied();
       refreshMenus();
     } finally { applying = false; }
   }
@@ -199,26 +278,19 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       archivedIdentity = null;
       if (wasReady) restoreGuest(true);
     } else if (account.state.status === "ready") {
+      // A host can replace the owner without first emitting authorizing.
+      // Completion of an old owner's write may not delay or reapply it.
+      if (wasReady && appliedIdentity != null && appliedIdentity !== owner()) {
+        epoch++;
+        pending = 0;
+        archivedIdentity = null;
+      }
       if (!wasReady) rememberGuestPrimary();
       wasReady = true;
       restoringGuest = false;
       apply();
     } else if (wasReady || restoringGuest) restoreGuest(false);
   });
-  const equip = menus._gsEquip;
-  menus._gsEquip = function (...args) {
-    const before = bridge.readLoadout().primary;
-    const result = equip.apply(this, args);
-    if (before !== bridge.readLoadout().primary) {
-      loadoutChanged();
-      if (account.state.status === "ready") track(account.saveLoadout(bridge.readLoadout()));
-      else {
-        guestLoadout = loadout(bridge.readLoadout());
-        rememberGuestPrimary();
-      }
-    }
-    return result;
-  };
   // Only one match owns presentation at a time. Let the new renderer
   // collect confirmed rewards without borrowing the old HUD's stat arrays.
   let matchEvents;
@@ -259,9 +331,10 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       };
       return !same(maxProfile(legacy, covered), covered);
     },
-    get onProfileApplied() { return onProfileApplied; },
-    set onProfileApplied(fn) { onProfileApplied = fn; },
-    importLegacy: async () => { await account.importLegacy(legacy); await account.saveLoadout(guestLoadout); apply(); await account.flush(); },
+    bindWeaponChallenges(observer) { challenges = observer; },
+    onProfileApplied,
+    onChallengesChanged,
+    importLegacy,
     setWeaponPolicy(policy) { allowWeapon = policy; apply(); },
     refresh: apply,
     captureGuestLoadout,
@@ -274,17 +347,17 @@ export function installNativeProgress({ runtime, account, onLoadoutChange, bridg
       if (isKnownWeapon(weapon)) matchEvents?.credit(weapon);
       for (const camo of edit.result) notifyUnlock({ w: weapon, camo });
       // Grenade and melee eliminations count toward global weapon goals too.
-      this.onChallengesChanged?.(edit.next);
+      onChallengesChanged(edit.next);
     },
     challengeKill(weapon, challenge) {
       if (isKnownWeapon(weapon)) {
         const edit = updateGrowth(next => recordCombatChallenge(next, weapon, challenge));
-        if (edit) this.onChallengesChanged?.(edit.next);
+        if (edit) onChallengesChanged(edit.next);
       }
     },
     finish(score, won) {
       const edit = updateGrowth(next => awardCombatMatch(next, score, won));
-      if (edit) this.onChallengesChanged?.(edit.next);
+      if (edit) onChallengesChanged(edit.next);
       return edit?.result;
     },
   };

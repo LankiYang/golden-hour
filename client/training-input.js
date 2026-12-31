@@ -2,8 +2,7 @@ import { aimPreferences } from './aim-input.js';
 import { gamepadStick } from './gamepad-controls.js';
 import { KeyBindings, KEY_ACTIONS } from './key-bindings.js';
 
-// input-devices.js installs a global manager on import. Read its preferences
-// without creating the legacy page or writing to the shared settings.
+// Standalone controls only read shared preferences. Menu edits stay local to the page.
 export function trainingPreferences(storage) {
   let value;
   try { value = JSON.parse(storage?.getItem('gh-input-devices-v1')); } catch {}
@@ -29,11 +28,12 @@ export function changePreferences(previous, patch) {
 
 export const trainingActions = KEY_ACTIONS.filter(({ id }) => !['dive', 'inspect', 'interact', 'k9'].includes(id));
 
-export function trainingBindings(storage, cooperative = false) {
+export function trainingBindings(storage, cooperative = false, classic = false) {
   const { bindings, byCode } = new KeyBindings({ storage });
   const result = new Map();
   for (const [code, action] of byCode) {
-    if (trainingActions.includes(action) || (cooperative && action.id === 'interact')) result.set(code, action.id);
+    if (trainingActions.includes(action) || (cooperative && action.id === 'interact') ||
+        (classic && (action.id === 'dive' || action.id === 'k9'))) result.set(code, action.id);
   }
   // Q is the standalone swap shortcut. Preserve deliberate reassignments.
   if (bindings.grenade.join() === 'KeyG,KeyQ' && bindings.swap.join() === 'KeyE,WheelUp,WheelDown')
@@ -71,7 +71,7 @@ const mouseGain = .00235;
 
 // Edges last until sampled even if a mouse or finger was already released.
 // A toggle changes only on the first physical press of the action.
-export function inputBuffer(cooperative = false) {
+export function inputBuffer(cooperative = false, classic = false) {
   const down = new Map(), pending = new Set(), taps = new Set();
   let x = 0, y = 0, forward = 0, right = 0, autoSprint = false, latched = false;
   function press(id, action) {
@@ -102,6 +102,10 @@ export function inputBuffer(cooperative = false) {
     };
     for (const key of ['fire', 'reload', 'grenade', 'jump', 'crouch', 'melee']) input[key] = held.has(key);
     input.equip = ['primary', 'secondary', 'swap'].find(key => taps.has(key));
+    if (classic) {
+      input.dive = live && taps.has('dive');
+      input.k9 = live && taps.has('k9');
+    }
     if (cooperative) {
       // The host can offer self-revival even while movement and aim are disabled.
       input.interact = taps.has('interact');
@@ -126,7 +130,7 @@ const pressed = button => !!button?.pressed || button?.value > .5;
 
 // A newly connected pad (or one used to dismiss a menu) must return to
 // neutral before it can fire. Poll only from the host's existing frame loop.
-export function trainingPad(getPads, cooperative = false) {
+export function trainingPad(getPads, cooperative = false, classic = false) {
   let identity, index, armed, sprint, stickHeld;
   function reset() { identity = index = null; armed = sprint = stickHeld = false; }
   reset();
@@ -156,7 +160,8 @@ export function trainingPad(getPads, cooperative = false) {
     if (!choose(pad.buttons.some(pressed) || Math.hypot(left.x, left.y) > .35 || Math.hypot(right.x, right.y) > .35)) return;
     if (pressed(pad.buttons[9])) return 'pause';
     for (let i = 0; i < padActions.length; i++) {
-      const action = cooperative && i === 4 ? 'interact' : padActions[i];
+      const action = cooperative && i === 4 ? 'interact' :
+        classic && i === 13 ? 'dive' : classic && i === 14 ? 'k9' : padActions[i];
       if (!action) continue;
       if (pressed(pad.buttons[i])) input.press(i, action);
       else input.release(i);

@@ -24,6 +24,7 @@ type Peer interface {
 	Close(string)
 }
 type Hello struct {
+	Classic bool `json:"-"` // only the solo worker can opt in
 	// Only the local worker can opt in. Older clients expect one reload timer.
 	ShellReload       bool                   `json:"-"`
 	Primary           string                 `json:"primary,omitempty"`
@@ -107,6 +108,7 @@ type History struct {
 	Tick                   uint32
 	Pos                    Vec
 	Crouch, Sliding, Alive bool
+	prone                  bool
 }
 type Player struct {
 	shellReload                                                  bool
@@ -229,6 +231,8 @@ type Hub struct {
 	evidence      map[evidenceSeat]*combatHistory
 
 	matchHistory *matchHistory
+
+	classicAvailable bool
 }
 
 // NewBundledHub loads the registered map versions without replacing their worlds.
@@ -344,6 +348,9 @@ func cleanName(s string) string {
 func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 	h.Lock()
 	defer h.Unlock()
+	if hello.Classic && (!h.classicAvailable || hello.ModeID != "tdm" || len(h.Rooms) != 0 || !(hello.Create || hello.Quick)) {
+		return Binding{}, errors.New("当前训练不支持经典模式")
+	}
 	uid, err := normalizeUID(hello.UID)
 	if err != nil {
 		return Binding{}, err
@@ -467,6 +474,9 @@ func (h *Hub) Join(hello Hello, peer Peer) (Binding, error) {
 		}
 		if !h.Catalog.Supports(mapID, modeID) {
 			return Binding{}, errors.New("地图不支持所选模式")
+		}
+		if hello.Classic {
+			mode = &classicTraining{}
 		}
 		rules := mode.Rules()
 		policy := StartByHost
@@ -1069,7 +1079,7 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 		}
 	}
 	for _, p := range r.Players {
-		p.recordHistory(History{h.TickID, p.Motion.Pos, p.Motion.Crouch, p.Motion.Sliding, p.Alive})
+		p.recordHistory(p.currentState(h.TickID))
 	}
 	if h.TickID%2 == 0 {
 		regular := snapshotBatch{base: h.snapshot(r)}
@@ -1091,6 +1101,9 @@ func (h *Hub) tickRoom(r *Room, now time.Time, sampleCombat bool) {
 					waiting.base = waitingSnapshot(regular.base)
 				}
 				batch = &waiting
+			}
+			if classic, ok := r.Mode.(*classicTraining); ok {
+				p.Peer.Send(classic.frame(h, r, p))
 			}
 			p.Peer.Snapshot(batch.packet(r, p))
 		}
@@ -1271,7 +1284,9 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 				continue
 			}
 			height := 1.8
-			if sliding {
+			if state.prone {
+				height = proneHeight
+			} else if sliding {
 				height = .95
 			} else if crouch {
 				height = 1.2
@@ -1287,6 +1302,15 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 				victim = q
 				head = true
 				legs = false
+			}
+		}
+		var dogHit *k9Unit
+		if classic, ok := r.Mode.(*classicTraining); ok {
+			if dog := classic.dogs[1-p.Team]; dog != nil {
+				if n := dog.ray(origin, d, limit, tick); n >= 0 && n < limit {
+					limit, victim, dogHit = n, &dog.actor, dog
+					head, legs = false, false
+				}
 			}
 		}
 		glassPower := 1.0
@@ -1330,7 +1354,11 @@ func (h *Hub) shootWithRules(r *Room, p *Player, c Command, w Weapon, native *bo
 			} else if w.ID == "m200" && legs {
 				damage *= .9
 			}
-			h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
+			if dogHit != nil {
+				dogHit.hit(h, r, p, damage, origin.Add(d.Mul(limit)), d)
+			} else {
+				h.damage(r, victim, p, damage, head, w.ID, origin.Add(d.Mul(limit)), d)
+			}
 		}
 	}
 	if recordShot {
@@ -1369,6 +1397,9 @@ func (h *Hub) killWithWeapon(r *Room, victim, killer *Player, head bool, weapon 
 	killEvent := Event{"type": "kill", "progressRound": progressionRound(r), "round": r.Round, "killer": uint32(0), "victim": victim.ID, "weapon": weapon, "head": head, "respawn": 3}
 	if killer != nil {
 		killerID = killer.ID
+		if killer.Motion.posture.inDive() && weapon != "k9" {
+			killEvent["dive"] = true
+		}
 		killer.Kills++
 		if killer.participation != nil && victim.ID != killer.ID && !victim.Bot && victim.Peer != nil {
 			killer.participation.humanKills++

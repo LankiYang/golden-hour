@@ -87,11 +87,13 @@ export function parseStartupPackHeader(buffer, expectedSource) {
   return { header, dataStart };
 }
 
-export async function decodeStartupPack(buffer, expectedSource, { textureLimit = 0, armsOnly = false } = {}) {
+export async function decodeStartupPack(buffer, expectedSource, { textureLimit = 0, armsOnly = false, camoPacksOnly = false } = {}) {
   const { header: pack, dataStart } = parseStartupPackHeader(buffer, expectedSource);
   // Independent matches need the gloves and sleeves only. Skip decoding the
   // lobby, camo catalog, native actors, effects and hotel minimap.
-  const header = armsOnly ? { source: pack.source, arms: pack.arms } : pack;
+  const partial = armsOnly || camoPacksOnly;
+  const header = armsOnly ? { source: pack.source, arms: pack.arms }
+    : camoPacksOnly ? { source: pack.source, camos: { packs: pack.camos?.packs } } : pack;
   const decodedChunks = new Array(pack.chunks.length);
   const wanted = new Set();
   function collect(ref) {
@@ -99,29 +101,41 @@ export async function decodeStartupPack(buffer, expectedSource, { textureLimit =
     if (Number.isInteger(ref.chunk)) wanted.add(ref.chunk);
     else for (const value of Object.values(ref)) collect(value);
   }
-  if (armsOnly) collect(header.arms);
+  // The independent surface samples colour and ORM. Its weapon shader
+  // keeps the base gun's normals, so leave those four bitmaps compressed.
+  if (camoPacksOnly && !armsOnly) {
+    for (const paint of Object.values(header.camos.packs || {})) {
+      collect(paint.map);
+      collect(paint.orm);
+    }
+  } else if (partial) collect(header);
 
-  await Promise.all(
+  const completed = await Promise.allSettled(
     pack.chunks.map(async (chunk, idx) => {
-      if (armsOnly && !wanted.has(idx)) return;
+      if (partial && !wanted.has(idx)) return;
       const slice = new Uint8Array(buffer, dataStart + chunk.offset, chunk.byteLength);
       if (chunk.encoding === "webp") {
         decodedChunks[idx] = await decodeWebPImage(slice, {
           data: !!chunk.data,
           maxDim: chunk.keepFullRes ? 0 : textureLimit,
-          copyFallback: armsOnly,
+          copyFallback: partial,
         });
       } else if (chunk.encoding === "deflate-raw") {
         decodedChunks[idx] = await inflateRawBytes(slice);
       } else if (chunk.encoding === "raw") {
         // A match keeps the 16 KiB sleeve noise alive for the whole round.
         // Give partial reads their own chunks so the rest of the pack can be reclaimed.
-        decodedChunks[idx] = armsOnly ? slice.slice() : slice;
+        decodedChunks[idx] = partial ? slice.slice() : slice;
       } else {
         throw Error(`Unsupported chunk encoding: ${chunk.encoding}`);
       }
     }),
   );
+  const failed = completed.find(result => result.status === 'rejected');
+  if (failed) {
+    for (const chunk of decodedChunks) chunk?.close?.();
+    throw failed.reason;
+  }
 
   function typedArray(ref) {
     if (!ref || !Object.hasOwn(TYPES, ref.type)) throw Error("Invalid typed array ref");

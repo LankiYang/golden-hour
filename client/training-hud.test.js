@@ -60,6 +60,26 @@ const attachment = { w: 'rpk', attachment: { id: 'rpk75', slot: 'magazine', name
 const weapon = { w: 'acr', weaponUnlock: true };
 const lineText = line => line.children.map(child => child.textContent);
 
+test('K9 hits and equipment destruction never count as kills, takedowns and dives have distinct labels', () => {
+  const { el, hud, state, me, frame } = fixture();
+  hud.event({ type: 'k9', action: 'hit', killer: me.id }, me, state);
+  frame();
+  assert.equal(el.hit.dataset.marker, 'hit');
+  hud.event({ type: 'k9', action: 'destroyed', killer: me.id }, me, state);
+  frame();
+  assert.equal(el.hit.dataset.marker, 'kill');
+  assert.ok(el.notice.hidden);
+  assert.equal(el.feed.children.length, 0);
+  const kill = { type: 'kill', killer: me.id, victim: 2, kills: 1, weapon: 'k9' };
+  hud.event(kill, me, state);
+  frame();
+  assert.equal(el.elimination.textContent, 'K9 击倒');
+  assert.equal(lineText(el.feed.children[0])[1], 'K9');
+  hud.event({ ...kill, weapon: 'ar', kills: 2, dive: true }, me, state);
+  frame();
+  assert.equal(el.elimination.textContent, '扑杀');
+});
+
 test('confirmed rewards use the existing feed once without changing the reticle or announcing a kill', () => {
   const { el, hud, frame } = fixture();
   frame();

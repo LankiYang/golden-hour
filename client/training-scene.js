@@ -127,6 +127,7 @@ export function createTrainingScene({ THREE, surface, policy, audio, signal, onP
     world.frame(dt);
     renderer.render(scene, camera);
     if (play) weapon?.render();
+    if (play) surface.filters?.draw(dt, aim);
     frames++;
   }
   function prepare(map, { mapData, world: collisionWorld }) {
@@ -136,6 +137,7 @@ export function createTrainingScene({ THREE, surface, policy, audio, signal, onP
     project(fov);
     glass = createStandaloneGlass({ THREE, scene, defs: mapData.glass });
     fx = createTrainingFx({ THREE, gfx, world: collisionWorld, audio });
+    modeView?.prepare?.(collisionWorld);
     draw();
   }
   function event(e, me, state) {
@@ -205,8 +207,9 @@ export function createTrainingScene({ THREE, surface, policy, audio, signal, onP
     handPose.draw = state.draw;
     handPose.shotAge = preset?.boltAction ? shotAge : undefined;
     handPose.move = speed;
-    handPose.slide = !!me.sliding;
-    handPose.sprint = input.sprint && !input.fire && !me.sliding && !aiming && !acting && speed > .8;
+    const stance = state.classic?.stance;
+    handPose.slide = !!me.sliding || stance === 'dive' || stance === 'bellyslide';
+    handPose.sprint = input.sprint && !input.fire && !handPose.slide && !aiming && !acting && speed > .8;
     handPose.reloading = me.reloading;
     handPose.reloadProgress = me.reloadProgress;
     handPose.grenade = striking ? 0 : Math.sin(Math.PI * grenadeTime / .45);

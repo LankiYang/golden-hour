@@ -82,6 +82,74 @@ node tools/qa-local/layouts.mjs
 
 布局脚本主要检查按钮在视口内可触及、遮挡、结算页重建和键盘标签切换；小屏的较长设置内容允许在面板内滚动，并非所有设置同屏铺开。可用 `SINGLE_SIZE=390x844 node tools/qa-local/layouts.mjs` 单独复测尺寸；`ENGINE=webkit` 是可选 WebKit 布局回归，需另装对应浏览器，不等于 Safari 真机验收。
 
+## 独立入口的浏览器验收
+
+[本轮报告](../../docs/benchmarks/engine-shell-20261231.md)按正式入口、离线训练、联机和存档区分了验收范围。请从项目根目录运行。浏览器脚本只访问回环地址。使用独立浏览器配置和模拟身份，无需登录平台。
+
+先启动下列本机开发服务。HTTP 为 19081，支持明确选择新旧入口。服务启动时会缓存静态资源，修改客户端后需要重启。
+
+```sh
+./scripts/dev.sh -cordon-field -require-uid=false -match-history=false -combat-evidence=false '-ice-servers=[]'
+```
+
+在另一个终端运行以下命令。性能测量期间尽量不并行运行其他浏览器任务。
+
+```sh
+node tools/qa-engine-home.mjs --base=http://127.0.0.1:19081/ --default
+node tools/qa-engine-home.mjs --base=http://127.0.0.1:19081/ --runtime=legacy
+node tools/qa-local/weapon-icons.mjs --engine --base=http://127.0.0.1:19081/
+node tools/qa-local/engine-boot.mjs --repeat=5 --latency=36
+node tools/qa-local/hotel-probes.mjs --require-clean --out=.local/integration/hotel-a
+node tools/qa-local/hotel-probes.mjs --require-clean --out=.local/integration/hotel-b --compare=.local/integration/hotel-a
+node tools/qa-local/hosted-training.mjs --engine --map=killhouse --mode=tdm --require-lock --offline --out=.local/integration/locked-solo
+node tools/qa-local/hosted-training.mjs --engine --offline --finish --out=.local/integration/desktop-finish
+node tools/qa-local/hosted-training.mjs --engine --offline --touch --rotate --drop-worker --out=.local/integration/touch-recovery
+```
+
+- `engine-boot` 交替打开两个入口，每次新建配置。统计开始导航至首个显示「单人训练」按钮的动画帧，同步记录已完成的同源资源。另记页面就绪后 1.5 秒时的累计值。可带 `--touch`。网络延迟由 Chromium 模拟。
+- `weapon-icons` 在桌面和窄屏横屏依次检查枪匠标签、武器精通和装备卡。每张图先与对应的图集内容比对，再检查解码后是否与其他武器重复。低流量模式验证不下载图集时仍可按名称切枪。验证独立静态包时将 `--base` 改为本地静态地址，省略 `--engine`。
+- `hotel-probes` 在地图漫游页交替装卸训练仓库与酒店，模拟显卡上下文丢失和恢复。每次记录 18 张固定机位的 PNG。第一条命令保存基线，修改后重启服务再执行第二条。`--require-clean` 要求卸载后几何体、纹理和程序数为零，WebGL 对象数不高于空场景。`--compare` 另要求每个像素的 RGB 一致。有等深像素差异时，保留原报告，给前后两次命令都加 `--stable-capture`，换两个输出目录重新对照。它只固定拍照时的不透明材质排序，不改变游戏默认渲染。
+- 经典训练的触屏用例会同时按住摇杆和飞扑键。若落点在低矮掩体下，会额外检查受阻提示、反向爬出与起身。可用 `go test ./internal/game -run TestClassicCrawlOutFromHotelTable` 固定复现酒店餐桌位置。
+- `--offline` 在画面就绪后断网，退回大厅前恢复网络。可用 `--base` 指定本机独立静态包。单人训练不依赖对战服务，冷启动仍需访问静态资源。
+- `--finish` 在正常速度通过开火、装填、暂停和恢复后，每次调用本地模拟推进 20 步，等真实战报与最终名单。比较射击统计和进度增量，合作训练检查战绩不变。首张经典图会先按真实时钟等军犬充能。
+- `--rotate` 检查竖屏暂停、横屏手动继续和竖屏退出，不与 `--finish` 同时启用。`--drop-worker` 主动中断第一次模拟脚本请求，确保能重试且对局期间只有一个线程。报告中的 `resourceFailures` 单独记录暂时性网络错误。
+
+### 独立构建双人实测
+
+在专用的空服上运行以下命令。第一条命令只在回环地址启动本地访客服务。在另一个终端执行第二条。测试过程不使用房间控制器和线上账号。
+
+```sh
+./scripts/dev.sh -engine-only -cordon-field -require-uid=false -match-history=false -combat-evidence=false '-ice-servers=[]' \
+  -http-addr=127.0.0.1:19082 -addr=127.0.0.1:19653 -rtc-addr=127.0.0.1:19654 \
+  -public-url=https://127.0.0.1:19653 -origins=http://127.0.0.1:19082
+node tools/qa-local/engine-only.mjs
+```
+
+脚本先确认普通路径和版本化路径中都没有兼容脚本。两个隔离的浏览器分别从默认地址和 `?runtime=legacy` 进入，后者也只能运行独立入口。检查房主建房等待、访客加入、房主开战、各自开火并确认扣弹，最后按顺序退出，核对房间数和人数归零。
+
+### 带控制器的专项测试
+
+下面的命令改用带测试控制器的 18095 与 18096 端口。先运行 `go run ./tools/qa-local -cordon-field`。每项完成后再执行下一项，避免两套用例同时调整房间。
+
+```sh
+node tools/qa-local/engine-saves.mjs
+node tools/qa-engine-session.mjs
+node tools/qa-engine-session.mjs --direct
+node tools/qa-local/network-loadout.mjs --engine
+node tools/qa-local/network-coop.mjs --engine --require-stats --require-downed
+node tools/qa-local/network-ten.mjs
+node tools/qa-local/network-waiting.mjs --engine
+node tools/qa-local/network-waiting.mjs --engine --reverse
+node tools/qa-local/network-layouts.mjs --engine
+node tools/qa-local/network-settings.mjs --engine
+node tools/qa-local/network-settings.mjs --engine --keyboard --require-lock
+node tools/qa-local/network-cycle.mjs --engine --quick --repeat=6 --heap-objects
+```
+
+`network-waiting` 让独立入口和兼容入口的两名玩家在结算后同房，加 `--reverse` 对调房主和访客。两侧收到的场次、经验和保存记录应各自独立。`network-layouts` 覆盖桌面、平板和横屏手机的十席房间。`network-settings` 覆盖键鼠、触屏、改键和 WebGL 恢复，`--keyboard --require-lock` 在新建的无界面标签页要求浏览器实际授予鼠标锁。用 `--keyboard --headed` 可在前台浏览器检查鼠标锁，桌面锁屏会影响结果。默认允许浏览器拒绝锁定，另测拖动转向。
+
+账号脚本从旧版进入新版，再回旧版。检查本地访客和两个同名账号、跨入口配装、单人和联机奖励、重复同步、排行榜。计时默认加速，可传 `--realtime`。直连用例分别验证 WebTransport 和 WebRTC 的同席重连。循环用例统计堆、代码占用、后备存储、监听器、活动渲染对象和已释放场景。需要对照预热影响时可额外加入 `--warmup=2`，保留原冷启动报告。
+
 ## 从原有首页验收
 
 `http://127.0.0.1:18095/` 的「单人训练」默认验证新训练场景，`?training=native` 用于回归旧入口。新联机表现只在回环预览中启用。`?actors=standalone` 单独替换远端干员，`?online=standalone` 同时替换第一人称手臂与枪模。登录、开房、加入、结算仍走原有界面和服务端规则。普通联机不加开关即可对照。

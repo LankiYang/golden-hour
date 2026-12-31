@@ -1,4 +1,4 @@
-import { classicTraining } from "./classic-training.js";
+import { classicTraining } from "./training-modes.js";
 import { MapPicker } from "./maps/map-picker.js";
 import { loadTrainingCatalog, teamTraining } from "./maps/training-catalog.js";
 import { el, navButton, pageShell, stackLayout } from "./ui/primitives.js";
@@ -104,11 +104,17 @@ export function createTrainingPicker({
       status("");
     }).catch(() => {
       catalogPromise = null;
+      // A renderer without an embedded map cannot invent a playable
+      // classic map when the local catalog is incomplete.
+      if (!fallbackMap) {
+        status('地图列表加载失败，返回后可重试。');
+        return;
+      }
       const fallback = { ...fallbackMap, training: { ...teamTraining, modes: [classicTraining] } };
       maps.setMaps([fallback], fallback.id);
       status(`地图列表加载失败，仅可在${fallback.name}进行经典训练。返回后可重试。`);
     }).finally(() => {
-      setDisabled(false);
+      setDisabled(!maps.selected);
       focus();
     });
     return catalogPromise;

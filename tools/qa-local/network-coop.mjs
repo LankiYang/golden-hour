@@ -4,18 +4,27 @@
 // Damage, shots, rescue, bleed-out and results all come from the game.
 // Pass --require-stats when the server supports private round-end.shotStats.
 // Add --require-downed to verify the personal coop-state list and rescue HUD.
+// --engine boots both pages independently and blocks the legacy game bundle.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { configureGraphics, readRoomDiagnostics, startRoom, waitForMenu } from './browser.mjs';
 
 const base = 'http://127.0.0.1:18095';
-const url = base + '/?online=engine&transport=webrtc';
+export function coopURL(engine) {
+  return base + (engine ? '/?runtime=engine' : '/?online=engine') + '&transport=webrtc';
+}
+export function legacyBundle(url) {
+  return /\/dist\/game\.js$/i.test(decodeURIComponent(new URL(url).pathname));
+}
+const engine = process.argv.includes('--engine');
+const url = coopURL(engine);
 const requireStats = process.argv.includes('--require-stats');
 const requireDowned = process.argv.includes('--require-downed');
 const modes = process.env.SINGLE_MODE ? [process.env.SINGLE_MODE] : ['cordon', 'cordon-relay'];
 assert.ok(modes.every(mode => ['cordon', 'cordon-relay'].includes(mode)), 'Invalid stadium playlist');
-const out = '.local/w17/coop-' + Date.now();
-const report = { url, modes, requireStats, requireDowned, started: new Date(), checks: [], errors: [], blocked: [] };
+const out = (engine ? '.local/p6/coop-engine-' : '.local/w17/coop-') + Date.now();
+const report = { url, modes, engine, requireStats, requireDowned, started: new Date(),
+  checks: [], errors: [], blocked: [], legacyRequests: 0 };
 const pages = [];
 const both = fn => Promise.all(pages.map(fn));
 const wait = (p, fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { polling: 50, timeout });
@@ -41,7 +50,7 @@ async function control({ room: Room, host: Host }, Guest = 0, Action = 'cordon-d
   assert.equal((await res.json()).ok, true);
 }
 
-function setup({ label, requireDowned }) {
+function setup({ label, requireDowned, engine }) {
   if (location.origin !== 'http://127.0.0.1:18095') return;
   Object.defineProperty(document, 'referrer', { get: () => 'https://www.bilibili.com/toy/golden-hour/index.html' });
   const cloud = {}, ranks = [];
@@ -77,6 +86,8 @@ function setup({ label, requireDowned }) {
       qa.room = qa.coop = qa.frame = qa.me = null;
     },
     stats: () => document.querySelector('#online-room').matchStats?.(),
+    onPage: name => engine ? !!document.querySelector('#pg-' + name + '.on:not([inert])') :
+      GH.debug.ctx.hud.menus.page === name,
     hud: selector => document.querySelector('#training-layer .training-overlay')?.shadowRoot?.querySelector(selector),
     visible: selector => !!qa.hud(selector)?.checkVisibility({ opacityProperty: true }),
     downedHud() {
@@ -86,7 +97,19 @@ function setup({ label, requireDowned }) {
     },
     progress() {
       const pending = Object.keys(localStorage).filter(k => k.startsWith('gh_toy_pending_v1_'));
-      return { profile: GHProgress.readProfile(), ranks,
+      // Each page has one fresh, isolated account with no previous cloud
+      // components. Check the real local growth ledger and the career card.
+      let growth;
+      if (engine) {
+        const keys = Object.keys(localStorage).filter(k => k.startsWith('gh_growth_pending_v1_'));
+        if (keys.length !== 1) throw Error('Expected one local account growth record');
+        growth = JSON.parse(localStorage.getItem(keys[0]));
+        const cells = [...document.querySelectorAll('#pcard .pc-stats b')].map(el => el.textContent);
+        if (cells.length !== 4 || !growth?.own) throw Error('Missing player profile');
+        growth.career = cells;
+      }
+      return { profile: engine ? growth.own : GHProgress.readProfile(), ranks,
+        ...(engine && { growth }),
         local: pending.map(k => JSON.parse(localStorage.getItem(k))),
         cloud: Object.entries(cloud).filter(([k]) => /^gh_(kills|growth)_v1_/.test(k)).map(([, value]) => value) };
     },
@@ -112,7 +135,7 @@ function setup({ label, requireDowned }) {
     look(yaw, pitch) {
       const { me } = qa.stats();
       const angle = yaw - me.yaw;
-      const { sens = 1, invertY } = GH.debug.ctx.settings;
+      const { sens = 1, invertY } = engine ? JSON.parse(localStorage.getItem('golden-hour-settings-v1')) : GH.debug.ctx.settings;
       const gain = .00235 * sens;
       window.dispatchEvent(new MouseEvent('mousemove', { buttons: 1,
         movementX: Math.round(-Math.atan2(Math.sin(angle), Math.cos(angle)) / gain),
@@ -171,11 +194,52 @@ function setup({ label, requireDowned }) {
   };
 }
 
+// The independent shell has no callback registry on window. Observe each
+// mounted report once, even if two replacements happen in a single frame.
+// Read the target scores before the entrance animation changes the text.
+export function observeReports(page = document.querySelector('#pg-end'), q = globalThis.qa, Observer = MutationObserver) {
+  const observer = new Observer(records => {
+    for (const { addedNodes } of records) {
+      const nodes = Array.from(addedNodes);
+      const strip = nodes.find(node => node.matches?.('.e-s'));
+      if (!strip) continue;
+      const columns = nodes.find(node => node.matches?.('.e-cols'));
+      q.reports.push({
+        scores: [...strip.querySelectorAll('b[data-roll]')].map(el => Number(el.dataset.roll)),
+        awarded: !!columns.querySelector('.e-xp, .e-career'),
+      });
+      if (columns.querySelectorAll('.e-stats').length !== 1 || columns.querySelector('.tbl .e-stats'))
+        q.leaks.push('report');
+    }
+  });
+  observer.observe(page, { childList: true });
+}
+
+async function checkEngine(p) {
+  const state = await p.evaluate(() => ({
+    runtime: document.documentElement.dataset.runtime,
+    globals: ['GH', 'GHBoot', 'GHProgress'].filter(key => key in window),
+    scripts: performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'script').map(e => e.name),
+  }));
+  assert.equal(state.runtime, 'engine');
+  assert.deepEqual(state.globals, []);
+  assert.ok(!state.scripts.some(legacyBundle));
+  assert.equal(report.legacyRequests, 0);
+  return { runtime: state.runtime, globals: state.globals, legacyRequests: report.legacyRequests };
+}
+
 async function open(browser, label) {
   const p = await browser.newPage({ viewport: { width: 1152, height: 648 }, serviceWorkers: 'block' });
   pages.push(p);
   await p.context().route('**/*', route => {
-    const origin = new URL(route.request().url()).origin;
+    const request = route.request().url(), origin = new URL(request).origin;
+    if (legacyBundle(request)) {
+      report.legacyRequests++;
+      if (engine) {
+        report.blocked.push(new URL(request).pathname);
+        return route.abort();
+      }
+    }
     if (origin === base) return route.continue();
     report.blocked.push(origin);
     return route.abort();
@@ -193,12 +257,20 @@ async function open(browser, label) {
     if (worker.url().includes('solo-worker')) report.errors.push('Online launched a local match worker');
   });
   await p.addInitScript(configureGraphics);
-  await p.addInitScript(setup, { label, requireDowned });
+  await p.addInitScript(setup, { label, requireDowned, engine });
   await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await waitForMenu(p);
+  if (engine) {
+    await wait(p, () => {
+      if (document.querySelector('#startup-error')?.hidden === false) throw Error('Engine startup failed');
+      if (window.firstMenuReady === false) throw Error('The first menu frame exposed an unfinished lobby');
+      return window.firstMenuReady && qa.onPage('main') && !!document.querySelector('#online-map');
+    }, null, 90000);
+    await record('engine-boot-' + label, await checkEngine(p));
+  } else await waitForMenu(p);
   assert.equal(p.url(), url);
   assert.equal(await p.evaluate(() => typeof document.querySelector('#online-room').matchStats), 'function');
-  await p.evaluate(() => {
+  if (engine) await p.evaluate(observeReports);
+  else await p.evaluate(() => {
     const { cb } = GH.debug.ctx.hud, end = cb.onMatchEnd;
     cb.onMatchEnd = function(outcome, match, award) {
       qa.reports.push({ scores: match.scores.slice(), awarded: !!award });
@@ -213,7 +285,7 @@ async function open(browser, label) {
 async function lobby(p) {
   await p.evaluate(() => qa.reset());
   await click(p, '#pg-main [data-act=online]');
-  await wait(p, () => GH.debug.ctx.hud.menus.page === 'online' && !document.querySelector('#online-create').disabled &&
+  await wait(p, () => qa.onPage('online') && !document.querySelector('#online-create').disabled &&
     document.querySelector('#online-name').textContent.startsWith('QA-'));
 }
 
@@ -480,7 +552,7 @@ async function fight(host, guest, room) {
   await record(room.modeId + '-confirmed-infected-kill', { hits, state: await sample(host) });
 }
 
-export function verifyShotStats(views, required) {
+export function verifyShotStats(views, required, domOnly = false) {
   const legacy = views.every(v => v.stats === undefined);
   assert.ok(!required || !legacy, 'Missing private round-end.shotStats on both clients');
   for (const [i, view] of views.entries()) {
@@ -493,7 +565,9 @@ export function verifyShotStats(views, required) {
       continue;
     }
     assert.deepEqual(view.stats, view.expected, 'Incorrect personal totals for ' + view.id);
-    assert.deepEqual(view.projected, view.expected, 'Incorrect report totals for ' + view.id);
+    // Only the old host exposes the report model. Both entry points must
+    // show the correct accuracy and shot count from the private wire data.
+    if (!domOnly) assert.deepEqual(view.projected, view.expected, 'Incorrect report totals for ' + view.id);
     assert.equal(view.fired, String(shots));
     const percent = shots ? Math.round(hits / shots * 100) : 0;
     if (view.roll !== undefined) assert.equal(view.roll, String(percent));
@@ -507,7 +581,7 @@ async function settle(room, before) {
   // for the reload without treating an input ACK as a discharged round.
   await both(p => p.evaluate(() => { qa.spent = qa.initialAmmo - qa.me.ammo - qa.me.reserve; }));
   await control(room, 0, 'timeout');
-  await both(p => wait(p, () => qa.room.phase === 'over' && GH.debug.ctx.hud.menus.page === 'end' &&
+  await both(p => wait(p, () => qa.room.phase === 'over' && qa.onPage('end') &&
     document.querySelector('#pg-end[aria-busy="false"] .coop-end-summary')?.checkVisibility({
       opacityProperty: true, visibilityProperty: true,
     }), null, 45000));
@@ -527,7 +601,7 @@ async function settle(room, before) {
       fired: shots.innerText.trim(),
       expected: { shots: qa.spent, hits: hits.length, head: hits.filter(e => e.head).length } };
   }));
-  const source = verifyShotStats(accuracy, requireStats);
+  const source = verifyShotStats(accuracy, requireStats, engine);
   for (const { text, roll } of accuracy) if (roll !== undefined) assert.equal(text, roll + '%');
   await record(room.modeId + '-shot-stats', { source, accuracy });
   const summaries = await both(p => p.evaluate(() => ({
@@ -555,7 +629,7 @@ async function settle(room, before) {
   await photo(pages[0], room.modeId + '-end');
   await both(async p => {
     await click(p, '#pg-end [data-act=again]');
-    await wait(p, id => GH.debug.ctx.hud.menus.page === 'online' && qa.room.room === id &&
+    await wait(p, id => qa.onPage('online') && qa.room.room === id &&
       !document.querySelector('#online-room').hidden && !document.querySelector('#online-result').hidden, room.room);
   });
   await record(room.modeId + '-settlement', summaries);
@@ -563,7 +637,7 @@ async function settle(room, before) {
 
 async function leave(p) {
   await click(p, '#online-leave');
-  await wait(p, () => GH.debug.ctx.hud.menus.page === 'main' && !document.querySelector('#training-layer') &&
+  await wait(p, () => qa.onPage('main') && !document.querySelector('#training-layer') &&
     !document.pointerLockElement && !document.body.classList.contains('online-session'));
   assert.equal(await p.evaluate(() => !!qa.stats()?.active ||
     !!document.querySelector('.gh-spectate-controls, .coop-marker, body.coop-session, body.cordon-session')), false);
@@ -595,6 +669,7 @@ if (import.meta.main) {
       await settle(room, before);
       await leave(guest);
       await leave(host);
+      if (engine) await record(mode + '-engine-exit', await both(checkEngine));
       const after = await both(progress);
       assert.deepEqual(after, before, 'Co-op exit changed team progression');
       await record(mode + '-clean-exit', after.map(({ profile, ranks, local }) => ({
@@ -607,16 +682,23 @@ if (import.meta.main) {
   } catch (error) {
     report.failure = error.stack;
     report.diagnostics = await both(async (p, i) => {
-      const diagnostics = await readRoomDiagnostics(p);
+      const diagnostics = engine ? await p.evaluate(() => ({
+        page: document.querySelector('.page.on')?.id,
+        startup: document.querySelector('#startup-error:not([hidden])')?.textContent,
+        online: document.querySelector('#online-error:not([hidden])')?.textContent,
+        events: window.qa?.events.slice(-5),
+      })).catch(String) : await readRoomDiagnostics(p);
       const state = await sample(p).catch(String);
       await photo(p, 'failure-' + i).catch(() => {});
       return { ...diagnostics, state };
     });
     throw error;
   } finally {
-    await both(p => p.evaluate(() => {
-      if (document.body.classList.contains('online-session')) GH.debug.ctx.hud.menus._act('online-leave');
-    }).catch(() => {}));
+    await both(p => p.evaluate(independent => {
+      if (!document.body.classList.contains('online-session')) return;
+      if (independent) document.querySelector('#online-leave')?.click();
+      else GH.debug.ctx.hud.menus._act('online-leave');
+    }, engine).catch(() => {}));
     await browser.close();
     await save();
   }

@@ -1,5 +1,5 @@
 import { teamEmblem } from '../match-pause-board.js';
-import { teamLobby } from '../modes/teams.js';
+import { teamLobby } from '../modes/team-lobby.js';
 import { actionButton, el, keyLegend, sectionHeader } from './primitives.js';
 
 function scoreStrip(doc, match) {

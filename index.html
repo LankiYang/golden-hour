@@ -2,13 +2,8 @@
 <html lang="zh-CN" data-bundle="__GH_BUNDLE_VERSION__">
 <head>
 <meta charset="utf-8">
-<link rel="modulepreload" href="./client/bootstrap.js">
-<link rel="modulepreload" href="./client/maps/scene-registry.js">
-<link rel="modulepreload" href="./client/maps/hotel-scene.js">
-<link rel="modulepreload" href="./client/maps/operator-lobby.js">
-<link rel="preload" href="./dist/game.js" as="script" fetchpriority="high">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>暮色酒店</title>
+<title>随时随地COD · Golden Hour</title>
 <style>
   /* 1rem = 10 design px at 1080p. Everything scales with the window; nothing is authored in px. */
   :root { --or: #ff8a2a; --or2: #ffb35c; --fr: #6fdcff; --en: #ff453a; --good: #7fe08f; --bad: #ff6a4d; --ink: rgba(10, 8, 7, .66); --line: rgba(255, 255, 255, .14);
@@ -335,6 +330,8 @@
   #ui[hidden] { display: none; }
   #ui-scrim { position: absolute; inset: 0; transition: background-color .18s; background: linear-gradient(90deg, rgba(6, 4, 3, .94) 0%, rgba(6, 4, 3, .8) 30%, rgba(6, 4, 3, .16) 58%, rgba(6, 4, 3, 0) 76%, rgba(6, 4, 3, .5) 100%); }
   #ui[data-bg=dim] #ui-scrim { background: rgba(7, 5, 4, .89); }
+  #ui:has(#gs-view[data-preview]) #ui-scrim { background: radial-gradient(ellipse at 52% 46%, transparent 29%, rgba(6,4,3,.86) 92%); }
+  #gs-view[data-preview]::before { opacity: .24; }
   #ui[data-bg=dark] #ui-scrim { background: radial-gradient(120% 100% at 55% 45%, rgba(26, 17, 11, .95), rgba(6, 4, 3, .98)); }
   .page { position: absolute; inset: 0; opacity: 0; visibility: hidden; transform: translateX(-1.4rem); transition: opacity .18s ease-out, transform .22s var(--ease), visibility 0s .22s; }
   .page.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
@@ -622,6 +619,6 @@
 </div>
 
 <script src="./i18n-zh.js"></script>
-<script type="module" src="./client/bootstrap.js"></script>
+<script type="module" src="./client/entry.js"></script>
 </body>
 </html>

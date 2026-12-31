@@ -88,6 +88,9 @@ export function installMenuPages(menus, doc = document, trainingMap = () => null
   const editorActions = editor?.querySelector('.touch-layout-actions');
   if (editorActions) editor.append(editorActions);
 
+  // The shell already owns navigation, report rendering and its frame
+  // clock. Only the original controller needs the compatibility bridge.
+  if (menus.bindReports) return menus.bindReports({ trainingMap, reports });
   installReportClock(menus);
   const buildEnd = menus.buildEnd;
   menus.buildEnd = function(...args) {

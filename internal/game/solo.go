@@ -1,8 +1,11 @@
 package game
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/LankiYang/golden-hour/assets"
 )
 
 // NewSoloHub uses the same catalog, balance, collision, and AI as a live room.
@@ -39,7 +42,11 @@ func NewSoloHub(files AssetReader, id, version string) (*Hub, error) {
 		if err != nil {
 			return nil, err
 		}
-		return NewHubWithCatalog(catalog)
+		h, err := NewHubWithCatalog(catalog)
+		if err == nil {
+			h.classicAvailable = catalog.Supports(id, "tdm") && classicMap(id)
+		}
+		return h, err
 	}
 	maps, mode, err := loadCordonAssets(files, files, true)
 	if err != nil {
@@ -53,6 +60,28 @@ func NewSoloHub(files AssetReader, id, version string) (*Hub, error) {
 		return nil, err
 	}
 	return NewHubWithCatalog(catalog)
+}
+
+// The worker loads one map, and uses the same opt-in as the training picker.
+// Online hubs and other solo playlists never grant this capability.
+func (h *Hub) ClassicAvailable() bool { return h.classicAvailable }
+
+func classicMap(id string) bool {
+	var catalog struct {
+		Profiles map[string]struct {
+			Maps    []string `json:"maps"`
+			Classic bool     `json:"classic"`
+		} `json:"profiles"`
+	}
+	if json.Unmarshal(assets.SoloCatalog, &catalog) != nil {
+		return false
+	}
+	for _, profile := range catalog.Profiles {
+		if profile.Classic && slices.Contains(profile.Maps, id) {
+			return true
+		}
+	}
+	return false
 }
 
 // Training uses the same mode runtimes as online play. Grants are a session

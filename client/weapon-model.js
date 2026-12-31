@@ -60,9 +60,11 @@ export async function loadWeaponModel({ THREE, id = DEFAULT_PRIMARY_WEAPON, buil
   bindThree(THREE);
   if (configuration.camo === 'factory') return loadTemplate(THREE, id, configuration, signal, fetcher);
 
+  const prepared = camos.prepare?.(configuration.camo);
   const model = await loadTemplate(THREE, id, configuration, signal, fetcher);
   let paint;
   try {
+    if (prepared) await prepared;
     signal?.throwIfAborted();
     paint = camos(configuration.camo);
     const mesh = paintWeapon(model.mesh, paint);

@@ -1,5 +1,5 @@
 import { comparePlayers, killDeathRatio, teamEmblem } from '../match-pause-board.js';
-import { teamLobby } from '../modes/teams.js';
+import { teamLobby } from '../modes/team-lobby.js';
 import { el, sectionHeader } from './primitives.js';
 import { svgNode } from './rank-emblem.js';
 import { k9Icon, medalCount, medalList } from './report-medals.js';
